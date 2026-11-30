@@ -1,9 +1,11 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from pyotter import Planner
 from pyotter.core import CenterlinePoint, RoadSegment, SegmentPosition, WorldHazardLibrary, WorldRoadGraph
+from pyotter.core.utilities.config import CONFIG
 from pyotter.modules.planner import PlannerComputedWaypoints, PlannerConfig, PlanningError
 
 START, SHORTCUT, DETOUR, FINISH = "r1.s0.l-1", "r2.s0.l-1", "r3.s0.l-1", "r4.s0.l-1"
@@ -30,6 +32,8 @@ A, B = SegmentPosition(START, 0.0), SegmentPosition(FINISH, 10.0)
 
 
 class HandCheckedExample(unittest.TestCase):
+    """The shortcut's chance of 1.0 per second counts per 30 m of its 100 m, so its score is 0.3."""
+
     def check(self, route, segments, speeds, time_s, penalty):
         self.assertEqual(route.segment_ids, segments)
         self.assertEqual([step.target_speed_kmh for step in route.steps], speeds)
@@ -40,14 +44,15 @@ class HandCheckedExample(unittest.TestCase):
         self.check(Planner.route(A, B, tiny(hazard=False), risk_scale=2), [START, SHORTCUT, FINISH], [40, 40, 40], 10.8, 0.0)
 
     def test_without_a_risk_scale_the_hazard_is_ignored(self):
-        self.check(Planner.route(A, B, tiny(), risk_scale=0), [START, SHORTCUT, FINISH], [40, 40, 40], 10.8, 18.25)
-        self.check(Planner.route(A, B, tiny(), risk_scale=5, mode="naive"), [START, SHORTCUT, FINISH], [40, 40, 40], 10.8, 18.25)
+        self.check(Planner.route(A, B, tiny(), risk_scale=0), [START, SHORTCUT, FINISH], [40, 40, 40], 10.8, 5.475)
+        self.check(Planner.route(A, B, tiny(), risk_scale=5, mode="naive"), [START, SHORTCUT, FINISH], [40, 40, 40], 10.8, 5.475)
 
     def test_with_a_risk_scale_the_detour_wins(self):
         self.check(Planner.route(A, B, tiny(), risk_scale=2), [START, DETOUR, FINISH], [40, 40, 40], 16.2, 0.0)
 
     def test_with_no_detour_the_hazard_is_driven_slower(self):
-        self.check(Planner.route(A, B, tiny(detour=False), risk_scale=2), [START, SHORTCUT, FINISH], [40, 26, 40], 15.65, 13.86)
+        route = Planner.route(A, B, tiny(detour=False), risk_scale=20 / 3)     # 20/3 x a score of 0.3 = 2
+        self.check(route, [START, SHORTCUT, FINISH], [40, 26, 40], 15.65, 4.16)
 
     def test_cautious_keeps_the_naive_route_and_caps_its_speed(self):
         route = Planner.route(A, B, tiny(), mode="cautious")
@@ -57,8 +62,36 @@ class HandCheckedExample(unittest.TestCase):
 
     def test_objective_is_time_plus_scaled_penalty(self):
         route = Planner.route(A, B, tiny(detour=False), risk_scale=2)
+        self.assertGreater(route.predicted_penalty, 0.0)
         self.assertAlmostEqual(route.objective, route.estimated_time_s + 2 * route.predicted_penalty)
         self.assertAlmostEqual(route.distance_m, 120.0)
+
+
+class SegmentLength(unittest.TestCase):
+    def road(self, pieces):
+        """120 m of straight road in equal segments, with 0.001 pedestrian starts per second on each meter."""
+        length = 120 // pieces
+        segments = {}
+        for road in range(1, pieces + 1):
+            successors = [f"r{road + 1}.s0.l-1"] if road < pieces else []
+            segments[f"r{road}.s0.l-1"] = lane(road, length, successors)
+        graph = WorldRoadGraph("road", "synthetic", "none", "0.9.16", "hand-built", segments)
+        for segment in graph.get_segments():
+            segment.assign_hazard_probability([("pedestrian", 0.001 * segment.length_m)])
+        return graph
+
+    def test_a_road_scores_the_same_however_it_is_cut(self):
+        routes = []
+        for pieces in (1, 2, 4):
+            graph = self.road(pieces)
+            for score in Planner.hazard_scores(graph).values():
+                self.assertAlmostEqual(score, 0.03)                              # 0.001 per meter, per 30 m
+            end = SegmentPosition(f"r{pieces}.s0.l-1", 120 / pieces)
+            routes.append(Planner.route(SegmentPosition("r1.s0.l-1", 0.0), end, graph, risk_scale=40))
+        for route in routes[1:]:
+            self.assertAlmostEqual(route.predicted_penalty, routes[0].predicted_penalty)
+            self.assertAlmostEqual(route.estimated_time_s, routes[0].estimated_time_s)
+        self.assertLess(routes[0].steps[0].target_speed_kmh, 40.0)               # and the event does slow the car
 
 
 class Endpoints(unittest.TestCase):
@@ -86,6 +119,12 @@ class Endpoints(unittest.TestCase):
             with self.assertRaises(PlanningError):
                 Planner.route(arguments.pop("origin", A), B, graph, **arguments)
 
+    def test_an_exposure_length_that_is_not_positive_is_rejected(self):
+        for length in (0.0, -30.0):
+            with patch.dict(CONFIG.planner._values, {"exposure_length_m": length}):
+                with self.assertRaisesRegex(PlanningError, "exposure length"):
+                    Planner.route(A, B, tiny())
+
 
 class Town10(unittest.TestCase):
     def setUp(self):
@@ -103,9 +142,11 @@ class Town10(unittest.TestCase):
         wet = self.graph.get_condition("wet_road").expected_severity()
         self.assertEqual(scores["r20.s0.l-1"], 0.0)                              # no event: no risk, wet or not
         self.assertEqual(scores["r20.s0.l4"], 0.0)                               # into the sun, but no event either
-        self.assertAlmostEqual(scores["r255.s0.l-1"], 0.03 * (1 + wet + 0.25))   # eastbound through junction 189
+        lane_189 = self.graph.get_segment("r255.s0.l-1")                          # eastbound through junction 189
+        events = 0.03 * 30.0 / lane_189.length_m                                  # its chance, per 30 m of it
+        self.assertAlmostEqual(scores[lane_189.id], events * (1 + wet + 0.25))
         doubled = Planner.hazard_scores(self.graph, PlannerConfig(weights={"wet_road": 2.0, "low_visibility": 0.0}))
-        self.assertAlmostEqual(doubled["r255.s0.l-1"], 0.03 * (1 + 2 * wet))
+        self.assertAlmostEqual(doubled[lane_189.id], events * (1 + 2 * wet))
 
     def test_the_sun_raises_an_event_only_on_lanes_facing_it(self):
         for sid in ("r20.s0.l-1", "r20.s0.l4"):
