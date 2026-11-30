@@ -12,6 +12,7 @@ import heapq
 import math
 
 from ...core.models.world_road_graph import RoadSegment, SegmentPosition, WorldRoadGraph
+from ...core.utilities.config import CONFIG
 from .models.planner_computed_waypoints import RouteStep
 from .models.planner_config import PlannerConfig
 
@@ -54,6 +55,7 @@ def check_config(config: PlannerConfig) -> None:
     check_number(config.reference_speed_kmh, "reference speed", positive=True)
     check_number(config.cautious_speed_kmh, "cautious speed", positive=True)
     check_number(config.exposure_baseline, "exposure baseline")
+    check_number(CONFIG.planner.exposure_length_m, "exposure length", positive=True)
     for hazard_id, value in config.weights.items():
         check_number(value, f"weight of {hazard_id}")
 

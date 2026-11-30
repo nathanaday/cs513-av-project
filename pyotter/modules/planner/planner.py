@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from ...core.models.world_hazard_library import LOW_VISIBILITY
 from ...core.models.world_road_graph import SegmentPosition, WorldRoadGraph
+from ...core.utilities.config import CONFIG
 from ...core.utilities.sun import expected_visibility_loss
 from .models.planner_computed_waypoints import PlannerComputedWaypoints, RouteStep
 from .models.planner_config import PlannerConfig
@@ -32,12 +33,16 @@ class Planner:
         """Reduce the forecast to one weighted number per segment, which is all the pricing reads.
 
         A segment's event score is each event's chance per second there times
-        its weight. The conditions make that score larger: it is multiplied by
-        1 plus the expected severity of every condition other than low
-        visibility, plus the expected visibility loss on that lane (rain or fog,
-        and the sun's glare), each times its weight. A condition makes an event
-        more dangerous but is no risk on its own, so a segment with no event
-        scores 0.
+        its weight, counted per `planner.exposure_length_m` meters of lane: it
+        is multiplied by that length over the segment's length. An event starts
+        at a random point along its segment, so this follows how dense the
+        events are, and a road scores the same however it is cut into segments.
+
+        The conditions make that score larger: it is multiplied by 1 plus the
+        expected severity of every condition other than low visibility, plus the
+        expected visibility loss on that lane (rain or fog, and the sun's
+        glare), each times its weight. A condition makes an event more dangerous
+        but is no risk on its own, so a segment with no event scores 0.
 
         Args:
             graph: The world, with its forecast.
@@ -55,6 +60,7 @@ class Planner:
         scores = {}
         for sid, segment in graph.segments.items():
             events = sum(config.weight(item.hazard_id) * item.probability for item in segment.hazard_probabilities)
+            events *= CONFIG.planner.exposure_length_m / segment.length_m
             scores[sid] = events * (1.0 + everywhere + config.weight(LOW_VISIBILITY) * visibility_loss[sid])
         return scores
 
