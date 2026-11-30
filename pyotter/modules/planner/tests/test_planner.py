@@ -98,21 +98,40 @@ class Town10(unittest.TestCase):
         self.graph.set_time_of_day(17.5)
         self.a, self.b = self.graph.spawn_points[18], self.graph.spawn_points[127]
 
-    def test_hazard_score_adds_events_conditions_and_the_sun(self):
+    def test_hazard_score_multiplies_events_by_the_conditions(self):
         scores = Planner.hazard_scores(self.graph)
         wet = self.graph.get_condition("wet_road").expected_severity()
-        self.assertAlmostEqual(scores["r20.s0.l-1"], wet + 0.25)             # eastbound: rain or fog only
-        self.assertGreater(scores["r20.s0.l4"], wet + 0.25 + 0.6)            # westbound at 17:30: sun as well
-        self.assertAlmostEqual(scores["r255.s0.l-1"], wet + 0.25 + 0.03)     # eastbound through junction 189
+        self.assertEqual(scores["r20.s0.l-1"], 0.0)                              # no event: no risk, wet or not
+        self.assertEqual(scores["r20.s0.l4"], 0.0)                               # into the sun, but no event either
+        self.assertAlmostEqual(scores["r255.s0.l-1"], 0.03 * (1 + wet + 0.25))   # eastbound through junction 189
         doubled = Planner.hazard_scores(self.graph, PlannerConfig(weights={"wet_road": 2.0, "low_visibility": 0.0}))
-        self.assertAlmostEqual(doubled["r20.s0.l4"], 2 * wet)
+        self.assertAlmostEqual(doubled["r255.s0.l-1"], 0.03 * (1 + 2 * wet))
 
-    def test_a_uniform_condition_slows_the_route_without_moving_it(self):
+    def test_the_sun_raises_an_event_only_on_lanes_facing_it(self):
+        for sid in ("r20.s0.l-1", "r20.s0.l4"):
+            self.graph.get_segment(sid).assign_hazard_probability([(self.hazards.pedestrian, 0.03)])
+        dusk = Planner.hazard_scores(self.graph)
+        self.graph.set_time_of_day(12.0)
+        noon = Planner.hazard_scores(self.graph)
+        self.assertGreater(dusk["r20.s0.l4"], noon["r20.s0.l4"])                 # westbound, into the 17:30 sun
+        self.assertAlmostEqual(dusk["r20.s0.l-1"], noon["r20.s0.l-1"])           # eastbound, sun behind
+
+    def test_conditions_alone_change_nothing(self):
+        for segment in self.graph.get_segments():
+            segment.clear_hazard_probabilities()
         naive = Planner.route(self.a, self.b, self.graph, mode="naive")
         aware = Planner.route(self.a, self.b, self.graph, risk_scale=2)
-        self.assertEqual(naive.segment_ids, aware.segment_ids)
-        self.assertGreater(aware.estimated_time_s, naive.estimated_time_s)
-        self.assertLess(aware.predicted_penalty, naive.predicted_penalty)
+        self.assertEqual(aware.steps, naive.steps)
+        self.assertEqual(aware.predicted_penalty, 0.0)
+
+    def test_conditions_slow_the_car_more_where_a_pedestrian_can_appear(self):
+        config = PlannerConfig(weights={"pedestrian": 20.0})
+        lane = self.graph.get_segment("r255.s0.l-1")
+        start, end = SegmentPosition(lane.id, 0.0), SegmentPosition(lane.id, lane.length_m)
+        wet = Planner.route(start, end, self.graph, risk_scale=2, config=config)
+        self.graph.conditions = {}
+        dry = Planner.route(start, end, self.graph, risk_scale=2, config=config)
+        self.assertLess(wet.steps[0].target_speed_kmh, dry.steps[0].target_speed_kmh)
 
     def test_a_weighted_event_moves_the_route_off_its_junction(self):
         config = PlannerConfig(weights={"pedestrian": 20.0})
@@ -121,7 +140,7 @@ class Town10(unittest.TestCase):
         through = lambda route: {self.graph.get_segment(sid).junction_id for sid in route.segment_ids}
         self.assertIn(189, through(naive))
         self.assertNotIn(189, through(aware))
-        self.assertTrue(all(step.target_speed_kmh <= 30.0 for step in aware.steps))
+        self.assertTrue(all(step.target_speed_kmh == 30.0 for step in aware.steps))   # no event on it: full speed
 
     def test_route_names_its_world_and_survives_a_save(self):
         route = Planner.route(self.a, self.b, self.graph, risk_scale=2)

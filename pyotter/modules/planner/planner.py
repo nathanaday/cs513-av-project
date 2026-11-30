@@ -31,9 +31,13 @@ class Planner:
     def hazard_scores(graph: WorldRoadGraph, config: PlannerConfig | None = None) -> dict[str, float]:
         """Reduce the forecast to one weighted number per segment, which is all the pricing reads.
 
-        A segment's score adds each event's chance per second there, the
-        expected visibility loss on that lane, and the expected severity of
-        every other condition, each times its weight.
+        A segment's event score is each event's chance per second there times
+        its weight. The conditions make that score larger: it is multiplied by
+        1 plus the expected severity of every condition other than low
+        visibility, plus the expected visibility loss on that lane (rain or fog,
+        and the sun's glare), each times its weight. A condition makes an event
+        more dangerous but is no risk on its own, so a segment with no event
+        scores 0.
 
         Args:
             graph: The world, with its forecast.
@@ -51,7 +55,7 @@ class Planner:
         scores = {}
         for sid, segment in graph.segments.items():
             events = sum(config.weight(item.hazard_id) * item.probability for item in segment.hazard_probabilities)
-            scores[sid] = everywhere + config.weight(LOW_VISIBILITY) * visibility_loss[sid] + events
+            scores[sid] = events * (1.0 + everywhere + config.weight(LOW_VISIBILITY) * visibility_loss[sid])
         return scores
 
     @staticmethod
