@@ -130,7 +130,7 @@ if __name__ == "__main__":
     sys.exit(run(SCENARIO))
 ```
 
-The fields of `Scenario`, in `client-runners/scenario.py`:
+The fields of `Scenario`, in `client-runners/wine-demo/scenario.py`:
 
 | Field | Default | Meaning |
 |---|---|---|
