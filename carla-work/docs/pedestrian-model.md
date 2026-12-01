@@ -147,6 +147,196 @@ vehicle response, scenario taxonomies for coverage, and observational datasets
 for behaviour. None should be silently substituted for a Town10 exposure
 calibration dataset.
 
+## Task 2: design recommendations and trade-offs
+
+The recommendations below resolve the requested design questions for a first
+implementation. Numerical values identified as defaults or examples are
+engineering choices for controlled experiments, not field-calibrated facts.
+
+### A. Space versus time: use seeded arrival times after segment entry
+
+Use a per-segment time process, not a single pedestrian fixed at a distance
+along the road. For each segment, pre-roll an ordered sequence of arrival
+times after entry from an independent seeded stream, for example
+`np.random.default_rng([seed, zlib.crc32(segment_id.encode()), PED_CODE])`
+with a stable integer hazard code. Never use Python's `hash()`. A Poisson
+baseline with rate `lambda_appear` has exponential inter-arrival times. The
+schedule and pedestrian attributes are constructed at scenario start and held
+fixed for all drivers. Every time in the schedule is relative to that
+segment's entry; the same segment always has the same schedule, even if a
+driver reaches it at a different simulation time.
+
+A driver that spends longer on a segment consumes more of that fixed schedule
+before exiting. Thus longer dwell raises exposure without moving the pre-rolled
+events or drawing a new event because of the driver's speed. A fixed-position
+walker instead gives no additional exposure just for longer dwell, so it
+does not match the Risk API's per-second meaning as directly.
+
+**Trade-off:** the schedule is a reproducible scenario process, not a claim
+that a human pedestrian arrives in response to ego-segment entry. It also
+requires the World/scenario layer to materialize the fixed schedule before
+drivers run. Generate to a shared scenario horizon (or extend a deterministic
+per-segment stream without depending on traversal/evaluation order). Do not
+let the Planner read the schedule.
+
+### B. Composition: publish only crossing-start odds
+
+Let `p_appear` be the internal per-second probability of a pedestrian arrival
+on the segment (not a separate published column), and let `q = p_cross(n)` be
+the probability that an arriving pedestrian is assigned to cross when the ego
+is within the fixed trigger distance. Treat crossing as independent
+marking/thinning of the arrival process. Convert appearance probability to
+rate, thin the rate, then convert back:
+
+```text
+r_appear = -ln(1 - p_appear)                 [arrivals per second]
+r_pedestrian = r_appear * q                  [crossing starts per second]
+p_pedestrian = 1 - exp(-r_pedestrian)
+              = 1 - (1 - p_appear)^q          [per-second probability]
+```
+
+`q` is dimensionless, `r_*` is in events per second, and the published
+`p_pedestrian` is a per-second probability of a crossing incident starting,
+not the probability of a pedestrian merely being present. This rate-thinning
+formula assumes each arrival receives an independent, fixed crossing mark;
+it is not a model of adaptive yield behaviour. When the incident is assigned
+to cross, the CARLA scenario waits for the trigger condition before starting
+the scripted walk. Non-crossing arrivals may be represented as people on the
+sidewalk, but they do not count as `p_pedestrian` crossing incidents.
+
+**Illustrative uncalibrated values:** `p_appear = 0.01 / s` and `q = 0.5`
+give `p_pedestrian = 1 - sqrt(0.99) = 0.00501 / s`, inside the requested
+0.001–0.05 / s range. These are demonstration parameters, not measured
+rates. In general choose a target `p_pedestrian` in range, select/estimate
+`q`, then solve
+`p_appear = 1 - (1 - p_pedestrian)^(1/q)` for `q > 0`. Keep the published
+odds and generator parameters consistent.
+
+Publish `p_pedestrian` for **every** Planner catalog segment, including
+junction connectors and mid-block lane spans. With no segment-level count
+data, use the same baseline formula and parameters for both classes; do not
+silently assume a junction multiplier or zero out mid-block segments.
+The catalog's `junction` boolean can support separate calibrated classes
+later. A crosswalk polygon from the CARLA map can guide the scripted crossing
+location or support a future stratum, but does not itself justify changing
+the arrival odds. Keep `p_cyclist` separate: cyclists are a distinct actor,
+motion profile, and crossing hazard, and no evidence here supports merging
+their counts into pedestrian odds.
+
+### C. Trigger: fixed distance, not speed-dependent
+
+For the first implementation, use one fixed trigger distance `n` for all
+pedestrians, rather than sampling `n` per pedestrian or computing it from
+ego speed. A concrete test candidate is `n = 18 m`, measured along the ego
+approach to the pedestrian's crossing conflict point. This is a scenario
+parameter to validate in CARLA, not a literature-derived behavioural
+threshold.
+
+The scenario layer checks the ego's physical distance and starts the
+pre-assigned crossing when it reaches `n`; it does not expose the spawn map
+to the driver. Because the trigger and crossing mark are the same in each
+paired run, each driver faces the same pedestrian and trigger observation.
+Speed still changes time-to-arrival, braking distance, and whether a scripted
+crossing overlaps the ego's path.
+
+**Trade-off:** a fixed `n` avoids a driver-dependent event definition and
+keeps paired runs simple, but it does not model pedestrians adapting their
+decision to vehicle speed. A sampled per-pedestrian `n` would retain pairing
+if sampled once from the seed map, at the cost of more scenario variance. A
+speed-dependent probability can remain deterministic by pre-rolling one
+uniform `u_i` per pedestrian from the seed map, then evaluating
+`will_cross_i = (u_i < q(v, d))` with a deterministic `q` based on observed
+speed and distance. The same latent `u_i` is reused by every run; never draw
+again at trigger time. But if drivers have different `v` or `d`, one may
+cross while another does not, so pairing is only by common random numbers,
+not identical pedestrian behaviour. Do not add that behaviour until
+explicitly wanted and calibrated.
+
+### D. Heterogeneity: use exposed map features conservatively
+
+Use segment-specific rates only when the feature is present in the shared
+catalog/map and a parameter is deliberately configured. The current Planner
+catalog includes `junction` and `length_m`; the CARLA scene format also
+records crosswalk polygons. Neither is pedestrian-count data.
+
+| Feature | First-version recommendation | Reason / trade-off |
+|---|---|---|
+| Junction flag | Same baseline rate as mid-block by default; permit a separate multiplier only after calibration. | The flag is available, but no verified evidence here supports its direction or size. |
+| Segment length | Do not multiply per-second rate by length. Use length for geometry and segment traversal time. | Longer spans already create more exposure because the car spends longer there. A length multiplier as well would double-count length in a time-based model. |
+| Crosswalk | Use map polygons to place/shape a crossing; leave arrival rate unchanged unless counts justify a separate crosswalk class. | The polygon describes infrastructure/location, not pedestrian volume. It may affect where a walker starts, not by itself how often one appears. |
+| Traffic | No generic rate multiplier in v1. A measured, scenario-fixed traffic class could be a future input. | Dynamic traffic intensity is not an authoritative static catalog feature; using the ego's observed traffic or traversal order risks breaking paired rolls. |
+| Time of day | No multiplier in v1. If the scenario later supplies a global time bin, use explicit calibrated odds windows and verify Planner forecast semantics first. | No local rates were verified, and the Planner currently selects one forecast for a trip. A changing rate also needs a clearly defined time basis for the seed map. |
+
+These are multiplicative modelling choices, not inferred rates. If calibrated
+factors are introduced, apply them to the rate before converting to
+probability, and publish the resulting per-second `p_pedestrian` for every
+catalog segment. Reject or flag combinations outside 0.001–0.05 / s rather
+than silently clipping odds and making the published model disagree with the
+scenario generator.
+
+### E. Visibility: filter observations, do not erase or duplicate demand
+
+Keep the pedestrian crossing-start process independent from the driver's
+visibility. The Risk API's `p_pedestrian` represents the demand-side crossing
+incident. Runner's common visibility filter controls whether the driver
+observes the spawned pedestrian; it must apply the same way to every driver.
+The driver reacts only to actors that pass that filter and must not query the
+spawn map or CARLA ground truth directly.
+
+Visibility hazards (fog, low light, glare) describe reduced capability, such
+as detection range. Do not multiply `p_pedestrian` by visibility odds or
+remove a pre-rolled crossing when the driver cannot see it. Conversely, do
+not add a second visibility incident for the very same pedestrian crossing
+if that would count one event as both a pedestrian demand and a separate
+hidden-object event. For paired tests, visibility may change the observation
+of the same pedestrian, while the seed map's crossing schedule remains
+unchanged. Evaluation should measure the physical outcome from CARLA state,
+not the Planner's risk penalty.
+
+### F. Calibration and threat/avoidance checks
+
+First choose a measurable target crossing-start probability `p` in the
+required 0.001–0.05 / s range from data if available; otherwise label it as
+an engineering scenario setting. The corresponding rate is
+`r = -ln(1-p)`. If appearance and crossing are parameterized separately,
+use `r_pedestrian = r_appear * q` and `p = 1 - exp(-r_appear*q)` above.
+Do not tune the published odds independently of the seeded generator.
+
+Across many seeds, check the crossing-start count per occupied simulated
+second against the published `p` (or equivalently the rate against `r`),
+with a binomial/Poisson confidence interval appropriate to the statistic.
+Also check the survival probability over `T` seconds against
+`1 - (1-p)^T`. Use repeated one-second exposure windows when checking the
+per-second probability; report sample size and uncertainty rather than
+expecting a short test to equal `p` exactly.
+
+For scenario sanity, hold seed, segment, spawn point, crosswalk/trajectory,
+walker speed, trigger, and visibility conditions fixed. Run at least (1)
+30 km/h with pedestrian braking disabled, and (2) 20 km/h with the braking
+driver enabled. Confirm collision in (1) and collision avoidance in (2)
+from CARLA ground truth; also record minimum separation and time-to-collision.
+Then run the same braking driver at 30 km/h as a control, so speed and braking
+effects are not conflated. Sweep the crossing phase/trigger and walker speed
+to find a reproducible conflict window rather than selecting a seed after
+seeing the desired result.
+
+The supplied rough stopping-distance targets are consistent with
+`d = v*t_reaction + v^2/(2*a)` using `t_reaction = 0.5 s`, dry braking
+deceleration about `5.5 m/s^2`, and wet braking deceleration about
+`3.5 m/s^2`:
+
+| Speed | Reaction distance | Dry stopping distance | Wet stopping distance |
+|---|---:|---:|---:|
+| 30 km/h | 4.17 m | 10.48 m | 14.09 m |
+| 20 km/h | 2.78 m | 5.58 m | 7.19 m |
+
+These are kinematic checks, not Town10 measurements. The candidate 18 m
+trigger is outside those estimated stopping distances, leaving the slower
+braking vehicle a margin if it detects the actor promptly. CARLA braking,
+tick timing, visibility, actor footprint, and crossing phase can change the
+outcome; validate the exact case in simulation and report any failure rather
+than adjusting the Planner's penalty model.
+
 ## Recommended research-backed defaults and limits
 
 1. **Arrival process:** begin with a homogeneous Poisson process as a declared
