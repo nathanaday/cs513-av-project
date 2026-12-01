@@ -395,11 +395,42 @@ method can record `pedestrian_spawned`, `pedestrian_crossing_started`, and
 `pedestrian_crossing_completed` events without changing the run-record
 structure. Register `controller.close` with the caller's cleanup mechanism.
 
-This module deliberately does not resolve map geometry, read a spawn map in
-the driver, or wire itself into Runner code. The event sink and path resolver
-are integration seams so the World team can connect the module without
-changing Planner or Runner. The CARLA module raises on missing blueprints,
-invalid paths, or spawn failure rather than silently dropping a seeded event.
+The adapter deliberately does not resolve map geometry or wire itself into
+Runner callbacks. The standalone scenario below uses its event sink and path
+resolver seams without changing Planner or Runner. The CARLA module raises on
+missing blueprints, invalid paths, or spawn failure rather than silently
+dropping a seeded event.
+
+### Standalone CARLA integration
+
+`risk_api/pedestrian_scenario.py` is an executable integration path that owns
+its synchronous drive loop and `RunLog`; it does not modify Planner or Runner
+callbacks. From `carla-work`, run it with the CARLA 0.9.16 wrapper and a
+Town10 Planner catalog:
+
+```sh
+scripts/carla-python risk_api/pedestrian_scenario.py \
+  --catalog planner-data/town10-mac.json.gz --seed 7 --speed 30
+```
+
+The script selects a deterministic destination from the seed, maps each live
+ego waypoint to the catalog's `r<road>.s<section>.l<lane>` ID, enters the
+segment schedule on transitions, and advances the crossing adapter after each
+tick. It resolves a test crossing at the segment's final OpenDRIVE `s` value
+and uses lane width plus lane orientation to define a curb-to-curb `WalkerControl`
+path. It writes the adapter's spawn, crossing-start, completion, and removal
+events into the existing run log. Empty-roll catalog segments are valid.
+Walkers waiting from a prior segment are not newly triggered after the ego
+leaves that segment; crossings already underway are allowed to finish.
+
+This is a minimal standalone test scenario, not yet a production integration
+with the normal Runner: it uses `BasicAgent`, has no background traffic or
+collision sensor, and its segment-end crossing geometry is a deterministic
+fallback rather than a crosswalk-aware resolver. The in-memory odds are
+computed from the same default parameters as the generator and recorded in
+run settings; the script does not read or write a shared risk odds CSV. A live
+CARLA 0.9.16 run is still needed to verify map resolution, spawning, triggering,
+and cleanup on Town10.
 
 ## Task 4: automated test coverage
 
@@ -413,7 +444,10 @@ invalid paths, or spawn failure rather than silently dropping a seeded event.
   schedule;
 - `RiskAPI.rate_by_mode` versus the Planner's `1 - exp(-rate)` conversion;
 - CARLA adapter spawn, trigger, event logging, path completion, and cleanup
-  using test doubles;
+  using test doubles, including empty-roll segments and not triggering a
+  waiting pedestrian after leaving its segment;
+- standalone scenario Planner segment-ID construction and catalog-to-crossing
+  path resolution using test doubles;
 - the 30 km/h unbraked conflict timing and the 20 km/h stopping margin, plus
   dry/wet stopping-distance arithmetic.
 

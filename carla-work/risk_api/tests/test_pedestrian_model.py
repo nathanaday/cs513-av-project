@@ -74,6 +74,25 @@ def load_carla_module():
 
 
 CARLA_PEDESTRIANS, FAKE_CARLA = load_carla_module()
+FAKE_CARLA.LaneType = types.SimpleNamespace(Driving=object())
+
+
+def load_scenario_module():
+    module_name = "pedestrian_scenario_test_double"
+    spec = importlib.util.spec_from_file_location(
+        module_name, RISK_API_DIR / "pedestrian_scenario.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    with patch.dict(sys.modules, {
+        "carla": FAKE_CARLA,
+        "carla_pedestrians": CARLA_PEDESTRIANS,
+        module_name: module,
+    }):
+        spec.loader.exec_module(module)
+    return module
+
+
+PEDESTRIAN_SCENARIO = load_scenario_module()
 
 
 class GeneratorTests(unittest.TestCase):
@@ -213,13 +232,14 @@ class CarlaModuleTests(unittest.TestCase):
                 return walker
 
         class Ego:
-            @staticmethod
-            def get_location():
-                return FAKE_CARLA.Location()
+            def __init__(self, x=0.0):
+                self.location = FAKE_CARLA.Location(x, 0.0, 0.0)
 
-            @staticmethod
-            def get_transform():
-                return FAKE_CARLA.Transform(FAKE_CARLA.Location())
+            def get_location(self):
+                return self.location
+
+            def get_transform(self):
+                return FAKE_CARLA.Transform(self.location)
 
         path = CARLA_PEDESTRIANS.CrossingPath(
             FAKE_CARLA.Location(8.0, 0.0, 0.0),
@@ -235,6 +255,9 @@ class CarlaModuleTests(unittest.TestCase):
             {"event_id": "r1:pedestrian:00001", "segment_id": "r1",
              "t_after_entry_s": 0.0, "trigger_dist_m": 18.0, "side": "right",
              "walk_speed_mps": 1.4, "will_cross": False},
+            {"event_id": "r1:pedestrian:00002", "segment_id": "r1",
+             "t_after_entry_s": 0.0, "trigger_dist_m": 5.0, "side": "left",
+             "walk_speed_mps": 1.4, "will_cross": True},
         ]
         world, events = World(), []
         controller = CARLA_PEDESTRIANS.CarlaPedestrianCrossings(
@@ -242,23 +265,81 @@ class CarlaModuleTests(unittest.TestCase):
             rolls,
             lambda _record: path,
             lambda kind, timestamp, **detail: events.append((kind, timestamp, detail)),
+            segment_ids=("r1", "empty"),
         )
         try:
             controller.enter_segment("r1", 0.0)
             controller.step(Ego(), 0.05)
-            self.assertEqual(len(world.walkers), 2)
+            self.assertEqual(len(world.walkers), 3)
             self.assertEqual(
                 [kind for kind, _time, _detail in events],
-                ["pedestrian_spawned", "pedestrian_spawned", "pedestrian_crossing_started"],
+                ["pedestrian_spawned", "pedestrian_spawned", "pedestrian_spawned",
+                 "pedestrian_crossing_started"],
             )
             crossing_walker = world.walkers[0]
             crossing_walker.location = FAKE_CARLA.Location(10.0, 2.6, 0.0)
             controller.step(Ego(), 0.10)
             self.assertEqual(events[-1][0], "pedestrian_crossing_completed")
             self.assertEqual(events[-1][2]["event_id"], rolls[0]["event_id"])
+            controller.enter_segment("empty", 0.15)
+            controller.step(Ego(8.0), 0.20)
+            self.assertEqual(
+                sum(kind == "pedestrian_crossing_started" for kind, _, _ in events),
+                1,
+            )
         finally:
             controller.close()
         self.assertTrue(all(not walker.is_alive for walker in world.walkers))
+
+    def test_scenario_resolves_catalog_segment_and_crossing_path(self):
+        class Transform:
+            location = FAKE_CARLA.Location(10.0, 20.0, 1.0)
+
+            @staticmethod
+            def get_right_vector():
+                return FAKE_CARLA.Vector3D(0.0, 2.0, 0.0)
+
+        class Waypoint:
+            transform = Transform()
+            lane_width = 4.0
+
+        class WorldMap:
+            def __init__(self):
+                self.lookup = None
+
+            def get_waypoint_xodr(self, road_id, lane_id, s):
+                self.lookup = (road_id, lane_id, s)
+                return Waypoint()
+
+        world_map = WorldMap()
+        catalog = {
+            "segments": {
+                "r12.s3.l-1": {
+                    "road_id": 12,
+                    "section_id": 3,
+                    "lane_id": -1,
+                    "length_m": 8.0,
+                    "geometry": [{"s": 40.0}, {"s": 43.5}],
+                }
+            }
+        }
+        path = PEDESTRIAN_SCENARIO.resolve_crossing_path(
+            world_map, catalog, {"segment_id": "r12.s3.l-1", "side": "right"}
+        )
+
+        self.assertEqual(world_map.lookup, (12, -1, 43.5))
+        self.assertEqual((path.start_location.x, path.start_location.y), (10.0, 23.0))
+        self.assertEqual((path.end_location.x, path.end_location.y), (10.0, 17.0))
+        self.assertEqual((path.direction.x, path.direction.y), (0.0, -1.0))
+        self.assertEqual(path.length_m, 6.0)
+
+    def test_scenario_uses_planner_segment_id_shape(self):
+        waypoint = types.SimpleNamespace(road_id=296, section_id=0, lane_id=-1)
+
+        self.assertEqual(
+            PEDESTRIAN_SCENARIO.segment_id(waypoint),
+            "r296.s0.l-1",
+        )
 
 
 class ScenarioSanityTests(unittest.TestCase):

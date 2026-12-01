@@ -32,6 +32,7 @@ class CarlaPedestrianCrossings:
         rolls,
         path_resolver: Callable[[Mapping], CrossingPath],
         event_sink: Callable,
+        segment_ids=(),
     ):
         if not callable(path_resolver):
             raise TypeError("path_resolver must be callable")
@@ -44,6 +45,7 @@ class CarlaPedestrianCrossings:
         self._actors = []
         self._active_entry = None
         self._entry_counts = {}
+        self._known_segments = set(segment_ids)
 
         for record in rolls:
             segment_id = record.get("segment_id")
@@ -63,6 +65,7 @@ class CarlaPedestrianCrossings:
                 raise ValueError(f"{event_id}: will_cross must be a boolean")
             if record.get("side") not in ("left", "right"):
                 raise ValueError(f"{event_id}: side must be 'left' or 'right'")
+            self._known_segments.add(segment_id)
             self._by_segment.setdefault(segment_id, []).append(record)
 
         for records in self._by_segment.values():
@@ -78,7 +81,7 @@ class CarlaPedestrianCrossings:
 
     def enter_segment(self, segment_id, entry_time_s):
         """Start the generated time schedule for a segment at its entry time."""
-        if segment_id not in self._by_segment:
+        if segment_id not in self._known_segments:
             raise KeyError(f"no pedestrian rolls for segment {segment_id!r}")
         if not isinstance(entry_time_s, (int, float)) or not math.isfinite(entry_time_s):
             raise ValueError("entry_time_s must be finite")
@@ -89,6 +92,7 @@ class CarlaPedestrianCrossings:
             "entry_time_s": float(entry_time_s),
             "entry_index": entry_index,
             "next_record": 0,
+            "records": self._by_segment.get(segment_id, []),
         }
 
     def step(self, ego, timestamp_s):
@@ -105,7 +109,7 @@ class CarlaPedestrianCrossings:
             elapsed = timestamp_s - entry["entry_time_s"]
             if elapsed < 0:
                 raise ValueError("timestamp_s precedes the active segment entry")
-            records = self._by_segment[entry["segment_id"]]
+            records = entry["records"]
             while (entry["next_record"] < len(records)
                    and records[entry["next_record"]]["t_after_entry_s"] <= elapsed):
                 record = records[entry["next_record"]]
@@ -140,6 +144,10 @@ class CarlaPedestrianCrossings:
                         segment_id=state["record"]["segment_id"],
                         entry_index=state["entry_index"],
                     )
+                continue
+            if (entry is None
+                    or state["record"]["segment_id"] != entry["segment_id"]
+                    or state["entry_index"] != entry["entry_index"]):
                 continue
             if not state["record"]["will_cross"]:
                 continue
