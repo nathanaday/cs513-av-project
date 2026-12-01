@@ -337,6 +337,70 @@ tick timing, visibility, actor footprint, and crossing phase can change the
 outcome; validate the exact case in simulation and report any failure rather
 than adjusting the Planner's penalty model.
 
+## Task 3: implementation specification
+
+The initial implementation uses these values. They are exposed as
+`PedestrianParams` in `risk_api/pedestrian_model.py`; only the final
+`p_pedestrian` column is Planner-facing.
+
+| Parameter | Default | Unit / meaning |
+|---|---:|---|
+| `p_appear_per_s` | 0.01 | Per-second probability of a pedestrian arrival starting on the segment. Internal generator parameter, not a separate risk CSV column. |
+| `p_cross` | 0.5 | Dimensionless Bernoulli mark on each arrival. An assigned crosser waits for the fixed trigger. |
+| `horizon_s` | 180 | Maximum time after a segment entry represented by the pre-rolled arrival schedule. |
+| `trigger_dist_m` | 18 | Fixed ego-to-conflict-point distance that starts the scripted crossing. |
+| `walk_speed_mps` | 1.4 | Fixed scripted walker speed; borrowed as a controlled value from the existing jaywalker demo, not claimed as a population estimate. |
+| `PEDESTRIAN_HAZARD_CODE` | 1 | Stable integer stream discriminator for this hazard. Never use Python's `hash()`. |
+
+The published odds use the thinning formula above:
+`p_pedestrian = 1 - (1 - 0.01)^0.5 = 0.0050125629` per second. The
+generator uses exponential appearance inter-arrival times with rate
+`-ln(1 - p_appear_per_s)`, then independently marks each arrival with
+`p_cross`. It returns records with `event_id`, `segment_id`,
+`t_after_entry_s`, `trigger_dist_m`, `side`, `walk_speed_mps`, and
+`will_cross`. Side is equiprobable left/right. The schedule horizon is fixed
+before a run and must not be extended as a side effect of route evaluation.
+
+```python
+# Run with carla-work/risk_api on PYTHONPATH.
+from pedestrian_model import PedestrianParams, pedestrian_odds_column, pedestrian_rolls
+
+params = PedestrianParams()
+odds = pedestrian_odds_column(catalog["segments"], params)
+rolls = pedestrian_rolls(seed=7, segment_ids=catalog["segments"], params=params)
+# Write odds[sid] to the existing p_pedestrian cell for each catalog row.
+```
+
+`pedestrian_odds_column` returns one value for every input catalog segment,
+including segments with no sampled event in this finite schedule. The seeded
+streams are generated as
+`np.random.default_rng([seed, zlib.crc32(segment_id.encode("utf-8")), 1])`;
+they depend on neither route, speed, driver, nor evaluation order. The
+NumPy dependency is already present in `requirements-carla.txt`; the
+Planner-facing [risk_api.py](../risk_api/risk_api.py) remains standard-library
+only.
+
+`risk_api/carla_pedestrians.py` realizes those records. The World/scenario
+caller supplies a map-specific resolver from a roll (including its `side`)
+to a `CrossingPath`, calls `enter_segment(segment_id, entry_time_s)` when the
+ego enters a catalog segment, and calls `step(ego, timestamp_s)` after each
+CARLA tick. A `CrossingPath` contains curb start, conflict point, curb end,
+normalized crossing direction, and path length. The module spawns a walker
+when a scheduled appearance becomes
+due, leaves `will_cross = false` actors waiting at the curb, and starts
+assigned crossings only when the ego is ahead of the conflict point and
+within that record's fixed trigger distance. It accepts a required
+`event_sink(kind, timestamp, **detail)` callback; an existing `RunLog.event`
+method can record `pedestrian_spawned`, `pedestrian_crossing_started`, and
+`pedestrian_crossing_completed` events without changing the run-record
+structure. Register `controller.close` with the caller's cleanup mechanism.
+
+This module deliberately does not resolve map geometry, read a spawn map in
+the driver, or wire itself into Runner code. The event sink and path resolver
+are integration seams so the World team can connect the module without
+changing Planner or Runner. The CARLA module raises on missing blueprints,
+invalid paths, or spawn failure rather than silently dropping a seeded event.
+
 ## Recommended research-backed defaults and limits
 
 1. **Arrival process:** begin with a homogeneous Poisson process as a declared
