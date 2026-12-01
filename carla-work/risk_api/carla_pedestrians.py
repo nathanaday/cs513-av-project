@@ -129,8 +129,7 @@ class CarlaPedestrianCrossings:
                     )
                 continue
             if state["stage"] != "waiting":
-                if (state["stage"] == "crossing"
-                        and walker.get_location().distance(state["path"].end_location) <= 0.5):
+                if state["stage"] == "crossing" and self._reached_path_end(state):
                     walker.apply_control(carla.WalkerControl(carla.Vector3D(), 0.0))
                     state["stage"] = "complete"
                     self.event_sink(
@@ -221,3 +220,12 @@ class CarlaPedestrianCrossings:
             side=record["side"],
             walk_speed_mps=float(record["walk_speed_mps"]),
         )
+
+    @staticmethod
+    def _reached_path_end(state):
+        path = state["path"]
+        displacement = state["walker"].get_location() - path.start_location
+        progress = (displacement.x * path.direction.x
+                    + displacement.y * path.direction.y
+                    + displacement.z * path.direction.z)
+        return progress >= path.length_m - 0.5

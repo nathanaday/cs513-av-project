@@ -401,6 +401,31 @@ are integration seams so the World team can connect the module without
 changing Planner or Runner. The CARLA module raises on missing blueprints,
 invalid paths, or spawn failure rather than silently dropping a seeded event.
 
+## Task 4: automated test coverage
+
+`risk_api/tests/test_pedestrian_model.py` covers:
+
+- identical seed/segment streams under reordered and subset segment lists,
+  plus different-seed variation;
+- matching odds formula and rejection outside the target odds range;
+- empirical one-second crossing occurrence over 30,000 seeds;
+- more scheduled crossing events during a longer dwell using one fixed roll
+  schedule;
+- `RiskAPI.rate_by_mode` versus the Planner's `1 - exp(-rate)` conversion;
+- CARLA adapter spawn, trigger, event logging, path completion, and cleanup
+  using test doubles;
+- the 30 km/h unbraked conflict timing and the 20 km/h stopping margin, plus
+  dry/wet stopping-distance arithmetic.
+
+The empirical check observed 161 crossing incidents in 30,000 one-second
+trials (`0.005367`) against the published `0.005013 / s`, within the test's
+declared tolerance. CARLA bindings/server are not available in the local
+Python environment, so adapter lifecycle and scenario timing are unit-level
+checks; the collision/avoidance case has **not** been validated in CARLA 0.9.16.
+Run that integration case with the actual WalkerControl, ego braking driver,
+and CARLA ground-truth collision/near-miss logging before treating it as
+scenario-verified.
+
 ## Recommended research-backed defaults and limits
 
 1. **Arrival process:** begin with a homogeneous Poisson process as a declared
