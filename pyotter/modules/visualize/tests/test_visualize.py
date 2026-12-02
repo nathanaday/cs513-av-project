@@ -181,7 +181,7 @@ class Requirements(FigureTest):
         self.assertIn("threshold -6 m/s2", _labels(axes))
         self.assertEqual(figures["braking"].get_suptitle(),
                          "braking: always (eventually[0,0.5] (acceleration_mps2 >= -6))")
-        self.assertEqual(figures["no_collision"].axes[0].get_ylabel(), "f(t)")
+        self.assertEqual(figures["no_collision"].axes[0].get_ylabel(), "f(t) (m/s)")
 
     def test_each_run_carries_its_least_margin_and_verdict(self):
         figures = Visualize.requirements([self.close_call(), steady_run("clear", samples=200)])
@@ -190,8 +190,7 @@ class Requirements(FigureTest):
         self.assertEqual(legend, ["close: breached, -0.50 m", "clear: kept, no road user to measure"])
         self.assertIn("-0.50", _labels(axes))
         low, high = axes.get_ylim()
-        self.assertTrue(low < 1.5 and high > 150.0)
-        self.assertEqual(axes.get_yscale(), "symlog")
+        self.assertTrue(low < 1.5 and high < 60.0)   # the 150 m and 90 m gaps are beyond the cap, not drawn
         ahead = figures["min_gap_ahead"].axes[0]
         self.assertIn("+1.00", _labels(ahead))
         self.assertEqual(ahead.get_yscale(), "linear")

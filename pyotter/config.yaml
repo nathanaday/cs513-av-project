@@ -100,12 +100,27 @@ driver:
     min_detection_range_m: 5.0
     comfortable_deceleration_mps2: 3.0
     wet_braking_loss: 0.5
+    # How far ahead in time the driver predicts where a pedestrian it sees will walk.
+    # 0 turns it off: the driver then reacts only to pedestrians already in its path.
+    anticipation_s: 3.0
+    # Drive no faster than the car can stop, at its planned braking, min_gap_m short of a
+    # road user that appears at the edge of its sight. false drives at the planned speed.
+    drive_within_sight: true
     vehicle_blueprint: vehicle.tesla.model3
   evaluation:
     # An acceleration limit is breached only when exceeded for this long.
     sustained_s: 0.5
     # Margins on the speed limit are compared against the tolerance, or this if larger.
     least_speed_scale_mps: 1.0
+    # A contact counts as a collision only when the car moves faster than this.
+    # Below it the car was standing still, and a walker walked into it.
+    least_impact_speed_mps: 0.5
+    # The gap limits apply only while the car moves faster than this: a road user that
+    # comes close to a stopped car is not a gap the driver left.
+    moving_above_mps: 0.5
+    # Gaps are capped here, so that "no road user" reads as "at least this far" (the
+    # driver's clear-weather sight) instead of the 1000 m placeholder.
+    gap_cap_m: 60.0
   controller:
     speed_gain: 1.2
     speed_memory_gain: 0.4
@@ -114,6 +129,11 @@ driver:
     # Rough pedal response of the car.
     full_throttle_mps2: 9.0
     full_brake_mps2: 8.0
+    # The real brake is weaker than this model at part pedal (pedal 0.55 gave 3.4 m/s2 when
+    # 6 was asked). While braking, pedal is added at this rate per m/s2 short per second,
+    # with the measured acceleration clipped to this much beyond the limits.
+    brake_trim_gain: 0.5
+    brake_trim_clip_mps2: 2.0
     cruise_throttle_per_mps: 0.037
     least_grip: 0.1
     # Holding still: brake this hard once a stop is wanted and the car is slow.
@@ -134,6 +154,10 @@ driver:
   runner:
     wet_friction_loss: 0.6      # share of tire friction lost at full wetness
     stop_margin_m: 1.0
+    anticipation_step_s: 0.25   # time between a pedestrian's predicted positions
+    # The car stops while a walker is, or within this time will be, closer to its body
+    # than the safety requirement's min_gap_m, and drives on once the walker has moved away.
+    walker_lookahead_s: 1.0
     settle_ticks: 20            # ticks held still after spawning the car
     contact_gap_s: 1.0          # contacts closer than this are one collision
     report_every_s: 10.0
@@ -141,8 +165,10 @@ driver:
     wheelbase_per_half_length: 1.2
     walker:
       speed_mps: 1.4
-      walk_m: 9.0
-      start_off_m: 2.75         # to the right of the lane center
+      # A walker starts off the road, outside the driver's path (path_half_width_m + radius_m),
+      # so the driver sees it walk in. It ends 6.25 m left of the lane center.
+      walk_m: 12.25
+      start_off_m: 6.0          # to the right of the lane center
       radius_m: 0.4
       spawn_lift_m: 1.0
     # CARLA weather values, in percent, at full severity.

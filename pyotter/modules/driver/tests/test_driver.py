@@ -5,11 +5,13 @@ from pathlib import Path
 
 from pyotter import Driver, Planner, World
 from pyotter.core import DrivingSafetyReq, RoadGraphError, WorldHazardLibrary, WorldRoadGraph
+from pyotter.core.utilities.config import CONFIG
 from pyotter.modules.driver import (
     NO_GAP_M, DriverModel, DrivingScenario, DrivingScenarioTelemetry, Outcome, Signal, TelemetryEventKind,
 )
 from pyotter.modules.driver.controller import (
-    RouteFollower, SpeedControl, allowed_speed, box_gap, lookahead_m, steer_toward,
+    RouteFollower, SpeedControl, allowed_speed, anticipated, box_gap, lookahead_m, sight_speed, steer_toward,
+    walker_too_close,
 )
 
 
@@ -112,6 +114,42 @@ class Control(unittest.TestCase):
         self.assertIsNone(self.follower.gap_ahead(50.0, [(x, y, 0.4)], 60.0))
         self.assertIsNone(self.follower.gap_ahead(10.0, [(x + 30.0, y + 30.0, 0.4)], 60.0))
 
+    def _left_of_route(self, along_m):
+        """The unit vector pointing to the left of the route at a distance along it."""
+        x0, y0 = self.follower.point_at(along_m)
+        x1, y1 = self.follower.point_at(along_m + 1.0)
+        length = math.hypot(x1 - x0, y1 - y0)
+        return -(y1 - y0) / length, (x1 - x0) / length
+
+    def test_anticipation_sees_a_walker_heading_into_the_path(self):
+        x, y = self.follower.point_at(40.0)
+        nx, ny = self._left_of_route(40.0)
+        start = (x + 6.0 * nx, y + 6.0 * ny)                # 6 m beside the route, outside the path
+        walker = (*start, 0.4, -1.4 * nx, -1.4 * ny)        # walking toward it at 1.4 m/s
+        self.assertIsNone(self.follower.gap_ahead(10.0, [(*start, 0.4)], 60.0))
+        coming = anticipated([walker], 3.0, 0.25)
+        self.assertAlmostEqual(self.follower.gap_ahead(10.0, coming, 60.0), 29.6, delta=0.5)
+
+    def test_a_walker_starts_outside_the_path_and_crosses_all_of_it(self):
+        walker, path_half_width = CONFIG.driver.runner.walker, CONFIG.driver.controller.path_half_width_m
+        self.assertGreater(walker.start_off_m, path_half_width + walker.radius_m)
+        self.assertGreater(walker.walk_m - walker.start_off_m, path_half_width + walker.radius_m)
+
+    def test_the_car_stops_for_a_walker_at_or_coming_to_arms_length_from_any_side(self):
+        # The car at the origin faces +x, 4.8 m long and 2 m wide; clearance 1 m, looking 1 s ahead.
+        def close(x, y, vx, vy):
+            return walker_too_close((0.0, 0.0, 0.0), 2.4, 1.0, [(x, y, 0.4, vx, vy)], 1.0, 1.0)
+
+        self.assertFalse(close(0.0, 2.9, 0.0, 0.0))     # standing 1.5 m beside the car
+        self.assertTrue(close(0.0, 2.0, 0.0, 0.0))      # 0.6 m beside it, not in front
+        self.assertTrue(close(0.0, 3.5, 0.0, -1.4))     # 2.1 m away, walking toward it
+        self.assertFalse(close(0.0, 3.5, 0.0, 1.4))     # 2.1 m away, walking off
+        self.assertFalse(walker_too_close((0.0, 0.0, 0.0), 2.4, 1.0, [], 1.0, 1.0))
+
+    def test_no_anticipation_is_only_where_they_are_now(self):
+        self.assertEqual(anticipated([(1.0, 2.0, 0.4, 1.4, 0.0)], 0.0, 0.25), [(1.0, 2.0, 0.4)])
+        self.assertEqual(len(anticipated([(1.0, 2.0, 0.4, 1.4, 0.0)], 3.0, 0.25)), 13)
+
     def test_steering_turns_toward_the_target(self):
         self.assertEqual(steer_toward(0, 0, 0, (10.0, 0.0), 2.9, 70.0), 0.0)
         self.assertGreater(steer_toward(0, 0, 0, (10.0, 3.0), 2.9, 70.0), 0.0)
@@ -124,6 +162,13 @@ class Control(unittest.TestCase):
         self.assertAlmostEqual(allowed_speed(8.0, 6.0, 3.0), 6.0)
         self.assertEqual(allowed_speed(8.0, -1.0, 3.0), 0.0)
         self.assertEqual(allowed_speed(8.0, 100.0, 3.0), 8.0)
+
+    def test_the_car_drives_no_faster_than_it_can_stop_within_its_sight(self):
+        # 8 m of sight, a 2.4 m half-length and a 2 m gap leave 3.6 m to stop in at 3 m/s2.
+        self.assertAlmostEqual(sight_speed(8.0, 2.4, 2.0, 3.0), (2 * 3.0 * 3.6) ** 0.5)
+        self.assertGreater(sight_speed(60.0, 2.4, 2.0, 3.0), 50 / 3.6)   # clear sight: no cap in town
+        self.assertGreater(sight_speed(3.0, 2.4, 2.0, 3.0), 0.0)         # sees almost nothing: still creeps
+        self.assertTrue(DriverModel().drive_within_sight)
 
     def test_speed_control_stays_inside_the_safety_limits(self):
         throttle, brake = SpeedControl(DriverModel()).command(0.0, 8.0, 0.05)
@@ -145,6 +190,21 @@ class Control(unittest.TestCase):
         _, slippery = SpeedControl(DriverModel(), grip=0.5).command(6.0, 5.0, 0.05, stop_within_m=4.0)
         self.assertAlmostEqual(slippery, 2 * firm)
         self.assertEqual(SpeedControl(DriverModel()).command(0.1, 0.0, 0.05), (0.0, 0.6))
+
+    def test_the_brake_presses_harder_until_the_car_slows_as_asked(self):
+        # A brake as weak as CARLA's at part pedal: little more than coasting until 0.7, then steep.
+        def deceleration(brake):
+            return 2.3 + 1.5 * brake if brake < 0.7 else 3.35 + 30.0 * (brake - 0.7)
+        control, speed, measured, achieved = SpeedControl(DriverModel()), 8.0, None, []
+        for _ in range(30):
+            _, brake = control.command(speed, 0.0, 0.05, stop_within_m=0.5, measured_mps2=measured)
+            measured = -deceleration(brake)
+            speed += measured * 0.05
+            achieved.append(-measured)
+        self.assertLess(achieved[0], 4.0)                    # the pedal model alone: too weak
+        self.assertTrue(all(5.5 < a < 7.0 for a in achieved[5:19]))   # within 0.25 s: near the 6 m/s2 asked
+        control.command(speed, 8.0, 0.05, measured_mps2=measured)
+        self.assertEqual(control.brake_trim, 0.0)            # dropped once the car speeds up again
 
     def test_box_gap_is_measured_from_the_body(self):
         self.assertAlmostEqual(box_gap(0, 0, 0, 2.4, 1.0, 10.0, 0.0, 0.4), 7.2)
@@ -188,6 +248,31 @@ class Evaluation(unittest.TestCase):
         self.assertEqual(result.collisions, 1)
         self.assertEqual(result.closest.name, "no_collision")
         self.assertIn("BREACHED", result.summary())
+
+    def test_a_walker_walking_into_a_stopped_car_is_not_a_collision(self):
+        speeds, hits = [8.0] * 200, [0.0] * 200
+        speeds[140:] = [0.0] * 60   # the car has stopped
+        hits[150] = 1.0             # and a walker walks into it
+        record = telemetry(speed_mps=speeds, collision=hits)
+        record.add_event(7.5, "collision", other="walker.pedestrian.0001")
+        result = Driver.evaluate(record)
+        self.assertTrue(result.get("no_collision").satisfied)
+        self.assertEqual(result.collisions, 0)
+
+    def test_a_walker_close_to_a_stopped_car_is_not_a_gap_breach(self):
+        speeds, gaps = [8.0] * 200, [NO_GAP_M] * 200
+        speeds[100:] = [0.0] * 100        # the car has stopped
+        gaps[60], gaps[150] = 3.0, 0.5    # 3 m while moving, then 0.5 m while stopped
+        result = Driver.evaluate(telemetry(speed_mps=speeds, gap_m=gaps, gap_ahead_m=gaps))
+        self.assertTrue(result.get("min_gap").satisfied)
+        self.assertAlmostEqual(result.get("min_gap").robustness, 1.0)   # from the 3 m while moving
+        self.assertAlmostEqual(result.get("min_gap").worst_time_s, 60 * 0.05)
+
+    def test_no_road_user_reads_as_the_cap_not_the_placeholder(self):
+        cap_m = CONFIG.driver.evaluation.gap_cap_m
+        result = Driver.evaluate(telemetry())
+        self.assertAlmostEqual(result.get("min_gap").robustness, cap_m - 2.0)
+        self.assertAlmostEqual(result.get("min_gap_ahead").robustness, cap_m - 5.0)
 
     def test_one_tick_of_acceleration_past_the_limit_is_not_a_breach(self):
         spike = [0.0] * 200

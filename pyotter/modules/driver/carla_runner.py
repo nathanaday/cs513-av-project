@@ -24,7 +24,10 @@ from ...core.models.world_road_graph import WorldRoadGraph
 from ...core.utilities.config import CONFIG
 from ...core.utilities.sun import facing_factor
 from ..world.models.world_hazard_spawns import EventSpawn, SunGlare
-from .controller import RouteFollower, SpeedControl, allowed_speed, box_gap, lookahead_m, steer_toward
+from .controller import (
+    RouteFollower, SpeedControl, allowed_speed, anticipated, box_gap, lookahead_m, sight_speed, steer_toward,
+    walker_too_close,
+)
 from .models.driving_scenario import DrivingScenario
 from .models.driving_scenario_telemetry import NO_GAP_M, DrivingScenarioTelemetry, Outcome, TelemetryEventKind
 
@@ -194,6 +197,15 @@ class _Walkers:
             circles.append((location.x, location.y, SETTINGS.walker.radius_m))
         return circles
 
+    def motions(self) -> list[tuple[float, float, float, float, float]]:
+        """Each walker now, as (x, y, radius, vx, vy). A walker keeps walking straight at its set speed."""
+        motions = []
+        for walker in self.walking:
+            location = walker.actor.get_location()
+            direction, speed = walker.control.direction, walker.control.speed
+            motions.append((location.x, location.y, SETTINGS.walker.radius_m, direction.x * speed, direction.y * speed))
+        return motions
+
     def actor_ids(self) -> list[int]:
         return [walker.actor.id for walker in self.walking]
 
@@ -347,6 +359,7 @@ class _ScenarioRun:
         car = self._car_state()
         self.progress_m = self.follower.locate(car.x, car.y, self.progress_m)
         target_mps, limit_mps, _ = self.follower.plan_at(self.progress_m)
+        planned_mps = target_mps
         remaining_m = self.follower.length_m - self.progress_m
 
         others = self.walkers.circles()
@@ -357,21 +370,40 @@ class _ScenarioRun:
         night = sun.night_loss if sun else 0.0
         reach_m = driver.detection_range(min(1.0, self.fog + (1.0 - self.fog) * night + glare))
         ahead_m = self.follower.gap_ahead(self.progress_m, others, reach_m)
+        # Drive no faster than the car can stop for a road user that appears at the edge of its sight.
+        if driver.drive_within_sight:
+            target_mps = min(target_mps, sight_speed(reach_m, self.half_length, driver.safety.min_gap_m,
+                                                     self.deceleration_mps2))
 
-        # Stop for the destination, or short of a road user in the path, whichever is nearer.
+        # Pedestrians the driver can see, and where they will walk over the next few seconds.
+        # Only the driving uses this; the recorded gap ahead stays the road user in the path now.
+        motions = self.walkers.motions()
+        seen = [motion for motion in motions if math.hypot(motion[0] - car.x, motion[1] - car.y) <= reach_m]
+        coming = anticipated(seen, driver.anticipation_s, SETTINGS.anticipation_step_s)
+        coming_m = self.follower.gap_ahead(self.progress_m, coming, reach_m)
+        nearest_m = min((gap for gap in (ahead_m, coming_m) if gap is not None), default=None)
+
+        # Stop for the destination, or short of a road user in the path or about to enter it, whichever is nearer.
         room_m = remaining_m
         blocked_m = None
-        if ahead_m is not None:
-            blocked_m = ahead_m - self.half_length - driver.safety.min_gap_m - SETTINGS.stop_margin_m
+        if nearest_m is not None:
+            blocked_m = nearest_m - self.half_length - driver.safety.min_gap_m - SETTINGS.stop_margin_m
             room_m = min(room_m, blocked_m)
+        # A walker at, or about to come within, the minimum gap of the car's body from any side:
+        # stop as hard as the braking limit allows, and drive on once it has moved away.
+        if walker_too_close((car.x, car.y, car.yaw_deg), self.half_length, self.half_width, motions,
+                            SETTINGS.walker_lookahead_s, driver.safety.min_gap_m):
+            room_m, blocked_m = 0.0, 0.0
         wanted_mps = allowed_speed(target_mps, room_m, self.deceleration_mps2)
-        throttle, brake = self.speed_control.command(car.speed_mps, wanted_mps, self.scenario.delta_s, blocked_m)
+        measured_mps2 = None
+        if len(self.telemetry):
+            measured_mps2 = (car.speed_mps - self.last_speed_mps) / self.scenario.delta_s
+        throttle, brake = self.speed_control.command(car.speed_mps, wanted_mps, self.scenario.delta_s, blocked_m,
+                                                     measured_mps2)
         aim = self.follower.point_at(self.progress_m + lookahead_m(car.speed_mps))
         steer = steer_toward(car.x, car.y, car.yaw_deg, aim, self.wheelbase_m, self.max_steer_deg)
 
-        acceleration = 0.0
-        if len(self.telemetry):
-            acceleration = (car.speed_mps - self.last_speed_mps) / self.scenario.delta_s
+        acceleration = 0.0 if measured_mps2 is None else measured_mps2
         self.telemetry.add_sample(
             time_s=now_s,
             x=car.x,
@@ -380,7 +412,7 @@ class _ScenarioRun:
             yaw_deg=car.yaw_deg,
             speed_mps=car.speed_mps,
             acceleration_mps2=acceleration,
-            target_speed_mps=target_mps,
+            target_speed_mps=planned_mps,
             speed_limit_mps=limit_mps,
             allowed_speed_mps=wanted_mps,
             throttle=throttle,
