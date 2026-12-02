@@ -30,6 +30,8 @@ from .controller import (
 )
 from .models.driving_scenario import DrivingScenario
 from .models.driving_scenario_telemetry import NO_GAP_M, DrivingScenarioTelemetry, Outcome, TelemetryEventKind
+from .models.road_user_track import RoadUserTrack
+from .road_users import walker_path
 
 SERVER = CONFIG.carla
 SETTINGS = CONFIG.driver.runner
@@ -127,8 +129,11 @@ class _CarState:
 class _Walker:
     actor: object
     control: object
+    start_s: float
     end_s: float
     detail: dict
+    track: RoadUserTrack
+    half_height_m: float
 
 
 class _Walkers:
@@ -157,22 +162,17 @@ class _Walkers:
                 self.telemetry.add_event(now_s, TelemetryEventKind.HAZARD_ENDED, **walker.detail)
             else:
                 walker.actor.apply_control(walker.control)
+                # A walker spawned on this tick reports the origin until the simulation ticks.
+                if now_s > walker.start_s:
+                    self._record(walker, now_s)
 
     def _start(self, event: EventSpawn, now_s: float) -> None:
         """Place a walker to the right of the lane, facing across it, and set it walking."""
         carla = self.carla
-        settings = SETTINGS.walker
         segment = self.graph.get_segment(event.position.segment_id)
-        x, y, z = segment.point_at(event.position.offset_m)
-        heading = math.radians(segment.heading_at(event.position.offset_m))
-        right_x = -math.sin(heading)
-        right_y = math.cos(heading)
-        location = carla.Location(
-            x + right_x * settings.start_off_m,
-            y + right_y * settings.start_off_m,
-            z + settings.spawn_lift_m,
-        )
-        place = carla.Transform(location, carla.Rotation(yaw=math.degrees(heading) - 90.0))
+        path = walker_path(segment, event.position.offset_m)
+        location = carla.Location(path.x, path.y, path.z + SETTINGS.walker.spawn_lift_m)
+        place = carla.Transform(location, carla.Rotation(yaw=path.yaw_deg))
         blueprint = self.blueprints[self.attempts % len(self.blueprints)]
         self.attempts += 1
         actor = self.world.try_spawn_actor(blueprint, place)
@@ -185,9 +185,20 @@ class _Walkers:
             self.telemetry.add_event(now_s, TelemetryEventKind.HAZARD_BLOCKED, **detail)
             return
         self.telemetry.add_event(now_s, TelemetryEventKind.HAZARD_STARTED, **detail)
-        control = carla.WalkerControl(direction=carla.Vector3D(-right_x, -right_y, 0.0), speed=settings.speed_mps)
-        end_s = now_s + settings.walk_m / settings.speed_mps
-        self.walking.append(_Walker(actor, control, end_s, detail))
+        control = carla.WalkerControl(direction=carla.Vector3D(path.direction_x, path.direction_y, 0.0),
+                                      speed=path.speed_mps)
+        track = RoadUserTrack(kind=event.hazard_id, detail=dict(detail))
+        self.telemetry.road_users.append(track)
+        walker = _Walker(actor, control, now_s, now_s + path.duration_s, detail, track, actor.bounding_box.extent.z)
+        self.walking.append(walker)
+
+    @staticmethod
+    def _record(walker: _Walker, now_s: float) -> None:
+        """Add where the walker is now to its track, with z on the ground under it."""
+        transform = walker.actor.get_transform()
+        location = transform.location
+        walker.track.add_sample(now_s, location.x, location.y, location.z - walker.half_height_m,
+                                transform.rotation.yaw)
 
     def circles(self) -> list[tuple[float, float, float]]:
         """Each walker now, as (x, y, radius)."""

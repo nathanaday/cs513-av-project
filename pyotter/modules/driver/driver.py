@@ -15,7 +15,9 @@ from .models.driver_model import DriverModel
 from .models.driving_safety_evaluation import DrivingSafetyEvaluation, RequirementResult, SafetyRequirement
 from .models.driving_scenario import DrivingScenario
 from .models.driving_scenario_telemetry import DrivingScenarioTelemetry, Signal, TelemetryEventKind
+from .models.road_user_track import RoadUserTrack
 from .models.scenario_catalog import ScenarioCatalog
+from .road_users import road_users_of
 
 KMH_PER_MPS = 3.6
 # A collision signal is 0 or 1, so the midpoint separates the two with equal margin.
@@ -59,6 +61,20 @@ class Driver:
         from .carla_runner import run_scenario
 
         return run_scenario(scenario, host=host, port=port, timeout_s=timeout_s)
+
+    @staticmethod
+    def road_users(telemetry: DrivingScenarioTelemetry, graph: WorldRoadGraph) -> list[RoadUserTrack]:
+        """The path of each other road user in a run.
+
+        Runs recorded before road users were tracked have their pedestrians
+        rebuilt from the run's start and end events, walking where this version
+        of pyotter sends a walker. Those tracks are marked `rebuilt`.
+
+        Args:
+            telemetry: The run.
+            graph: The road graph the run was driven on, from its scenario.
+        """
+        return road_users_of(telemetry, graph)
 
     @staticmethod
     def requirements(safety: DrivingSafetyReq) -> list[SafetyRequirement]:

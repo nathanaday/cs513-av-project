@@ -47,6 +47,8 @@ Driving module entities:
 - Driving scenario telemetry (DST) - the telemetry (speed, acceleration, bounds) of a scenario run
 - Driving safety evaluation (DSE) - evaluated score based on the safety critera 
 
+Telemetry records the path of each pedestrian while it is in the run, as `road_users`. `Driver.road_users(telemetry, graph)` returns those paths. For a run recorded before pedestrians were tracked, it rebuilds them from the run's start and end events and marks them `rebuilt`. A rebuilt walker walks the straight line it was sent on, with this version's walker settings.
+
 `Driver.catalog(paths)` reads scenario files for viewing and groups them by the forecast they share, then by the roll they share. It reads a file whose driver has fields this version does not know, which `DrivingScenario.load` refuses.
 
 

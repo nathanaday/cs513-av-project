@@ -9,6 +9,7 @@ from ....core.utilities.config import CONFIG
 from ....core.utilities.json_file import read_json, write_json
 from ....core.utilities.text_enum import TextEnum
 from .driver_model import DriverModel
+from .road_user_track import RoadUserTrack
 
 NO_GAP_M = 1000.0
 
@@ -101,6 +102,8 @@ class DrivingScenarioTelemetry:
         conditions: The severity of each condition in the run, by name.
         provenance: Where the run was driven: client, server and host.
         signals: Equal-length columns, one value per tick.
+        road_users: The path of each other road user while it was in the run.
+            Runs recorded before road users were tracked have none.
     """
 
     scenario_name: str
@@ -116,6 +119,7 @@ class DrivingScenarioTelemetry:
     outcome: Outcome = Outcome.ERROR
     signals: dict[Signal, list[float]] = field(default_factory=_empty_signals)
     events: list[TelemetryEvent] = field(default_factory=list)
+    road_users: list[RoadUserTrack] = field(default_factory=list)
     scenario_fingerprint: str = ""
     schema_version: int = CONFIG.schema_version
 
@@ -159,6 +163,8 @@ class DrivingScenarioTelemetry:
         lengths = {len(column) for column in self.signals.values()}
         if set(self.signals) != set(Signal) or len(lengths) != 1:
             raise ValueError("telemetry needs every signal, all of the same length")
+        for track in self.road_users:
+            track.validate()
 
     def to_dict(self) -> dict:
         data = asdict(self)
@@ -172,6 +178,9 @@ class DrivingScenarioTelemetry:
     def from_dict(cls, data: dict) -> DrivingScenarioTelemetry:
         """Build and validate telemetry from the output of `to_dict`.
 
+        Data without `road_users`, written before road users were tracked,
+        reads as a run with none.
+
         Raises:
             ValueError: If a signal, outcome or event kind is unknown, or the
                 signals are incomplete.
@@ -183,6 +192,7 @@ class DrivingScenarioTelemetry:
         fields["events"] = [
             TelemetryEvent(raw["time_s"], TelemetryEventKind(raw["kind"]), raw["detail"]) for raw in data["events"]
         ]
+        fields["road_users"] = [RoadUserTrack(**raw) for raw in data.get("road_users", [])]
         telemetry = cls(**fields)
         telemetry.validate()
         return telemetry
