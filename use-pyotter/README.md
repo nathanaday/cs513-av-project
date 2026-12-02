@@ -68,7 +68,10 @@ uv run otter-scenarios                        # list
 uv run otter-scenarios push runs/*.json.gz    # add files
 uv run otter-scenarios show f6d9              # map, seed, route, conditions, events
 uv run otter-scenarios pull f6d9              # download to runs/v1/scenarios/
+uv run otter-scenarios forecasts              # each forecast in the library, and the named ones
 ```
+
+`scenario_library.ipynb` draws the same overview: the named forecasts, every forecast in the library with its map, and how to draw one roll and its routes. A scenario file does not store its forecast's name, so both group files by the forecast on their graph and name a forecast only when it matches one in pyotter's `config.yaml`. The others are labelled custom and named after their files.
 
 Build one scenario file with `drive_scenario.ipynb`, or the whole scenario set with `otter-build`. A file is stored as `v1/scenarios/NAME.SHORT.json.gz`, where NAME is the file's name and SHORT is the first 12 characters of its fingerprint. When two scenarios share a name, refer to them by fingerprint.
 

@@ -24,7 +24,7 @@ from huggingface_hub.errors import EntryNotFoundError, HfHubHTTPError, Repositor
 from pyotter import Driver
 from pyotter.core.utilities.config import CONFIG
 from pyotter.core.utilities.json_file import file_fingerprint
-from pyotter.modules.driver import DrivingScenario, DrivingScenarioTelemetry
+from pyotter.modules.driver import DrivingScenario, DrivingScenarioTelemetry, ScenarioCatalog
 
 from .console import LabError
 from .settings import RUNS, SETTINGS
@@ -210,6 +210,14 @@ class ScenarioLibrary:
         if not _has_fingerprint(entry.local, entry):
             raise LabError(f"{entry.path} in {self.repo} does not have the fingerprint in its name.")
         return entry.local
+
+    def fetch_all(self) -> list[Path]:
+        """Every scenario's file under `runs/`, downloading those not already there."""
+        return [self.fetch(entry) for entry in self.entries()]
+
+    def catalog(self) -> ScenarioCatalog:
+        """Every scenario, downloaded and grouped by forecast and roll."""
+        return Driver.catalog(self.fetch_all())
 
 
 def _scenario_entry(file) -> ScenarioEntry | None:

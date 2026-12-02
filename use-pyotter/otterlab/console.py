@@ -6,6 +6,8 @@ from rich.console import Console
 from rich.table import Table
 
 console = Console(highlight=False)
+if console.is_jupyter:
+    console.width = 200  # Jupyter's default of 115 columns wraps the lab's tables
 
 OK = "[green]✓[/green]"
 FAIL = "[red]✗[/red]"
