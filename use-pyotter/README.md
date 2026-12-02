@@ -100,6 +100,8 @@ uv run otter-results sync                 # upload local results the library lac
 uv run otter-results push FILE-telemetry.json.gz    # add a run driven outside the cluster
 ```
 
+`evaluation_viewer.ipynb` pulls the runs of one scenario and evaluates them again with the checkout's pyotter. It prints a table of every run with each requirement's margin, draws the safety graphs of each driver's latest run, and writes one run as a Rerun replay (`RUN.rrd`, beside its telemetry) to play back in the Rerun viewer.
+
 A drive job uploads its own result. If that upload fails, the job ends with status 3, the files stay in `runs/v1/telemetry/`, and `otter-results sync` uploads them later. The library commands need no cluster, so they also work on a laptop.
 
 ## How It Works

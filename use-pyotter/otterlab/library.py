@@ -71,11 +71,21 @@ class ScenarioEntry:
 
 @dataclass(frozen=True)
 class RunEntry:
-    """The telemetry of one run in the library."""
+    """The telemetry of one run in the library.
+
+    Attributes:
+        scenario: The label of the scenario the run drove, `NAME.SHORT`.
+        run_id: The UTC time the drive started and the Slurm job that drove it.
+    """
 
     scenario: str
     run_id: str
     size: int
+
+    @property
+    def local(self) -> Path:
+        """Where the run's telemetry is kept under `runs/`."""
+        return ResultsLibrary.telemetry_path(self.scenario, self.run_id)
 
 
 @contextmanager
@@ -308,6 +318,14 @@ class ResultsLibrary:
                 commit_message=message,
             )
         return commit.commit_url
+
+    def local(self, scenario: str = "") -> list[RunEntry]:
+        """The runs already under `runs/`, or those of the scenarios whose label starts with `scenario`."""
+        runs = []
+        for path in sorted((RUNS / TELEMETRY).glob(f"{scenario}*/*{TELEMETRY_SUFFIX}")):
+            run_id = path.name.removesuffix(TELEMETRY_SUFFIX)
+            runs.append(RunEntry(path.parent.name, run_id, path.stat().st_size))
+        return sorted(runs, key=lambda run: (run.scenario, run.run_id))
 
     def pull(self, scenario: str = "") -> Path:
         """Download every run, or those of the scenarios whose label starts with `scenario`."""
