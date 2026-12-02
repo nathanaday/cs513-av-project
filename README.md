@@ -38,7 +38,7 @@ On November 22, 2026:
 - pyotter has its world, planner, driver, and visualize modules, with an offline test suite that needs no simulator.
 - The naive, always-cautious, and risk-aware drivers each drove one Town10 scenario to arrival on a Mac's headless CARLA server and produced telemetry ([environments](use-pyotter/carla/README.md)).
 - The CARC Discovery launcher is written and rehearsed against stand-ins for the cluster. It has not yet run on Discovery ([details](use-pyotter/README.md#status)).
-- The comparison across many scenarios, which the final report needs, has not been run.
+- The comparison across many scenarios, which the final report needs, ran on a Mac's headless CARLA server on December 1, 2026: 2,100 drives over 10 trips, six forecasts and five seeds. Checking it on CARC is still to do.
 
 | Date | Milestone |
 | :---- | :---- |
