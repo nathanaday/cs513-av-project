@@ -230,6 +230,32 @@ class Jobs(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OTTER_HOME": "/somewhere"}):
             self.assertEqual(container.image_path(), Path("/somewhere/images/carla-toolchain-0.9.16-1.sif"))
 
+    def test_the_image_is_unpacked_beside_it_and_the_build_folder_removed(self):
+        seen = {}
+
+        def pull(command, env):
+            seen["build"] = Path(env["APPTAINER_TMPDIR"])
+            seen["existed"] = seen["build"].is_dir()
+            Path(command[3]).write_bytes(b"sif")
+            return SimpleNamespace(returncode=0)
+
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.dict(os.environ, {"OTTER_HOME": folder}), \
+                mock.patch.object(container.subprocess, "run", side_effect=pull):
+            image = container.ensure_image()
+            self.assertTrue(image.exists())
+            self.assertTrue(seen["existed"])
+            self.assertEqual(seen["build"].parent, image.parent)
+            self.assertFalse(seen["build"].exists())
+
+    def test_a_failed_pull_leaves_nothing_behind(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.dict(os.environ, {"OTTER_HOME": folder}), \
+                mock.patch.object(container.subprocess, "run", return_value=SimpleNamespace(returncode=255)):
+            with self.assertRaises(LabError):
+                container.ensure_image()
+            self.assertEqual(list((Path(folder) / "images").iterdir()), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -33,10 +34,10 @@ def prepare_storage() -> Path:
     except OSError as error:
         raise LabError(
             f"Cannot create {folder} for the toolchain image ({error.strerror}).",
-            "Set OTTER_HOME to a folder of yours with about 15 GB free, or change `storage` in otter.yaml.",
+            "Set OTTER_HOME to a folder of yours with about 40 GB free, or change `storage` in otter.yaml.",
         ) from error
     if not os.access(folder, os.W_OK):
-        raise LabError(f"Cannot write to {folder}.", "Set OTTER_HOME to a folder of yours with about 15 GB free.")
+        raise LabError(f"Cannot write to {folder}.", "Set OTTER_HOME to a folder of yours with about 40 GB free.")
     return folder
 
 
@@ -44,7 +45,9 @@ def ensure_image() -> Path:
     """Convert the toolchain image to a file Apptainer can run, unless that is already done.
 
     The image is written under a temporary name and renamed when complete, so
-    an interrupted pull never leaves a file that looks finished.
+    an interrupted pull never leaves a file that looks finished. Apptainer
+    unpacks the image in a build folder beside it rather than in /tmp, which
+    is held in memory on CARC's compute nodes.
 
     Raises:
         LabError: If the pull fails.
@@ -54,14 +57,20 @@ def ensure_image() -> Path:
         return image
     prepare_storage()
     partial = image.with_name(f".{image.name}.{os.getpid()}.partial")
+    build = image.with_name(f".build-{os.getpid()}")
+    build.mkdir()
+    environment = dict(os.environ)
+    environment["APPTAINER_TMPDIR"] = str(build)
     command = ["apptainer", "pull", "--disable-cache", str(partial), f"docker://{SETTINGS.image}"]
-    done = subprocess.run(command)
+    try:
+        done = subprocess.run(command, env=environment)
+    finally:
+        shutil.rmtree(build, ignore_errors=True)
     if done.returncode != 0 or not partial.exists():
         partial.unlink(missing_ok=True)
         raise LabError(
             f"Could not pull {SETTINGS.image}.",
-            "If the image is private, export APPTAINER_DOCKER_USERNAME (your GitHub user) and "
-            "APPTAINER_DOCKER_PASSWORD (a token with read:packages), then start the server again.",
+            "Apptainer's own error is above this line in the job log.",
         )
     partial.replace(image)
     return image

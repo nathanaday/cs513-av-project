@@ -113,7 +113,7 @@ The toolchain image (`carla/image/`) holds the CARLA server and a Python 3.10 wi
 | `runs/` | Scenario files and telemetry, not in git |
 | `logs/` | One log per job, not in git |
 
-Set `OTTER_HOME` to keep the converted image somewhere other than the `storage` folder in `otter.yaml`. Allow about 15 GB: the base image alone is 8.6 GB compressed.
+The converted image is kept in `~/otter-toolchain`, the `storage` folder in `otter.yaml`; set `OTTER_HOME` to keep it elsewhere. The first pull needs about 40 GB free there. Apptainer unpacks the image in that folder, not in `/tmp`, because `/tmp` on CARC's compute nodes is held in memory and the unpacked image does not fit in the server job's memory. The unpacked copy is deleted once the image is converted.
 
 ## Status
 
