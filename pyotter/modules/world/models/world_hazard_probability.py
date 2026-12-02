@@ -6,6 +6,7 @@ the same map under conditions from almost no risk to very dangerous.
 
 from __future__ import annotations
 
+import copy
 import math
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -106,6 +107,25 @@ class WorldHazardProbability:
     def names() -> list[str]:
         """The forecasts in `config.yaml`, from least risk to most."""
         return [name for name, _ in FORECASTS.items()]
+
+    @classmethod
+    def identify(cls, graph: WorldRoadGraph) -> str | None:
+        """The named forecast that a graph carries, or None if it carries none of them.
+
+        A scenario file stores the forecast on its graph but not the forecast's
+        name. Each named forecast is applied to a copy of the graph, and the
+        one whose forecast hash matches is the answer.
+        """
+        wanted = graph.forecast_hash()
+        for name in cls.names():
+            trial = copy.deepcopy(graph)
+            try:
+                cls.from_config(name).apply(trial)
+            except RoadGraphError:
+                continue
+            if trial.forecast_hash() == wanted:
+                return name
+        return None
 
     @classmethod
     def from_config(cls, name: str) -> WorldHazardProbability:

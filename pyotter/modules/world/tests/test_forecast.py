@@ -28,6 +28,35 @@ class Forecast(unittest.TestCase):
             hashes.add(graph.forecast_hash())
         self.assertEqual(len(hashes), len(names))
 
+    def test_a_named_forecast_is_recognized_on_any_copy_of_its_graph(self):
+        graph = World.forecast_template("town10", "rush-hour-sunset")
+        self.assertEqual(World.identify_forecast(graph), "rush-hour-sunset")
+        self.assertEqual(World.identify_forecast(WorldRoadGraph.from_dict(graph.to_dict())), "rush-hour-sunset")
+        graph.set_time_of_day(9.0)
+        self.assertIsNone(World.identify_forecast(graph))
+        self.assertEqual(World.forecast_template("town10", "rush-hour-sunset").time_of_day_h, 17.5)
+
+    def test_a_hand_made_forecast_has_no_name(self):
+        for segment in self.graph.segments_in_junction(189):
+            segment.assign_hazard_probability([(self.hazards.pedestrian, 0.03)])
+        self.assertIsNone(World.identify_forecast(self.graph))
+
+    def test_the_summary_gives_each_events_reach_and_every_condition(self):
+        for segment in self.graph.segments_in_junction(189):
+            segment.assign_hazard_probability([(self.hazards.pedestrian, 0.03)])
+        self.graph.set_condition(self.hazards.wet_road, probability=0.9, severity="high")
+        self.graph.set_time_of_day(17.5)
+        summary = World.summarize(self.graph)
+        lanes = len(self.graph.segments_in_junction(189))
+        self.assertIsNone(summary.name)
+        self.assertEqual(summary.forecast_hash, self.graph.forecast_hash())
+        self.assertEqual((summary.segments, summary.time_of_day_h), (len(self.graph.segments), 17.5))
+        self.assertEqual([condition.hazard_id for condition in summary.conditions], ["wet_road"])
+        (pedestrian,) = summary.events
+        self.assertEqual((pedestrian.hazard_id, pedestrian.segments, pedestrian.junction_ids), ("pedestrian", lanes, (189,)))
+        self.assertAlmostEqual(pedestrian.starts_per_s, 0.03 * lanes)
+        self.assertEqual(World.summarize(World.forecast_template("town10", "drizzle")).name, "drizzle")
+
     def test_applying_a_forecast_replaces_the_old_one(self):
         World.forecast(self.graph, "storm-crowds")
         World.forecast(self.graph, "clear-noon")

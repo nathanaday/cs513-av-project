@@ -88,7 +88,8 @@ class Visualize:
         return figure
 
     @staticmethod
-    def hazards(graph: WorldRoadGraph, library: WorldHazardLibrary, *, show_junctions: bool = True) -> Figure:
+    def hazards(graph: WorldRoadGraph, library: WorldHazardLibrary, *, show_junctions: bool = True,
+                title: str = "") -> Figure:
         """Draw the forecast: one map per hazard, each with its own hue and scale.
 
         An event's map shades each segment by its chance per second. A
@@ -99,6 +100,7 @@ class Visualize:
             graph: The world, with its forecast.
             library: The hazards the forecast may name.
             show_junctions: Whether to outline each junction's bounding box.
+            title: What the forecast is called, shown in the figure's title.
 
         Returns:
             The figure.
@@ -119,7 +121,8 @@ class Visualize:
                 draw_sun_arrow(axes, graph.time_of_day_h)
             style_map(axes, hazard.id, shown.lines)
             scale_bar(figure, axes, scale, ramp, shown.unit, tools)
-        figure.suptitle(f"{graph.map_name}: hazard forecast", x=0.02, ha="left", fontsize=14, color=THEME.ink)
+        heading = f"{graph.map_name}: {title} forecast" if title else f"{graph.map_name}: hazard forecast"
+        figure.suptitle(heading, x=0.02, ha="left", fontsize=14, color=THEME.ink)
         return figure
 
     @staticmethod

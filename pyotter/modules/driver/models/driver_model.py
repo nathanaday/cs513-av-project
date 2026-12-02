@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 
 from ....core.models.driving_safety_req import DrivingSafetyReq
+from ....core.models.world_road_graph import RoadGraphError
 from ....core.utilities.config import CONFIG
 
 SETTINGS = CONFIG.driver.model
@@ -44,6 +45,23 @@ class DriverModel:
 
     @classmethod
     def from_dict(cls, data: dict) -> DriverModel:
-        fields = dict(data)
-        fields["safety"] = DrivingSafetyReq(**data["safety"])
-        return cls(**fields)
+        """Build a driver from the output of `to_dict`.
+
+        Raises:
+            RoadGraphError: If the data has a field this version of pyotter does not know.
+        """
+        unknown = cls.unknown_fields(data)
+        if unknown:
+            raise RoadGraphError(
+                f"the driver has fields this version of pyotter does not know: {', '.join(unknown)}; "
+                f"the file was written by another version"
+            )
+        values = dict(data)
+        values["safety"] = DrivingSafetyReq(**data["safety"])
+        return cls(**values)
+
+    @classmethod
+    def unknown_fields(cls, data: dict) -> tuple[str, ...]:
+        """The fields of a stored driver that this version of pyotter does not know, sorted."""
+        known = {item.name for item in fields(cls)}
+        return tuple(sorted(set(data) - known))

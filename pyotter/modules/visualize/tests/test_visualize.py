@@ -88,6 +88,12 @@ class Hazards(FigureTest):
         scales = [axes.get_xlabel() for axes in figure.axes if axes.get_xlabel() != "x (m)"]
         self.assertEqual(scales, ["chance per second that one starts", "expected severity (chance x severity)"])
 
+    def test_the_title_names_the_forecast_when_given(self):
+        self.graph.set_time_of_day(17.5)
+        self.assertEqual(Visualize.hazards(self.graph, self.hazards)._suptitle.get_text(), "Town10HD_Opt: hazard forecast")
+        figure = Visualize.hazards(self.graph, self.hazards, title="rush-hour-sunset")
+        self.assertEqual(figure._suptitle.get_text(), "Town10HD_Opt: rush-hour-sunset forecast")
+
     def test_time_of_day_alone_brings_up_the_visibility_map(self):
         self.graph.set_time_of_day(17.5)
         figure = Visualize.hazards(self.graph, self.hazards)

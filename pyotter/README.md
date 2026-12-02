@@ -28,7 +28,7 @@ The world module handles risk modelling and world generation.
 World module entities:
 - world hazard spawns (WHS) - the hazards that occur in one run, rolled from the probabilities and a seed
 
-The forecast is stored on the WRG, not in a separate entity. Event probabilities are per segment. Condition forecasts (chance, severity, variability) and the time of day are per world.
+The forecast is stored on the WRG, not in a separate entity. Event probabilities are per segment. Condition forecasts (chance, severity, variability) and the time of day are per world. `World.summarize(graph)` gives a forecast in a few numbers, and `World.identify_forecast(graph)` names the forecast in `config.yaml` that a graph carries, if any.
 
 
 ### Planning module
@@ -46,6 +46,8 @@ The driving module runs ego actors in CARLA based on the provided entities and c
 Driving module entities:
 - Driving scenario telemetry (DST) - the telemetry (speed, acceleration, bounds) of a scenario run
 - Driving safety evaluation (DSE) - evaluated score based on the safety critera 
+
+`Driver.catalog(paths)` reads scenario files for viewing and groups them by the forecast they share, then by the roll they share. It reads a file whose driver has fields this version does not know, which `DrivingScenario.load` refuses.
 
 
 ### Visualize module

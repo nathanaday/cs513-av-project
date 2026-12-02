@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Iterable
+
 from ...core.models.driving_safety_req import DrivingSafetyReq
 from ...core.models.world_road_graph import WorldRoadGraph
 from ...core.utilities.config import CONFIG
@@ -12,6 +15,7 @@ from .models.driver_model import DriverModel
 from .models.driving_safety_evaluation import DrivingSafetyEvaluation, RequirementResult, SafetyRequirement
 from .models.driving_scenario import DrivingScenario
 from .models.driving_scenario_telemetry import DrivingScenarioTelemetry, Signal, TelemetryEventKind
+from .models.scenario_catalog import ScenarioCatalog
 
 KMH_PER_MPS = 3.6
 # A collision signal is 0 or 1, so the midpoint separates the two with equal margin.
@@ -35,6 +39,18 @@ class Driver:
             RoadGraphError: If the spawns, the route and the graph do not belong together.
         """
         return DrivingScenario(graph, spawns, route, driver or DriverModel(), name)
+
+    @staticmethod
+    def catalog(paths: Iterable[str | Path]) -> ScenarioCatalog:
+        """Read scenario files and group them by the forecast they share, then by the roll they share.
+
+        Files are read for viewing, so a file whose driver this version of
+        pyotter does not fully know is still listed.
+
+        Raises:
+            RoadGraphError: If a file's world, roll or route is malformed.
+        """
+        return ScenarioCatalog.read(paths)
 
     @staticmethod
     def run(scenario: DrivingScenario, *, host: str = CONFIG.carla.host, port: int = CONFIG.carla.port,
