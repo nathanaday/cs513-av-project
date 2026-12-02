@@ -32,7 +32,10 @@ class PlannerConfig:
             `reference_speed_kmh * sqrt(exposure_baseline)` and rises again
             below that, so a fine speed grid cannot push the plan toward a
             standstill.
-        weights: The weight of each hazard, by id.
+        weights: The weight of each hazard, by id. An event's weight sets how
+            much its chance per second, per `planner.exposure_length_m` meters
+            of lane, counts; a condition's weight sets how much it makes the
+            events' score larger. See `Planner.hazard_scores`.
     """
 
     candidate_speeds_kmh: tuple[float, ...] = field(default_factory=_default_candidate_speeds)
