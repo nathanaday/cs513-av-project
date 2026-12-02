@@ -76,13 +76,13 @@ class UnknownDriver(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             (path, *_) = write_rolls(folder, hand_made_graph(), "town10-hotspot", [7])
             data = read_json(path)
-            data["driver"]["anticipation_s"] = 3.0
+            data["driver"]["reaction_time_s"] = 3.0
             write_json(path, data)
             scenario = ScenarioFile.read(path)
-            self.assertEqual(scenario.unknown_driver_fields, ("anticipation_s",))
+            self.assertEqual(scenario.unknown_driver_fields, ("reaction_time_s",))
             self.assertEqual((scenario.name, scenario.stem), ("town10-hotspot-seed7-risk-aware", "town10-hotspot"))
             self.assertEqual(len(Driver.catalog([path]).files), 1)
-            with self.assertRaisesRegex(RoadGraphError, "anticipation_s"):
+            with self.assertRaisesRegex(RoadGraphError, "reaction_time_s"):
                 scenario.load()
             with self.assertRaises(RoadGraphError):
                 DrivingScenario.load(path)
