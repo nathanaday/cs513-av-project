@@ -211,6 +211,26 @@ view:
     # scale that is linear near the limit and logarithmic beyond it.
     wide_range_ratio: 20.0
     linear_limits: 5.0          # the linear part reaches this many times the limit
+  # Visualize.replay: a run as a Rerun recording. Colors suit the viewer's dark background.
+  replay:
+    timeline: sim                       # the Rerun timeline, in seconds of simulation time
+    car_half_size_m: [2.4, 1.08, 0.74]  # vehicle.tesla.model3, which the driver drives
+    walker_half_size_m: [0.3, 0.3, 0.9]
+    lane_color: "#6f6e68"
+    junction_lane_color: "#8a7550"
+    junction_color: "#eda10066"
+    route_color: "#2a78d6"
+    driven_color: "#eb6834"
+    car_color: "#eb6834"
+    walker_color: "#1baf7a"
+    rebuilt_walker_color: "#a4dfca"
+    sight_color: "#9ec5f4"
+    collision_color: "#e34948"
+    limit_color: "#898781"
+    lane_radius_m: 0.08
+    route_radius_m: 0.35
+    collision_radius_m: 1.2
+    route_lift_m: 0.05                  # the route is drawn this far above the lanes, to stay in view
   topology:
     size_in: 10
     dpi: 100

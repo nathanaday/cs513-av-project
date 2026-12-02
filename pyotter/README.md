@@ -67,9 +67,10 @@ Visualize.speed(runs)
 Visualize.gap(runs)
 Visualize.acceleration(runs)
 Visualize.requirements(runs)   # one figure per safety requirement
+Visualize.replay(run, scenario, "run.rrd")   # a Rerun recording; open it with `rerun run.rrd`
 ```
 
-Labels, colors, layout, and plotting code belong here and nowhere else. The colors and sizes are the `view` section of `config.yaml`. matplotlib is optional (`pip install 'pyotter[view]'`) and is imported only when a figure is made.
+Labels, colors, layout, and plotting code belong here and nowhere else. The colors and sizes are the `view` section of `config.yaml`. matplotlib is optional (`pip install 'pyotter[view]'`) and is imported only when a figure is made. rerun is optional in the same way (`pip install 'pyotter[replay]'`, Python 3.11 or later).
 
 
 ## Concepts

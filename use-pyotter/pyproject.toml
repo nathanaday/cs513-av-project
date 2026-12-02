@@ -14,7 +14,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-notebook = ["matplotlib>=3.8", "ipykernel"]
+notebook = ["matplotlib>=3.8", "rerun-sdk>=0.44; python_version >= '3.11'", "ipykernel"]
 
 [project.scripts]
 carla-server = "otterlab.cli:carla_server"

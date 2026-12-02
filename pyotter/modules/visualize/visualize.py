@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Iterable
 
 from ...core.models.world_hazard_library import LOW_VISIBILITY, HazardKind, WorldHazardLibrary
 from ...core.models.world_road_graph import RoadGraphError, WorldRoadGraph
 from ...core.models.driving_safety_req import DrivingSafetyReq
 from ..driver.driver import Driver
+from ..driver.models.driving_safety_evaluation import DrivingSafetyEvaluation
+from ..driver.models.driving_scenario import DrivingScenario
 from ..driver.models.driving_scenario_telemetry import DrivingScenarioTelemetry, Signal
 from ..planner.models.planner_computed_waypoints import PlannerComputedWaypoints
 from ..planner.planner import PlanningError
@@ -24,6 +27,18 @@ from .driver_drawing import (
     speed_limits_kmh,
     speeds_kmh,
     time_chart,
+)
+from .replay_drawing import (
+    blueprint,
+    log_car,
+    log_evaluation,
+    log_events,
+    log_map,
+    log_requirements,
+    log_road_users,
+    log_route,
+    log_signals,
+    rerun_tools,
 )
 from .planner_drawing import draw_event_key, draw_route_map, draw_speed_profiles
 from .utilities import THEME, draw_lanes, hue_ramp, matplotlib_tools, scale_bar, series_color, style_map
@@ -335,3 +350,59 @@ class Visualize:
             draw_requirement(axes, runs, requirement)
             figures[requirement.name] = figure
         return figures
+
+    @staticmethod
+    def replay(telemetry: DrivingScenarioTelemetry, scenario: DrivingScenario, path: str | Path, *,
+               evaluation: DrivingSafetyEvaluation | None = None) -> Path:
+        """Write a driven run as a Rerun recording, to play back and scrub through in the Rerun viewer.
+
+        The recording holds the map and the planned route, the car moving
+        through the run with the reach of the driver's sight around it, each
+        pedestrian while it was in the run, and a red mark at each collision.
+        Beside them are the speed against the plan, one chart per safety
+        requirement as `Visualize.requirements` draws it, and a log of the run's
+        events and each requirement's moment of least margin. Pedestrians of a
+        run recorded before road users were tracked are rebuilt from its events
+        and drawn in a lighter color (see `Driver.road_users`).
+
+        Open the file with `rerun PATH`.
+
+        Args:
+            telemetry: The run.
+            scenario: The scenario the run drove, for its map and route.
+            path: Where to write the recording, usually ending in `.rrd`.
+            evaluation: The run's evaluation. Defaults to `Driver.evaluate(telemetry)`.
+
+        Returns:
+            The path of the recording.
+
+        Raises:
+            ImportError: If rerun is not installed.
+            ValueError: If the run has no samples, or its scenario has another fingerprint.
+        """
+        rr, rrb = rerun_tools("Visualize.replay")
+        if not len(telemetry):
+            raise ValueError("the telemetry has no samples")
+        known = telemetry.scenario_fingerprint and scenario.fingerprint
+        if known and telemetry.scenario_fingerprint != scenario.fingerprint:
+            raise ValueError(f"the run drove scenario {telemetry.scenario_fingerprint[:12]}, "
+                             f"not {scenario.fingerprint[:12]}")
+        evaluation = evaluation or Driver.evaluate(telemetry)
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        recording_id = f"{telemetry.scenario_name or 'run'}-{telemetry.scenario_fingerprint[:12]}"
+        rec = rr.RecordingStream("pyotter", recording_id=recording_id)
+        rec.save(path)
+        log_map(rr, rec, scenario.graph)
+        log_route(rr, rec, scenario.graph, scenario.route)
+        log_car(rr, rec, telemetry)
+        log_road_users(rr, rec, Driver.road_users(telemetry, scenario.graph), telemetry.delta_s)
+        log_signals(rr, rec, telemetry)
+        names = log_requirements(rr, rec, telemetry)
+        log_events(rr, rec, telemetry)
+        log_evaluation(rr, rec, evaluation)
+        # After the data, so that the viewer knows the timeline the layout names.
+        rec.send_blueprint(blueprint(rrb, telemetry, names))
+        rec.flush()
+        rec.disconnect()
+        return path

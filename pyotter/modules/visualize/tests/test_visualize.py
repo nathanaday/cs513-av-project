@@ -1,6 +1,8 @@
+import tempfile
 import unittest
+from pathlib import Path
 
-from pyotter import Planner, Visualize, World
+from pyotter import Driver, Planner, Visualize, World
 from pyotter.core import DrivingSafetyReq, RoadGraphError, WorldHazardLibrary, WorldRoadGraph
 from pyotter.modules.driver import NO_GAP_M, DriverModel, DrivingScenarioTelemetry, Signal
 from pyotter.modules.planner import PlanningError
@@ -11,6 +13,11 @@ try:
     import matplotlib.pyplot
 except ImportError:
     matplotlib = None
+
+try:
+    import rerun
+except ImportError:
+    rerun = None
 
 
 class FigureTest(unittest.TestCase):
@@ -202,6 +209,35 @@ class Requirements(FigureTest):
         self.assertIn("-2.00", _labels(axes))
         with self.assertRaises(ValueError):
             Visualize.requirements([])
+
+
+@unittest.skipIf(rerun is None, "rerun is not installed")
+class Replay(unittest.TestCase):
+    def setUp(self):
+        hazards, self.graph = forecast_world()
+        a, b = self.graph.spawn_points[18], self.graph.spawn_points[127]
+        route = Planner.route(a, b, self.graph, risk_scale=2)
+        spawns = World.roll_hazards(self.graph, hazards, seed=5, duration_s=120)
+        self.scenario = Driver.scenario(self.graph, spawns, route, name="replayed")
+        self.run = steady_run("replayed", samples=80)
+        segment = route.steps[0].segment_id
+        self.run.add_event(1.0, "hazard_started", hazard_id="pedestrian", segment_id=segment, offset_m=2.0)
+        self.run.add_event(2.0, "collision", other="walker.pedestrian.0001", impulse=120.0)
+
+    def test_writes_a_recording_of_the_run(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Visualize.replay(self.run, self.scenario, Path(folder) / "runs" / "replayed.rrd")
+            self.assertTrue(path.exists())
+            self.assertGreater(path.stat().st_size, 0)
+
+    def test_refuses_a_scenario_the_run_did_not_drive_and_a_run_with_no_samples(self):
+        self.run.scenario_fingerprint = "ab" * 32
+        self.scenario.fingerprint = "cd" * 32
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(ValueError, "abababababab"):
+                Visualize.replay(self.run, self.scenario, Path(folder) / "replayed.rrd")
+            with self.assertRaises(ValueError):
+                Visualize.replay(steady_run("empty", samples=0), self.scenario, Path(folder) / "empty.rrd")
 
 
 def _labels(axes):
