@@ -21,7 +21,9 @@ def load_scenario():
     stubs = {"carla": MagicMock(), "agents": MagicMock(), "agents.navigation": MagicMock(),
              "agents.navigation.basic_agent": MagicMock(), "runlog": runlog}
     with patch.dict(sys.modules, stubs):
-        spec = importlib.util.spec_from_file_location("scenario_under_test", RUNNERS / "scenario.py")
+        spec = importlib.util.spec_from_file_location(
+            "scenario_under_test", RUNNERS / "wine-demo" / "scenario.py"
+        )
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
     return module
