@@ -23,11 +23,14 @@ Each penalty mode weighs the exposure to one hazard as a function of speed:
 | Visibility | Exposure to poor visibility from rain, fog, direct sun within `M` degrees of the horizon, or night. |
 | Wet surface | Time on wet roads. Higher speed on a wet road gives a higher penalty per second. |
 
-The total is a weighted sum of the modes:
+Conditions make an event more dangerous and are no risk on their own. Each segment gets one score from the Risk API:
 
 ```
-total_penalty(t) = w1 * visibility_penalty(t) + w2 * wet_road_penalty(t) + ...
+events = sum(w_event * chance per second) * exposure length / segment length
+score  = events * (1 + sum(w_condition * expected severity) + w_visibility * expected visibility loss on the lane)
 ```
+
+The exposure length is `planner.exposure_length_m`, so a road scores the same however it is cut into segments. A segment with no event scores 0. The penalty accrues per second at `score * (baseline + (v / reference speed)^2)`.
 
 The first pass holds off on left turns, obstruction sneaking, and other single risky events. They are harder to model in the simulator and harder to justify as part of the risk assessment.
 
