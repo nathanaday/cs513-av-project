@@ -119,7 +119,7 @@ Logging adds about 7% to the wall time. The scene record and the per-tick record
 | File | Purpose |
 |---|---|
 | `client-runners/demo/test_data_capture.py` | Drives the ego among traffic and records the run. |
-| `client-runners/scenario.py` | The runner that `test_data_capture.py` and the scenarios share: spawn, drive, record, clean up. |
+| `client-runners/wine-demo/scenario.py` | The runner that `test_data_capture.py` and the scenarios share: spawn, drive, record, clean up. |
 | `client-runners/scenarios/` | The demo scenarios. See [scenarios.md](scenarios.md). |
 | `client-runners/runlog.py` | Writes a run file. Any client script can use it (see below). |
 | `docs/run-format.md` | The run file format. |
