@@ -92,7 +92,7 @@ class Scenario(unittest.TestCase):
     def test_driver_model_plans_within_comfort_on_a_car_that_can_brake_harder(self):
         driver = DriverModel()
         self.assertEqual((driver.comfortable_deceleration_mps2, driver.safety.comfort_deceleration_mps2,
-                          driver.max_braking_mps2), (3.0, 3.4, 8.0))
+                          driver.max_braking_mps2), (3.0, 3.4, CONFIG.driver.model.max_braking_mps2))
         with self.assertRaises(ValueError):
             DriverModel(comfortable_deceleration_mps2=3.5)
         with self.assertRaises(ValueError):
@@ -185,28 +185,28 @@ class Control(unittest.TestCase):
         self.assertTrue(DriverModel().drive_within_sight)
 
     def test_speed_control_stays_inside_the_safety_limits(self):
-        throttle, brake = SpeedControl(DriverModel()).command(0.0, 8.0, 0.05)
+        throttle, brake = SpeedControl(DriverModel(max_braking_mps2=8.0)).command(0.0, 8.0, 0.05)
         self.assertAlmostEqual(throttle, 3.0 / 9.0)   # asks for the acceleration limit, not full throttle
         self.assertEqual(brake, 0.0)
-        throttle, brake = SpeedControl(DriverModel()).command(8.0, 0.0, 0.05)
+        throttle, brake = SpeedControl(DriverModel(max_braking_mps2=8.0)).command(8.0, 0.0, 0.05)
         self.assertEqual(throttle, 0.0)
         self.assertAlmostEqual(brake, (3.4 - 0.037 * 8.0 * 9.0) / 8.0)   # holding a speed: comfortable braking
-        holding, _ = SpeedControl(DriverModel()).command(8.0, 8.0, 0.05)
+        holding, _ = SpeedControl(DriverModel(max_braking_mps2=8.0)).command(8.0, 8.0, 0.05)
         self.assertAlmostEqual(holding, 0.037 * 8.0)
 
     def test_an_obstacle_too_close_for_gentle_braking_gets_harder_braking(self):
-        _, gentle = SpeedControl(DriverModel()).command(6.0, 5.0, 0.05)
-        _, firm = SpeedControl(DriverModel()).command(6.0, 5.0, 0.05, stop_within_m=4.0)
-        _, limit = SpeedControl(DriverModel()).command(6.0, 5.0, 0.05, stop_within_m=0.5)
+        _, gentle = SpeedControl(DriverModel(max_braking_mps2=8.0)).command(6.0, 5.0, 0.05)
+        _, firm = SpeedControl(DriverModel(max_braking_mps2=8.0)).command(6.0, 5.0, 0.05, stop_within_m=4.0)
+        _, limit = SpeedControl(DriverModel(max_braking_mps2=8.0)).command(6.0, 5.0, 0.05, stop_within_m=0.5)
         self.assertEqual(gentle, 0.0)
         self.assertAlmostEqual(firm, (6.0 ** 2 / 8.0 - 0.037 * 6.0 * 9.0) / 8.0)
         self.assertEqual(limit, 1.0)
-        _, dry = SpeedControl(DriverModel()).command(6.0, 5.0, 0.05, stop_within_m=6.0)
-        _, slippery = SpeedControl(DriverModel(), grip=0.5).command(6.0, 5.0, 0.05, stop_within_m=6.0)
+        _, dry = SpeedControl(DriverModel(max_braking_mps2=8.0)).command(6.0, 5.0, 0.05, stop_within_m=6.0)
+        _, slippery = SpeedControl(DriverModel(max_braking_mps2=8.0), grip=0.5).command(6.0, 5.0, 0.05, stop_within_m=6.0)
         self.assertAlmostEqual(slippery, 2 * dry)
-        _, beyond_grip = SpeedControl(DriverModel(), grip=0.5).command(6.0, 5.0, 0.05, stop_within_m=4.0)
+        _, beyond_grip = SpeedControl(DriverModel(max_braking_mps2=8.0), grip=0.5).command(6.0, 5.0, 0.05, stop_within_m=4.0)
         self.assertEqual(beyond_grip, 1.0)   # 4.5 m/s2 asked, 4 m/s2 is all the wet tires give
-        self.assertEqual(SpeedControl(DriverModel()).command(0.1, 0.0, 0.05), (0.0, 0.6))
+        self.assertEqual(SpeedControl(DriverModel(max_braking_mps2=8.0)).command(0.1, 0.0, 0.05), (0.0, 0.6))
 
     def test_a_stop_may_brake_past_comfort_up_to_the_car_limit(self):
         strong = DriverModel(max_braking_mps2=10.0)

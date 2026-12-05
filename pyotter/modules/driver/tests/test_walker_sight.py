@@ -31,16 +31,21 @@ class WalkerSight(unittest.TestCase):
         seen = self.walkers.visible(self.car, 60.0, self.blockers, 1.0)
         self.assertEqual([(motion[0], motion[1]) for motion in seen], [(15.0, 8.0)])
 
-    def test_the_first_sight_of_each_walker_is_logged_once_with_its_distance(self):
-        hidden = fake_walker(15.0, 0.0)
-        self.walkers.walking = [hidden]
+    def test_each_time_a_walker_comes_into_sight_is_logged_with_its_distance(self):
+        walker = fake_walker(15.0, 0.0)
+        self.walkers.walking = [walker]
         self.walkers.visible(self.car, 60.0, self.blockers, 1.0)
         self.assertEqual(self.record.events_of(TelemetryEventKind.HAZARD_SEEN), [])
-        hidden.actor = SimpleNamespace(get_location=lambda: SimpleNamespace(x=6.0, y=8.0, z=0.0))
+        out_from_behind = SimpleNamespace(x=6.0, y=8.0, z=0.0)
+        walker.actor = SimpleNamespace(get_location=lambda: out_from_behind)
         self.walkers.visible(self.car, 60.0, self.blockers, 2.0)
         self.walkers.visible(self.car, 60.0, self.blockers, 2.05)
-        (event,) = self.record.events_of(TelemetryEventKind.HAZARD_SEEN)
-        self.assertEqual((event.time_s, event.detail["distance_m"]), (2.0, 10.0))
+        walker.actor = SimpleNamespace(get_location=lambda: SimpleNamespace(x=15.0, y=0.0, z=0.0))
+        self.walkers.visible(self.car, 60.0, self.blockers, 3.0)
+        walker.actor = SimpleNamespace(get_location=lambda: out_from_behind)
+        self.walkers.visible(self.car, 60.0, self.blockers, 4.0)
+        events = self.record.events_of(TelemetryEventKind.HAZARD_SEEN)
+        self.assertEqual([(event.time_s, event.detail["distance_m"]) for event in events], [(2.0, 10.0), (4.0, 10.0)])
 
     def test_a_walker_spawned_on_this_tick_is_not_yet_seen(self):
         self.walkers.walking = [fake_walker(5.0, 0.0, start_s=1.0)]

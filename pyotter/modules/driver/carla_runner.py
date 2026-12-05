@@ -270,14 +270,16 @@ class _Walkers:
         """The walkers the driver sees from the car's center, as `motions` gives them.
 
         A walker is seen within `reach_m` when no parked vehicle stands between
-        it and the car. The first tick a walker is seen is logged with its distance.
-        A walker spawned on this tick is not yet in place, and is not seen.
+        it and the car. Each tick a walker comes into sight after being out of it
+        is logged with its distance. A walker spawned on this tick is not yet in
+        place, and is not seen.
         """
         seen = []
         for walker, motion in zip(self.walking, self.motions()):
             if now_s <= walker.start_s:
                 continue
             if not in_sight((car.x, car.y), (motion[0], motion[1]), reach_m, blockers):
+                walker.seen = False
                 continue
             seen.append(motion)
             if not walker.seen:

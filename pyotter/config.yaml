@@ -113,9 +113,10 @@ driver:
     comfortable_deceleration_mps2: 3.0   # at most safety.comfort_deceleration_mps2
     wet_braking_loss: 0.5
     # The car's deceleration at full brake on a dry road, at least
-    # safety.comfort_deceleration_mps2. Not yet measured: use-pyotter/measure_braking.py
-    # measures it in CARLA.
-    max_braking_mps2: 8.0
+    # safety.comfort_deceleration_mps2. use-pyotter/measure_braking.py measured 7.58 m/s2
+    # over the stopping distance from 30 km/h on December 4, 2026 (CARLA 0.9.16, Tesla
+    # Model 3), and 4.57 m/s2 at the fully wet grip of 0.4.
+    max_braking_mps2: 7.5
     # How far ahead in time the driver predicts where a pedestrian it sees will walk.
     # 0 turns it off: the driver then reacts only to pedestrians already in its path.
     anticipation_s: 3.0
