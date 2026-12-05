@@ -19,7 +19,9 @@ from ..driver.models.driving_scenario_telemetry import (
     TelemetryEventKind,
 )
 from ..driver.models.road_user_track import RoadUserTrack
+from ..driver.road_users import parked_footprint
 from ..planner.models.planner_computed_waypoints import PlannerComputedWaypoints
+from ..world.models.world_hazard_spawns import WorldHazardSpawns
 from .driver_drawing import KMH_PER_MPS, requirement_values
 from .utilities import THEME
 
@@ -113,6 +115,26 @@ def log_route(rr, rec, graph: WorldRoadGraph, route: PlannerComputedWaypoints) -
     rec.log(f"{WORLD}/route", rr.LineStrips3D(strips, radii=SETTINGS.route_radius_m,
                                               colors=rgba(SETTINGS.route_color), labels=labels,
                                               show_labels=False), static=True)
+
+
+def log_parked(rr, rec, graph: WorldRoadGraph, spawns: WorldHazardSpawns) -> None:
+    """Draw each parked vehicle where it stands for the whole run, with the footprint that hides walkers."""
+    if not spawns.parked:
+        return
+    height_m = SETTINGS.car_half_size_m[2]
+    centers = []
+    half_sizes = []
+    rotations = []
+    labels = []
+    for vehicle in spawns.parked:
+        footprint = parked_footprint(graph.get_segment(vehicle.position.segment_id), vehicle)
+        centers.append(flipped(footprint.x, footprint.y, footprint.z + height_m))
+        half_sizes.append((footprint.half_length_m, footprint.half_width_m, height_m))
+        rotations.append(yaw_quaternion(footprint.yaw_deg))
+        labels.append(f"parked {vehicle.blueprint}")
+    rec.log(f"{WORLD}/parked", rr.Boxes3D(centers=centers, half_sizes=half_sizes, quaternions=rotations,
+                                          colors=rgba(SETTINGS.parked_color), fill_mode=rr.components.FillMode.Solid,
+                                          labels=labels, show_labels=False), static=True)
 
 
 def log_car(rr, rec, run: DrivingScenarioTelemetry) -> None:

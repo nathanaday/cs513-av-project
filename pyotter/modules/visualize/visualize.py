@@ -34,6 +34,7 @@ from .replay_drawing import (
     log_evaluation,
     log_events,
     log_map,
+    log_parked,
     log_requirements,
     log_road_users,
     log_route,
@@ -362,8 +363,8 @@ class Visualize:
         """Write a driven run as a Rerun recording, to play back and scrub through in the Rerun viewer.
 
         The recording holds the map and the planned route, the car moving
-        through the run with the reach of the driver's sight around it, each
-        pedestrian while it was in the run, and a red mark at each collision.
+        through the run with the reach of the driver's sight around it, the
+        parked vehicles, each pedestrian while it was in the run, and a red mark at each collision.
         Beside them are the speed against the plan, one chart per safety
         requirement as `Visualize.requirements` draws it, and a log of the run's
         events and each requirement's moment of least margin. Pedestrians of a
@@ -400,6 +401,7 @@ class Visualize:
         rec.save(path)
         log_map(rr, rec, scenario.graph)
         log_route(rr, rec, scenario.graph, scenario.route)
+        log_parked(rr, rec, scenario.graph, scenario.spawns)
         log_car(rr, rec, telemetry)
         log_road_users(rr, rec, Driver.road_users(telemetry, scenario.graph), telemetry.delta_s)
         log_signals(rr, rec, telemetry)

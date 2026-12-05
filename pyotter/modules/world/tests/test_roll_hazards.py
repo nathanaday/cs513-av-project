@@ -6,7 +6,7 @@ from pathlib import Path
 from pyotter import World
 from pyotter.core import RoadGraphError, WorldHazardLibrary, WorldRoadGraph
 from pyotter.core.models.world_road_graph import SegmentPosition
-from pyotter.modules.world import EventSpawn, PedestrianMotion, WalkerBehavior, WorldHazardSpawns
+from pyotter.modules.world import EventSpawn, ParkedVehicle, PedestrianMotion, WalkerBehavior, WorldHazardSpawns
 
 
 class RollHazards(unittest.TestCase):
@@ -110,6 +110,26 @@ class RollHazards(unittest.TestCase):
             loaded = WorldHazardSpawns.load(path)
         self.assertEqual(loaded, spawns)
         self.assertIs(loaded.events[0].motion.behavior, WalkerBehavior.WALK_ALONG)
+
+    def test_rolled_spawns_are_saved_without_parked_vehicles_or_start_offsets(self):
+        motion = PedestrianMotion(WalkerBehavior.CROSS, trigger_m=20.0)
+        placed = EventSpawn("pedestrian", SegmentPosition("r20.s0.l5", 30.0), 0.0, motion)
+        data = replace(self.roll(), events=(placed,)).to_dict()
+        self.assertNotIn("parked", data)
+        self.assertNotIn("start_off_m", data["events"][0]["motion"])
+
+    def test_parked_vehicles_and_a_start_offset_keep_through_a_save(self):
+        motion = PedestrianMotion(WalkerBehavior.CROSS, trigger_m=20.0, start_off_m=4.6)
+        placed = EventSpawn("pedestrian", SegmentPosition("r20.s0.l5", 30.0), 0.0, motion)
+        parked = ParkedVehicle(SegmentPosition("r20.s0.l5", 26.6), 3.15)
+        van = ParkedVehicle(SegmentPosition("r20.s0.l5", 10.0), 3.3, "vehicle.ford.ambulance", 3.0, 1.2)
+        spawns = replace(self.roll(), events=(placed,), parked=(parked, van))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "spawns.json.gz"
+            spawns.save(path)
+            loaded = WorldHazardSpawns.load(path)
+        self.assertEqual(loaded, spawns)
+        self.assertEqual(loaded.parked[0].blueprint, ParkedVehicle.blueprint)
 
     def test_rejects_an_empty_forecast_and_hazards_of_the_wrong_kind(self):
         with self.assertRaises(RoadGraphError):

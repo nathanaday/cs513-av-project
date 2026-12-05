@@ -1,4 +1,5 @@
-"""The other road users of a run: where a pedestrian event walks, and its path in a run's telemetry.
+"""The other road users of a run: where a pedestrian event walks, where a parked vehicle stands, what the
+driver can see past the parked vehicles, and each pedestrian's path in a run's telemetry.
 
 Angles and positions follow CARLA's frame, as in `controller`.
 """
@@ -10,7 +11,7 @@ from dataclasses import dataclass
 
 from ...core.models.world_road_graph import RoadSegment, WorldRoadGraph
 from ...core.utilities.config import CONFIG
-from ..world.models.world_hazard_spawns import PedestrianMotion, WalkerBehavior
+from ..world.models.world_hazard_spawns import ParkedVehicle, PedestrianMotion, WalkerBehavior
 from .models.driving_scenario_telemetry import DrivingScenarioTelemetry, Signal, TelemetryEvent, TelemetryEventKind
 from .models.road_user_track import RoadUserTrack
 
@@ -71,9 +72,10 @@ def walker_path(segment: RoadSegment, offset_m: float, motion: PedestrianMotion 
     if motion.behavior == WalkerBehavior.STAND:
         speed_mps = 0.0
         duration_s = math.inf
+    start_off_m = WALKER.start_off_m if motion.start_off_m is None else motion.start_off_m
     return WalkerPath(
-        x=x + right_x * WALKER.start_off_m,
-        y=y + right_y * WALKER.start_off_m,
+        x=x + right_x * start_off_m,
+        y=y + right_y * start_off_m,
         z=z,
         direction_x=direction_x,
         direction_y=direction_y,
@@ -91,6 +93,85 @@ def car_triggers(trigger_m: float, walker_x: float, walker_y: float, car_x: floa
     yaw = math.radians(car_yaw_deg)
     ahead_m = dx * math.cos(yaw) + dy * math.sin(yaw)
     return ahead_m > 0.0 and math.hypot(dx, dy) <= trigger_m
+
+
+@dataclass(frozen=True)
+class Footprint:
+    """A rectangle on the ground, such as a vehicle seen from above.
+
+    Attributes:
+        x: Its center.
+        yaw_deg: The direction of its length.
+        half_length_m: Half its extent along `yaw_deg`.
+        half_width_m: Half its extent across it.
+    """
+
+    x: float
+    y: float
+    z: float
+    yaw_deg: float
+    half_length_m: float
+    half_width_m: float
+
+    def local(self, x: float, y: float) -> tuple[float, float]:
+        """A map point in the rectangle's own frame, as (along its length, to its right)."""
+        yaw = math.radians(self.yaw_deg)
+        dx = x - self.x
+        dy = y - self.y
+        along = dx * math.cos(yaw) + dy * math.sin(yaw)
+        right = -dx * math.sin(yaw) + dy * math.cos(yaw)
+        return along, right
+
+
+def parked_footprint(segment: RoadSegment, parked: ParkedVehicle) -> Footprint:
+    """Where a parked vehicle stands: `right_m` to the right of the lane center, facing the driving direction."""
+    x, y, z = segment.point_at(parked.position.offset_m)
+    heading_deg = segment.heading_at(parked.position.offset_m)
+    heading = math.radians(heading_deg)
+    return Footprint(
+        x=x - math.sin(heading) * parked.right_m,
+        y=y + math.cos(heading) * parked.right_m,
+        z=z,
+        yaw_deg=heading_deg,
+        half_length_m=parked.half_length_m,
+        half_width_m=parked.half_width_m,
+    )
+
+
+def sight_blocked(eye: tuple[float, float], target: tuple[float, float], footprint: Footprint) -> bool:
+    """Whether the straight line from `eye` to `target` crosses the rectangle."""
+    start = footprint.local(*eye)
+    end = footprint.local(*target)
+    entry = 0.0
+    exit_ = 1.0
+    for axis, half in ((0, footprint.half_length_m), (1, footprint.half_width_m)):
+        entry, exit_ = _clip_to_band(start[axis], end[axis], half, entry, exit_)
+        if entry > exit_:
+            return False
+    return True
+
+
+def _clip_to_band(start: float, end: float, half: float, entry: float, exit_: float) -> tuple[float, float]:
+    """Narrow the part of a line, as fractions from start to end, to where one coordinate is within +-half."""
+    change = end - start
+    if abs(change) < 1e-12:
+        if abs(start) > half:
+            return 1.0, 0.0
+        return entry, exit_
+    first = (-half - start) / change
+    second = (half - start) / change
+    return max(entry, min(first, second)), min(exit_, max(first, second))
+
+
+def in_sight(eye: tuple[float, float], target: tuple[float, float], reach_m: float,
+             blockers: list[Footprint]) -> bool:
+    """Whether the driver at `eye` sees `target`: within `reach_m`, with no blocker in between."""
+    if math.dist(eye, target) > reach_m:
+        return False
+    for footprint in blockers:
+        if sight_blocked(eye, target, footprint):
+            return False
+    return True
 
 
 def road_users_of(telemetry: DrivingScenarioTelemetry, graph: WorldRoadGraph) -> list[RoadUserTrack]:

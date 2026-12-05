@@ -5,10 +5,13 @@ from pathlib import Path
 
 from pyotter import Driver
 from pyotter.core import WorldRoadGraph
+from pyotter.core.models.world_road_graph import SegmentPosition
 from pyotter.core.utilities.config import CONFIG
 from pyotter.modules.driver import DrivingScenarioTelemetry, RoadUserTrack
-from pyotter.modules.driver.road_users import car_triggers, walker_path
-from pyotter.modules.world import PedestrianMotion, WalkerBehavior
+from pyotter.modules.driver.road_users import (
+    Footprint, car_triggers, in_sight, parked_footprint, sight_blocked, walker_path,
+)
+from pyotter.modules.world import ParkedVehicle, PedestrianMotion, WalkerBehavior
 from pyotter.modules.driver.tests.test_driver import telemetry
 
 WALKER = CONFIG.driver.runner.walker
@@ -69,6 +72,21 @@ class Tracks(unittest.TestCase):
         self.assertFalse(car_triggers(20.0, -5.0, 0.0, 0.0, 0.0, 0.0))
         self.assertTrue(car_triggers(20.0, 0.0, 10.0, 0.0, 0.0, 90.0))
 
+    def test_a_walker_may_start_at_its_own_offset_from_the_lane(self):
+        segment = self.graph.get_segments()[0]
+        path = walker_path(segment, 5.0, PedestrianMotion(start_off_m=4.6))
+        x, y, _ = segment.point_at(5.0)
+        self.assertAlmostEqual(math.hypot(path.x - x, path.y - y), 4.6)
+
+    def test_a_parked_vehicle_stands_right_of_the_lane_facing_along_it(self):
+        segment = self.graph.get_segment("r20.s0.l5")
+        footprint = parked_footprint(segment, ParkedVehicle(SegmentPosition(segment.id, 20.0), 3.0))
+        x, y, _ = segment.point_at(20.0)
+        heading = math.radians(segment.heading_at(20.0))
+        self.assertAlmostEqual(footprint.yaw_deg, segment.heading_at(20.0))
+        self.assertAlmostEqual(footprint.local(x, y)[1], -3.0)
+        self.assertAlmostEqual(-math.sin(heading) * (footprint.x - x) + math.cos(heading) * (footprint.y - y), 3.0)
+
     def test_a_run_without_recorded_road_users_has_its_pedestrians_rebuilt(self):
         record, segment = crossing_run(self.graph)
         (track,) = Driver.road_users(record, self.graph)
@@ -114,3 +132,64 @@ class Tracks(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LineOfSight(unittest.TestCase):
+    # A 4 m by 2 m box at (10, 0), turned 90 degrees: it spans x 9 to 11 and y -2 to 2.
+    BOX = Footprint(10.0, 0.0, 0.0, 90.0, 2.0, 1.0)
+
+    def test_a_line_through_the_box_is_blocked(self):
+        self.assertTrue(sight_blocked((0.0, 0.0), (20.0, 0.0), self.BOX))
+        self.assertTrue(sight_blocked((0.0, 1.9), (20.0, 1.9), self.BOX))
+        self.assertTrue(sight_blocked((10.0, -5.0), (10.0, 5.0), self.BOX))
+
+    def test_a_line_beside_or_short_of_the_box_is_clear(self):
+        self.assertFalse(sight_blocked((0.0, 2.1), (20.0, 2.1), self.BOX))
+        self.assertFalse(sight_blocked((0.0, 0.0), (8.9, 0.0), self.BOX))
+        self.assertFalse(sight_blocked((0.0, 0.0), (20.0, 10.0), self.BOX))
+
+    def test_a_road_user_is_in_sight_within_reach_and_with_nothing_between(self):
+        self.assertTrue(in_sight((0.0, 0.0), (5.0, 0.0), 10.0, [self.BOX]))
+        self.assertFalse(in_sight((0.0, 0.0), (20.0, 0.0), 30.0, [self.BOX]))
+        self.assertFalse(in_sight((0.0, 0.0), (0.0, 20.0), 10.0, []))
+
+
+class HiddenPedestrian(unittest.TestCase):
+    """The parked-car scenario of make_pedestrian_scenarios.py: on lane r20.s0.l5, a car parked 3.15 m right
+    of the lane center, and a pedestrian 4.6 m right of it, 1 m past that car's front bumper."""
+
+    WALKER_OFFSET_M = 30.0
+    TRIGGER_M = 22.0
+
+    def setUp(self):
+        graph = WorldRoadGraph.from_template("town10")
+        self.segment = graph.get_segment("r20.s0.l5")
+        center_m = self.WALKER_OFFSET_M - 1.0 - ParkedVehicle.half_length_m
+        parked = ParkedVehicle(SegmentPosition(self.segment.id, center_m), 3.15)
+        self.blockers = [parked_footprint(self.segment, parked)]
+        self.walker = walker_path(self.segment, self.WALKER_OFFSET_M, PedestrianMotion(start_off_m=4.6))
+
+    def car_at(self, distance_m):
+        """A car on the lane center, `distance_m` along the lane before the pedestrian."""
+        x, y, _ = self.segment.point_at(self.WALKER_OFFSET_M - distance_m)
+        return x, y
+
+    def test_the_parked_car_leaves_room_beside_the_passing_car(self):
+        footprint = self.blockers[0]
+        lane_x, lane_y, _ = self.segment.point_at(20.0)
+        inner_edge_m = -footprint.local(lane_x, lane_y)[1] - footprint.half_width_m
+        ego_half_width_m = 1.08
+        self.assertGreater(inner_edge_m - ego_half_width_m, 0.95)
+
+    def test_the_waiting_pedestrian_is_hidden_from_the_lane_until_the_car_reaches_the_parked_cars_front(self):
+        start = (self.walker.x, self.walker.y)
+        for distance_m in (self.TRIGGER_M, 15.0, 8.0, 3.0):
+            self.assertFalse(in_sight(self.car_at(distance_m), start, 60.0, self.blockers), distance_m)
+        self.assertTrue(in_sight(self.car_at(1.5), start, 60.0, self.blockers))
+
+    def test_the_pedestrian_comes_into_sight_once_it_steps_past_the_parked_car(self):
+        car = self.car_at(12.0)
+        hidden_x, hidden_y, _ = self.walker.point_at(1.2 / self.walker.speed_mps)   # 3.4 m right: in the path
+        seen_x, seen_y, _ = self.walker.point_at(2.4 / self.walker.speed_mps)       # 2.2 m right
+        self.assertFalse(in_sight(car, (hidden_x, hidden_y), 60.0, self.blockers))
+        self.assertTrue(in_sight(car, (seen_x, seen_y), 60.0, self.blockers))

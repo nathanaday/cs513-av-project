@@ -1,11 +1,14 @@
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from pyotter import Driver, Planner, Visualize, World
 from pyotter.core import DrivingSafetyReq, RoadGraphError, WorldHazardLibrary, WorldRoadGraph
+from pyotter.core.models.world_road_graph import SegmentPosition
 from pyotter.modules.driver import NO_GAP_M, DriverModel, DrivingScenarioTelemetry, Signal
 from pyotter.modules.planner import PlanningError
+from pyotter.modules.world import ParkedVehicle
 
 try:
     import matplotlib
@@ -224,9 +227,10 @@ class Replay(unittest.TestCase):
         a, b = self.graph.spawn_points[18], self.graph.spawn_points[127]
         route = Planner.route(a, b, self.graph, risk_scale=2)
         spawns = World.roll_hazards(self.graph, hazards, seed=5, duration_s=120)
+        segment = route.steps[0].segment_id
+        spawns = replace(spawns, parked=(ParkedVehicle(SegmentPosition(segment, 3.0), 3.0),))
         self.scenario = Driver.scenario(self.graph, spawns, route, name="replayed")
         self.run = steady_run("replayed", samples=80)
-        segment = route.steps[0].segment_id
         self.run.add_event(1.0, "hazard_started", hazard_id="pedestrian", segment_id=segment, offset_m=2.0)
         self.run.add_event(2.0, "collision", other="walker.pedestrian.0001", impulse=120.0)
 

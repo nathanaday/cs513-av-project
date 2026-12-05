@@ -6,6 +6,7 @@ What each rolled hazard does in the simulator:
 - low_visibility, the dark at night and the sun's glare shorten how far ahead the driver notices other road users.
 - a pedestrian event puts a walker at the roadside at its start time and walks it across the lane, or, when
   the event sets a motion, stands it there or walks it beside the lane, at once or once the car comes near.
+- a parked vehicle stands at the roadside for the whole run, and hides the walkers behind it from the driver.
 
 The weather is also set to match, but that changes only what a camera would see.
 
@@ -36,7 +37,7 @@ from .hood_video import clear_frames, frame_path
 from .models.driving_scenario import DrivingScenario
 from .models.driving_scenario_telemetry import NO_GAP_M, DrivingScenarioTelemetry, Outcome, TelemetryEventKind
 from .models.road_user_track import RoadUserTrack
-from .road_users import WalkerPath, car_triggers, walker_path
+from .road_users import Footprint, WalkerPath, car_triggers, in_sight, parked_footprint, walker_path
 
 SERVER = CONFIG.carla
 SETTINGS = CONFIG.driver.runner
@@ -149,6 +150,7 @@ class _Walker:
     detail: dict
     track: RoadUserTrack
     half_height_m: float
+    seen: bool = False
 
     @property
     def waiting(self) -> bool:
@@ -263,6 +265,28 @@ class _Walkers:
             motions.append((location.x, location.y, SETTINGS.walker.radius_m, direction.x * speed, direction.y * speed))
         return motions
 
+    def visible(self, car: _CarState, reach_m: float, blockers: list[Footprint],
+                now_s: float) -> list[tuple[float, float, float, float, float]]:
+        """The walkers the driver sees from the car's center, as `motions` gives them.
+
+        A walker is seen within `reach_m` when no parked vehicle stands between
+        it and the car. The first tick a walker is seen is logged with its distance.
+        A walker spawned on this tick is not yet in place, and is not seen.
+        """
+        seen = []
+        for walker, motion in zip(self.walking, self.motions()):
+            if now_s <= walker.start_s:
+                continue
+            if not in_sight((car.x, car.y), (motion[0], motion[1]), reach_m, blockers):
+                continue
+            seen.append(motion)
+            if not walker.seen:
+                walker.seen = True
+                distance_m = math.hypot(motion[0] - car.x, motion[1] - car.y)
+                self.telemetry.add_event(now_s, TelemetryEventKind.HAZARD_SEEN, distance_m=round(distance_m, 2),
+                                         **walker.detail)
+        return seen
+
     def actor_ids(self) -> list[int]:
         return [walker.actor.id for walker in self.walking]
 
@@ -347,15 +371,19 @@ class _ScenarioRun:
         self.follower = RouteFollower(scenario.graph, scenario.route)
         self.speed_control = SpeedControl(scenario.driver, self.grip)
         self.walkers = _Walkers(carla, world, scenario.graph, spawns.events, self.telemetry)
+        self.parked = [(vehicle, parked_footprint(scenario.graph.get_segment(vehicle.position.segment_id), vehicle))
+                       for vehicle in spawns.parked]
+        self.blockers = [footprint for _, footprint in self.parked]
 
     def set_up(self) -> None:
-        """Fix the tick, set the weather, and place the car with its collision sensor."""
+        """Fix the tick, set the weather, and place the car with its collision sensor and the parked vehicles."""
         settings = self.world.get_settings()
         settings.synchronous_mode = True
         settings.fixed_delta_seconds = self.scenario.delta_s
         self.world.apply_settings(settings)
         self.world.set_weather(_weather(self.world.get_weather(), self.wet, self.fog, self.scenario.spawns.sun))
         self._spawn_car()
+        self._spawn_parked()
         self._attach_collision_sensor()
         self._apply_wet_road()
         if self.record is not None:
@@ -373,6 +401,27 @@ class _ScenarioRun:
         if self.ego is None:
             raise RuntimeError("the route's starting point is occupied")
         self.actors.append(self.ego)
+
+    def _spawn_parked(self) -> None:
+        """Place each parked vehicle with its hand brake on. It lands during the settling ticks.
+
+        Raises:
+            RuntimeError: If a parked vehicle's place is occupied.
+        """
+        library = self.world.get_blueprint_library()
+        for vehicle, footprint in self.parked:
+            location = self.carla.Location(footprint.x, footprint.y, footprint.z + SETTINGS.spawn_lift_m)
+            place = self.carla.Transform(location, self.carla.Rotation(yaw=footprint.yaw_deg))
+            actor = self.world.try_spawn_actor(library.find(vehicle.blueprint), place)
+            if actor is None:
+                raise RuntimeError(f"the place of the parked {vehicle.blueprint} on {vehicle.position.segment_id} "
+                                   "is occupied")
+            self.actors.append(actor)
+            actor.apply_control(self.carla.VehicleControl(hand_brake=True, brake=1.0))
+            extent = actor.bounding_box.extent
+            self.log(f"parked {vehicle.blueprint} at ({footprint.x:.2f}, {footprint.y:.2f}), half size "
+                     f"{extent.x:.2f} by {extent.y:.2f} m, hiding as {footprint.half_length_m:.2f} by "
+                     f"{footprint.half_width_m:.2f} m")
 
     def _start_transform(self):
         """The CARLA transform of the route's first point, on its own lane, lifted clear of the road."""
@@ -475,19 +524,18 @@ class _ScenarioRun:
         glare = sun.strength * facing_factor(car.yaw_deg, sun.azimuth_deg) if sun else 0.0
         night = sun.night_loss if sun else 0.0
         reach_m = driver.detection_range(min(1.0, self.fog + (1.0 - self.fog) * night + glare))
+        # The recorded gap ahead is the road user in the path now, whether or not the driver sees it.
         ahead_m = self.follower.gap_ahead(self.progress_m, others, reach_m)
         # Drive no faster than the car can stop for a road user that appears at the edge of its sight.
         if driver.drive_within_sight:
             target_mps = min(target_mps, sight_speed(reach_m, self.half_length, driver.safety.min_gap_m,
                                                      self.deceleration_mps2))
 
-        # Pedestrians the driver can see, and where they will walk over the next few seconds.
-        # Only the driving uses this; the recorded gap ahead stays the road user in the path now.
-        motions = self.walkers.motions()
-        seen = [motion for motion in motions if math.hypot(motion[0] - car.x, motion[1] - car.y) <= reach_m]
+        # The driving uses only the pedestrians the driver sees: where they are now, and where they
+        # will walk over the next few seconds.
+        seen = self.walkers.visible(car, reach_m, self.blockers, now_s)
         coming = anticipated(seen, driver.anticipation_s, SETTINGS.anticipation_step_s)
-        coming_m = self.follower.gap_ahead(self.progress_m, coming, reach_m)
-        nearest_m = min((gap for gap in (ahead_m, coming_m) if gap is not None), default=None)
+        nearest_m = self.follower.gap_ahead(self.progress_m, coming, reach_m)
 
         # Stop for the destination, or short of a road user in the path or about to enter it, whichever is nearer.
         room_m = remaining_m
@@ -497,7 +545,7 @@ class _ScenarioRun:
             room_m = min(room_m, blocked_m)
         # A walker at, or about to come within, the minimum gap of the car's body from any side:
         # stop as hard as the car can, and drive on once it has moved away.
-        if walker_too_close((car.x, car.y, car.yaw_deg), self.half_length, self.half_width, motions,
+        if walker_too_close((car.x, car.y, car.yaw_deg), self.half_length, self.half_width, seen,
                             SETTINGS.walker_lookahead_s, driver.safety.min_gap_m):
             room_m, blocked_m = 0.0, 0.0
         wanted_mps = allowed_speed(target_mps, room_m, self.deceleration_mps2)

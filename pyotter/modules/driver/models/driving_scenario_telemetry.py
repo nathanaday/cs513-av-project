@@ -68,6 +68,8 @@ class TelemetryEventKind(TextEnum):
         HAZARD_STARTED: A rolled event began in the simulator.
         HAZARD_BLOCKED: A rolled event could not begin, because its place was occupied.
         HAZARD_TRIGGERED: A started pedestrian that was waiting for the car began to move.
+        HAZARD_SEEN: A started pedestrian came into the driver's sight for the first time:
+            within its sight radius, and not hidden behind a parked vehicle.
         HAZARD_ENDED: A started event finished.
     """
 
@@ -75,6 +77,7 @@ class TelemetryEventKind(TextEnum):
     HAZARD_STARTED = "hazard_started"
     HAZARD_BLOCKED = "hazard_blocked"
     HAZARD_TRIGGERED = "hazard_triggered"
+    HAZARD_SEEN = "hazard_seen"
     HAZARD_ENDED = "hazard_ended"
     ARRIVED = "arrived"
 

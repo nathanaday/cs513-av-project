@@ -70,12 +70,15 @@ class PedestrianMotion:
         speed_mps: Its walking speed. None uses the configured walker speed.
         against_traffic: For WALK_ALONG, walk against the lane's direction, toward
             an oncoming car.
+        start_off_m: How far to the right of the lane center the pedestrian starts.
+            None uses the configured walker start.
     """
 
     behavior: WalkerBehavior = WalkerBehavior.CROSS
     trigger_m: float | None = None
     speed_mps: float | None = None
     against_traffic: bool = False
+    start_off_m: float | None = None
 
 
 @dataclass(frozen=True)
@@ -94,6 +97,28 @@ class EventSpawn:
 
 
 @dataclass(frozen=True)
+class ParkedVehicle:
+    """A vehicle that stands still at the roadside for the whole run, placed by hand.
+
+    It faces the lane's driving direction. Its footprint is stored with it, so
+    that what it hides from the driver can be worked out without the simulator.
+
+    Attributes:
+        position: The point of the lane its center is beside.
+        right_m: How far to the right of the lane center its center is.
+        blueprint: The CARLA vehicle blueprint.
+        half_length_m: Half its length, along the lane.
+        half_width_m: Half its width, across the lane.
+    """
+
+    position: SegmentPosition
+    right_m: float
+    blueprint: str = CONFIG.world.parked.blueprint
+    half_length_m: float = CONFIG.world.parked.half_length_m
+    half_width_m: float = CONFIG.world.parked.half_width_m
+
+
+@dataclass(frozen=True)
 class WorldHazardSpawns:
     """Everything one roll produced.
 
@@ -103,6 +128,7 @@ class WorldHazardSpawns:
         duration_s: The length of simulation time the events were rolled for.
         events: The event starts, in time order.
         sun: The sun, or None for a world with no time of day.
+        parked: Vehicles placed by hand that stand still for the whole run.
     """
 
     graph_id: str
@@ -112,6 +138,7 @@ class WorldHazardSpawns:
     conditions: tuple[ConditionSpawn, ...]
     events: tuple[EventSpawn, ...]
     sun: SunGlare | None = None
+    parked: tuple[ParkedVehicle, ...] = ()
     schema_version: int = CONFIG.schema_version
 
     def condition_severity(self, hazard: Hazard | str) -> float:
@@ -133,11 +160,21 @@ class WorldHazardSpawns:
         return {spawn.hazard_id for spawn in self.conditions + self.events}
 
     def to_dict(self) -> dict:
-        """The spawns as plain data. An event without a motion is saved without one, as before motions existed."""
+        """The spawns as plain data.
+
+        Fields added after the first files were written are left out while unset,
+        so that rolled spawns keep their saved form: an event's motion, a
+        motion's start offset, and the parked vehicles.
+        """
         data = asdict(self)
         for event in data["events"]:
-            if event["motion"] is None:
+            motion = event["motion"]
+            if motion is None:
                 del event["motion"]
+            elif motion["start_off_m"] is None:
+                del motion["start_off_m"]
+        if not data["parked"]:
+            del data["parked"]
         return data
 
     @classmethod
@@ -152,6 +189,7 @@ class WorldHazardSpawns:
             fields["conditions"] = tuple(ConditionSpawn(**raw) for raw in data["conditions"])
             fields["events"] = tuple(_event_from_dict(raw) for raw in data["events"])
             fields["sun"] = SunGlare(**data["sun"]) if data.get("sun") else None
+            fields["parked"] = tuple(_parked_from_dict(raw) for raw in data.get("parked", ()))
             return cls(**fields)
         except (KeyError, TypeError) as error:
             raise RoadGraphError(f"malformed hazard spawns: {error}") from None
@@ -171,3 +209,9 @@ def _event_from_dict(raw: dict) -> EventSpawn:
         fields["behavior"] = WalkerBehavior(fields["behavior"])
         motion = PedestrianMotion(**fields)
     return EventSpawn(raw["hazard_id"], SegmentPosition(**raw["position"]), raw["start_s"], motion)
+
+
+def _parked_from_dict(raw: dict) -> ParkedVehicle:
+    fields = dict(raw)
+    fields["position"] = SegmentPosition(**raw["position"])
+    return ParkedVehicle(**fields)

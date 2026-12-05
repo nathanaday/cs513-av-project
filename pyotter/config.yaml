@@ -21,6 +21,12 @@ world:
   # Names for equal bands of the 0 to 1 severity scale, lowest first.
   severity_levels: [low, mid, high]
   expected_severity_steps: 200  # samples used to average a forecast's severity
+  # A vehicle parked by hand at the roadside. The footprint is that of the blueprint,
+  # and decides what the vehicle hides from the driver.
+  parked:
+    blueprint: vehicle.tesla.model3
+    half_length_m: 2.4
+    half_width_m: 1.08
   sun:
     sunrise_h: 6.0
     sunset_h: 18.0
@@ -252,6 +258,7 @@ view:
     car_color: "#eb6834"
     walker_color: "#1baf7a"
     rebuilt_walker_color: "#a4dfca"
+    parked_color: "#898781"
     sight_color: "#9ec5f4"
     collision_color: "#e34948"
     limit_color: "#898781"
