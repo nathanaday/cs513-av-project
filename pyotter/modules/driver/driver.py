@@ -11,6 +11,7 @@ from ...core.utilities.config import CONFIG
 from ...core.utilities.stl import eventually, signal
 from ..planner.models.planner_computed_waypoints import PlannerComputedWaypoints
 from ..world.models.world_hazard_spawns import WorldHazardSpawns
+from .hood_video import encode, video_path
 from .models.driver_model import DriverModel
 from .models.driving_safety_evaluation import DrivingSafetyEvaluation, RequirementResult, SafetyRequirement
 from .models.driving_scenario import DrivingScenario
@@ -56,11 +57,35 @@ class Driver:
 
     @staticmethod
     def run(scenario: DrivingScenario, *, host: str = CONFIG.carla.host, port: int = CONFIG.carla.port,
-            timeout_s: float = CONFIG.carla.drive_timeout_s) -> DrivingScenarioTelemetry:
-        """Drive the scenario on a running CARLA server and return what was recorded."""
+            timeout_s: float = CONFIG.carla.drive_timeout_s, record: Path | None = None) -> DrivingScenarioTelemetry:
+        """Drive the scenario on a running CARLA server and return what was recorded.
+
+        Args:
+            scenario: The run to drive.
+            host: Where the server is.
+            port: The server's port.
+            timeout_s: The client's timeout for one call to the server.
+            record: A folder for the hood camera's frames, one per tick, or None
+                to record nothing. Needs a server that renders.
+        """
         from .carla_runner import run_scenario
 
-        return run_scenario(scenario, host=host, port=port, timeout_s=timeout_s)
+        return run_scenario(scenario, host=host, port=port, timeout_s=timeout_s, record=record)
+
+    @staticmethod
+    def video(frames: Path, delta_s: float) -> bool:
+        """Encode a recorded drive's frames to an mp4 beside their folder, playing in real time.
+
+        Args:
+            frames: The folder the hood camera wrote, such as `run-hood/`. The
+                video is `run-hood.mp4`.
+            delta_s: The tick the drive ran at; the video shows one frame per tick.
+
+        Returns:
+            Whether the video was written. Without ffmpeg it is not; the frames
+            are kept and the ffmpeg command that would encode them is printed.
+        """
+        return encode(frames, video_path(frames), 1.0 / delta_s)
 
     @staticmethod
     def road_users(telemetry: DrivingScenarioTelemetry, graph: WorldRoadGraph) -> list[RoadUserTrack]:

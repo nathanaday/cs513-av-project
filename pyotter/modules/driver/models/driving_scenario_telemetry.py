@@ -102,7 +102,8 @@ class DrivingScenarioTelemetry:
         driver: The driver the run was driven with.
         delta_s: The length of one simulation tick.
         conditions: The severity of each condition in the run, by name.
-        provenance: Where the run was driven: client, server and host.
+        provenance: Where the run was driven: client, server and host, and for
+            a recorded drive, under `hood_camera`, the name of the frames folder.
         signals: Equal-length columns, one value per tick.
         road_users: The path of each other road user while it was in the run.
             Runs recorded before road users were tracked have none.

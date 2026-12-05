@@ -8,6 +8,8 @@ What each rolled hazard does in the simulator:
   the event sets a motion, stands it there or walks it beside the lane, at once or once the car comes near.
 
 The weather is also set to match, but that changes only what a camera would see.
+
+A recorded drive also writes one image per tick from a camera on the car's hood.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import queue
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 from ...core.models.world_hazard_library import LOW_VISIBILITY, WET_ROAD
@@ -29,6 +32,7 @@ from .controller import (
     RouteFollower, SpeedControl, allowed_speed, anticipated, box_gap, lookahead_m, sight_speed, steer_toward,
     walker_too_close,
 )
+from .hood_video import clear_frames, frame_path
 from .models.driving_scenario import DrivingScenario
 from .models.driving_scenario_telemetry import NO_GAP_M, DrivingScenarioTelemetry, Outcome, TelemetryEventKind
 from .models.road_user_track import RoadUserTrack
@@ -65,7 +69,7 @@ def wait_for_server(host: str = SERVER.host, port: int = SERVER.port,
 
 
 def run_scenario(scenario: DrivingScenario, *, host: str = SERVER.host, port: int = SERVER.port,
-                 timeout_s: float = SERVER.drive_timeout_s,
+                 timeout_s: float = SERVER.drive_timeout_s, record: Path | None = None,
                  log: Callable[[str], None] = print) -> DrivingScenarioTelemetry:
     """Drive a scenario on a running CARLA server.
 
@@ -77,6 +81,9 @@ def run_scenario(scenario: DrivingScenario, *, host: str = SERVER.host, port: in
         host: Where the server is.
         port: The server's port.
         timeout_s: The client's timeout for one call to the server.
+        record: A folder for the hood camera to write one frame per tick of
+            the drive into, or None to record nothing. Needs a server that
+            renders; frames left in the folder by an earlier recording are removed.
         log: Receives one line of progress at a time.
 
     Returns:
@@ -95,13 +102,17 @@ def run_scenario(scenario: DrivingScenario, *, host: str = SERVER.host, port: in
         raise RuntimeError(f"the client and the server must both be CARLA {SERVER.version}, got {versions}")
     world = _world_with_map(client, scenario.graph, log)
     provenance = {"carla_client": versions["client"], "carla_server": versions["server"], "host": host}
+    if record is not None:
+        provenance["hood_camera"] = record.name
 
-    run = _ScenarioRun(carla, client, world, scenario, provenance, log)
+    run = _ScenarioRun(carla, client, world, scenario, provenance, log, record)
     try:
         run.set_up()
         run.drive()
     finally:
         run.clean_up()
+    if run.camera is not None:
+        log(f"{run.camera.count} hood camera frames in {record}")
     return run.telemetry
 
 
@@ -256,12 +267,52 @@ class _Walkers:
         return [walker.actor.id for walker in self.walking]
 
 
+class _HoodCamera:
+    """A camera on the car's hood that writes the image of each frame it is asked for."""
+
+    def __init__(self, carla, world, ego, folder: Path):
+        settings = SETTINGS.camera
+        clear_frames(folder)
+        blueprint = world.get_blueprint_library().find(settings.blueprint)
+        blueprint.set_attribute("image_size_x", str(settings.width_px))
+        blueprint.set_attribute("image_size_y", str(settings.height_px))
+        blueprint.set_attribute("fov", str(settings.fov_deg))
+        location = carla.Location(x=settings.x_m, y=settings.y_m, z=settings.z_m)
+        rotation = carla.Rotation(pitch=settings.pitch_deg, yaw=settings.yaw_deg, roll=settings.roll_deg)
+        self.actor = world.spawn_actor(blueprint, carla.Transform(location, rotation), attach_to=ego)
+        self.folder = folder
+        self.count = 0
+        self.images = queue.Queue()
+        self.actor.listen(self.images.put)
+
+    def capture(self, frame: int) -> None:
+        """Write the image of a simulation frame as the next file, dropping older images still queued.
+
+        Raises:
+            RuntimeError: If the image does not arrive or the camera skipped the frame.
+        """
+        wait_s = SETTINGS.camera.frame_wait_s
+        while True:
+            try:
+                image = self.images.get(timeout=wait_s)
+            except queue.Empty:
+                raise RuntimeError(f"no camera image of frame {frame} within {wait_s:g} s") from None
+            if image.frame == frame:
+                break
+            if image.frame > frame:
+                raise RuntimeError(f"the camera skipped frame {frame}")
+        image.save_to_disk(str(frame_path(self.folder, self.count)))
+        self.count += 1
+
+
 class _ScenarioRun:
     """One scenario on one server: set up, drive, clean up."""
 
     def __init__(self, carla, client, world, scenario: DrivingScenario, provenance: dict[str, str],
-                 log: Callable[[str], None]):
+                 log: Callable[[str], None], record: Path | None = None):
         self.carla = carla
+        self.record = record
+        self.camera: _HoodCamera | None = None
         self.client = client
         self.world = world
         self.scenario = scenario
@@ -307,6 +358,9 @@ class _ScenarioRun:
         self._spawn_car()
         self._attach_collision_sensor()
         self._apply_wet_road()
+        if self.record is not None:
+            self.camera = _HoodCamera(self.carla, self.world, self.ego, self.record)
+            self.actors.append(self.camera.actor)
         extent = self.ego.bounding_box.extent
         self.half_length = extent.x
         self.half_width = extent.y
@@ -366,6 +420,7 @@ class _ScenarioRun:
             self.ego.apply_control(carla.VehicleControl(brake=1.0))
             self.world.tick()
         self.start_s = self._server_time_s()
+        self._capture(self.world.get_snapshot().frame)
         self.progress_m = 0.0
         self.last_speed_mps = 0.0
         self.next_report_s = 0.0
@@ -385,10 +440,15 @@ class _ScenarioRun:
                 self.telemetry.outcome = Outcome.TIMED_OUT
                 break
             self.ego.apply_control(carla.VehicleControl(throttle=throttle, steer=steer, brake=brake))
-            self.world.tick()
+            self._capture(self.world.tick())
         collisions = len(self.telemetry.events_of(TelemetryEventKind.COLLISION))
         self.log(f"{self.telemetry.outcome} after {self.telemetry.duration_s:.1f} s and "
                  f"{self.telemetry.distance_m:.0f} m, {collisions} collisions")
+
+    def _capture(self, frame: int) -> None:
+        """Record the hood camera's image of a frame, if the drive is recorded."""
+        if self.camera is not None:
+            self.camera.capture(frame)
 
     def _server_time_s(self) -> float:
         return self.world.get_snapshot().timestamp.elapsed_seconds

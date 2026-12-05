@@ -1,6 +1,8 @@
 """Command line for pyotter: drive a scenario on a CARLA server, and evaluate its telemetry.
 
     python -m pyotter drive scenario.json.gz
+    python -m pyotter drive scenario.json.gz --record
+    python -m pyotter video scenario.json.gz
     python -m pyotter evaluate runs/*-telemetry.json.gz
 """
 
@@ -21,16 +23,20 @@ def main(argv: list[str] | None = None) -> int:
     """Run one command.
 
     Returns:
-        The exit status: 0, or 1 when `evaluate` finds a breached requirement.
+        The exit status: 0, or 1 when `evaluate` finds a breached requirement
+        or `video` finds no ffmpeg.
     """
     parser = _parser()
     args = parser.parse_args(argv)
     if args.command == "wait":
         return _wait(args)
-    if args.command == "drive":
+    if args.command in ("drive", "video"):
         if args.output and len(args.scenarios) > 1 and args.output.suffix:
             parser.error("with several scenarios, --output must be a folder")
+    if args.command == "drive":
         return _drive(args)
+    if args.command == "video":
+        return _video(args)
     return _evaluate(args)
 
 
@@ -41,10 +47,15 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     drive = commands.add_parser("drive", help="drive scenario files on a running CARLA server and save their telemetry")
-    drive.add_argument("scenarios", nargs="+", type=Path)
-    drive.add_argument("-o", "--output", type=Path,
-                       help="telemetry file for one scenario, or a folder (default: beside each scenario)")
+    _add_scenario_options(drive)
+    drive.add_argument("--record", action="store_true",
+                       help="also record the hood camera to NAME-hood/ and NAME-hood.mp4 beside the telemetry; "
+                            "needs a server that renders")
     _add_server_options(drive, CONFIG.carla.drive_timeout_s)
+
+    video = commands.add_parser("video", help="encode the hood camera frames of recorded drives to mp4; "
+                                              "takes the scenarios and --output the drive was given")
+    _add_scenario_options(video)
 
     evaluate = commands.add_parser("evaluate", help="check telemetry files against the safety requirements")
     evaluate.add_argument("telemetry", nargs="+", type=Path)
@@ -53,6 +64,12 @@ def _parser() -> argparse.ArgumentParser:
     wait = commands.add_parser("wait", help="wait until a CARLA server answers")
     _add_server_options(wait, CONFIG.carla.wait_timeout_s)
     return parser
+
+
+def _add_scenario_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("scenarios", nargs="+", type=Path)
+    parser.add_argument("-o", "--output", type=Path,
+                        help="telemetry file for one scenario, or a folder (default: beside each scenario)")
 
 
 def _add_server_options(parser: argparse.ArgumentParser, timeout_s: float) -> None:
@@ -67,6 +84,22 @@ def _beside(path: Path, suffix: str) -> Path:
     return path.with_name(f"{stem}{suffix}")
 
 
+def _telemetry_path(scenario: Path, output: Path | None) -> Path:
+    """Where a scenario's telemetry goes: beside it, or at or in `--output`."""
+    path = _beside(scenario, "-telemetry.json.gz")
+    if output and output.suffix:
+        return output
+    if output:
+        return output / path.name
+    return path
+
+
+def _recording_folder(telemetry: Path) -> Path:
+    """The hood camera's frames folder beside a telemetry file: `run-telemetry.json.gz` gives `run-hood/`."""
+    stem = telemetry.name.split(".")[0].removesuffix("-telemetry")
+    return telemetry.with_name(f"{stem}-hood")
+
+
 def _wait(args: argparse.Namespace) -> int:
     from .modules.driver.carla_runner import wait_for_server
 
@@ -78,17 +111,32 @@ def _wait(args: argparse.Namespace) -> int:
 def _drive(args: argparse.Namespace) -> int:
     for path in args.scenarios:
         scenario = DrivingScenario.load(path)
-        output = _beside(path, "-telemetry.json.gz")
-        if args.output and args.output.suffix:
-            output = args.output
-        elif args.output:
-            output = args.output / output.name
+        output = _telemetry_path(path, args.output)
+        frames = _recording_folder(output) if args.record else None
         print(f"=== {path}")
-        telemetry = Driver.run(scenario, host=args.host, port=args.port, timeout_s=args.timeout)
+        telemetry = Driver.run(scenario, host=args.host, port=args.port, timeout_s=args.timeout, record=frames)
         telemetry.save(output)
         print(f"telemetry: {output}")
         print(Driver.evaluate(telemetry).summary())
+        if frames and not Driver.video(frames, telemetry.delta_s):
+            print(f"or, where ffmpeg is installed: python -m pyotter video {_video_arguments(path, args.output)}")
     return 0
+
+
+def _video_arguments(scenario: Path, output: Path | None) -> str:
+    if output:
+        return f"{scenario} -o {output}"
+    return str(scenario)
+
+
+def _video(args: argparse.Namespace) -> int:
+    status = 0
+    for path in args.scenarios:
+        output = _telemetry_path(path, args.output)
+        telemetry = DrivingScenarioTelemetry.load(output)
+        if not Driver.video(_recording_folder(output), telemetry.delta_s):
+            status = 1
+    return status
 
 
 def _evaluate(args: argparse.Namespace) -> int:

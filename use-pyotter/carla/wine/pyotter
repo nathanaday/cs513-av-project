@@ -3,11 +3,18 @@
 #
 # Usage:
 #   use-pyotter/carla/wine/pyotter drive use-pyotter/runs/scenario.json.gz
+#   use-pyotter/carla/wine/pyotter drive use-pyotter/runs/scenario.json.gz --record
 #   use-pyotter/carla/wine/pyotter wait
 #
 # File arguments may be macOS paths; they are converted for Windows.
+#
+# --record needs a server that renders, not the -nullrhi one that `server start`
+# runs. The Windows Python cannot call the Mac's ffmpeg, so after a recorded
+# drive this script encodes the frames on the Mac with `python -m pyotter video`,
+# using the repo's .venv Python (or PYOTTER_HOST_PYTHON) and ffmpeg from the PATH.
 
 set -euo pipefail
+HOST_PATH="$PATH"
 source "$(dirname "$0")/env.sh"
 [[ -n "$WINDOWS_PYTHON" ]] || { echo "no Windows Python under C:\\Program Files in $APP" >&2; exit 2; }
 export PYTHONPATH="$(to_windows "$REPO")${PYTHONPATH:+;$PYTHONPATH}"
@@ -20,4 +27,32 @@ for a in "$@"; do
     args+=("$a")
   fi
 done
-exec wine "$(to_windows "$WINDOWS_PYTHON")" -u -m pyotter ${args[@]+"${args[@]}"}
+
+record=0
+if [[ "${1:-}" == drive ]]; then
+  for a in "$@"; do
+    if [[ "$a" == --record ]]; then record=1; fi
+  done
+fi
+if (( ! record )); then
+  exec wine "$(to_windows "$WINDOWS_PYTHON")" -u -m pyotter ${args[@]+"${args[@]}"}
+fi
+
+wine "$(to_windows "$WINDOWS_PYTHON")" -u -m pyotter "${args[@]}"
+
+# `video` takes the scenarios and --output the drive was given, without the server options.
+video_args=()
+skip=0
+for a in "${@:2}"; do
+  if (( skip )); then skip=0; continue; fi
+  case "$a" in
+    --record|--host=*|--port=*|--timeout=*) ;;
+    --host|--port|--timeout) skip=1 ;;
+    *) video_args+=("$a") ;;
+  esac
+done
+HOST_PYTHON="${PYOTTER_HOST_PYTHON:-$REPO/.venv/bin/python}"
+[[ -x "$HOST_PYTHON" ]] || HOST_PYTHON="$(PATH="$HOST_PATH" command -v python3)"
+echo "=== encoding on the Mac"
+env -u DYLD_FALLBACK_LIBRARY_PATH PATH="$HOST_PATH" PYTHONPATH="$REPO" \
+  "$HOST_PYTHON" -m pyotter video "${video_args[@]}"
