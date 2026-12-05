@@ -46,11 +46,17 @@ class SunGlare:
 
 @dataclass(frozen=True)
 class EventSpawn:
-    """One occurrence of an event: where on the map, and when in simulation time, it starts."""
+    """One occurrence of an event: where on the map, and when in simulation time, it starts.
+
+    Attributes:
+        ahead_m: If set, it waits from `start_s` until the car is this many
+            meters away. None if it goes right away.
+    """
 
     hazard_id: str
     position: SegmentPosition
     start_s: float
+    ahead_m: float | None = None
 
 
 @dataclass(frozen=True)
@@ -120,4 +126,4 @@ class WorldHazardSpawns:
 
 
 def _event_from_dict(raw: dict) -> EventSpawn:
-    return EventSpawn(raw["hazard_id"], SegmentPosition(**raw["position"]), raw["start_s"])
+    return EventSpawn(raw["hazard_id"], SegmentPosition(**raw["position"]), raw["start_s"], raw.get("ahead_m"))

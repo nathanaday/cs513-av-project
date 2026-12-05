@@ -18,6 +18,7 @@ from ....core.utilities.config import CONFIG
 from ....core.utilities.json_file import read_json, write_json
 
 FORECASTS = CONFIG.world.forecasts
+PEDESTRIANS = CONFIG.world.pedestrians
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,9 @@ class WorldHazardProbability:
             factor multiplies the junction factor.
         conditions: The condition forecasts for the whole world.
         time_of_day_h: Hours from midnight, or None for a world with no sun.
+        ahead_on_road: The chance that a pedestrian outside a junction waits
+            for the car instead of crossing right away.
+        ahead_in_junction: The same, in a junction.
     """
 
     name: str
@@ -41,11 +45,15 @@ class WorldHazardProbability:
     hotspots: tuple[tuple[int, float], ...] = ()
     conditions: tuple[ConditionForecast, ...] = ()
     time_of_day_h: float | None = None
+    ahead_on_road: float = PEDESTRIANS.ahead_on_road
+    ahead_in_junction: float = PEDESTRIANS.ahead_in_junction
 
     def __post_init__(self) -> None:
         factors = [self.pedestrians_per_km_s, self.junction_factor] + [factor for _, factor in self.hotspots]
         if any(not math.isfinite(value) or value < 0.0 for value in factors):
             raise RoadGraphError(f"{self.name}: pedestrian rates and factors must be 0 or more")
+        if not all(0.0 <= value <= 1.0 for value in (self.ahead_on_road, self.ahead_in_junction)):
+            raise RoadGraphError(f"{self.name}: ahead probabilities must be between 0 and 1")
 
     def pedestrian_probability(self, segment: RoadSegment) -> float:
         """The chance per second that a pedestrian starts on a segment.
@@ -57,6 +65,10 @@ class WorldHazardProbability:
         if segment.in_junction:
             rate *= self.junction_factor * dict(self.hotspots).get(segment.junction_id, 1.0)
         return 1.0 - math.exp(-rate)
+
+    def ahead_probability(self, segment: RoadSegment) -> float:
+        """The chance that a pedestrian on this segment waits for the car."""
+        return self.ahead_in_junction if segment.in_junction else self.ahead_on_road
 
     def apply(self, graph: WorldRoadGraph) -> None:
         """Replace the graph's forecast with this one.
@@ -71,7 +83,7 @@ class WorldHazardProbability:
         for segment in graph.get_segments():
             probability = self.pedestrian_probability(segment)
             if probability > 0.0:
-                segment.assign_hazard_probability([(PEDESTRIAN, probability)])
+                segment.assign_hazard_probability([(PEDESTRIAN, probability, self.ahead_probability(segment))])
         for forecast in self.conditions:
             graph.set_condition(forecast.hazard_id, probability=forecast.probability,
                                 severity=forecast.severity, variability=forecast.variability)
@@ -127,6 +139,8 @@ class WorldHazardProbability:
             hotspots=tuple((int(key), float(factor)) for key, factor in hotspots.items()) if hotspots else (),
             conditions=tuple(_condition(key, raw) for key, raw in conditions.items()) if conditions else (),
             time_of_day_h=settings.get("time_of_day_h"),
+            ahead_on_road=float(settings.get("ahead_on_road", PEDESTRIANS.ahead_on_road)),
+            ahead_in_junction=float(settings.get("ahead_in_junction", PEDESTRIANS.ahead_in_junction)),
         )
 
 

@@ -76,6 +76,7 @@ Labels, colors, layout, and plotting code belong here and nowhere else. The colo
 - Conditions are modeled at the world level: one forecast per condition (chance, severity, how much severity can vary), and applies to the whole run
 - Sun is a time-of-day setting whose glare is computed per lane from the lane's heading, and scaled down by rain/fog.
 - Night uses the same time-of-day setting: once the sun is below the horizon, visibility drops everywhere
+- Some pedestrians wait at the curb and step out when the car gets close. The chance is in the forecast so the planner can use it, and the distance is part of the roll
 - Named forecasts in config.yaml make the scenario set, from clear-noon to storm-crowds, and otter-build in use-pyotter rolls seeds of each for all three route modes
 
 ## Guidelines
