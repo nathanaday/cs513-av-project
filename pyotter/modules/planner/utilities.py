@@ -56,6 +56,7 @@ def check_config(config: PlannerConfig) -> None:
     check_number(config.cautious_speed_kmh, "cautious speed", positive=True)
     check_number(config.exposure_baseline, "exposure baseline")
     check_number(CONFIG.planner.exposure_length_m, "exposure length", positive=True)
+    check_number(CONFIG.planner.ahead_factor, "ahead factor")
     for hazard_id, value in config.weights.items():
         check_number(value, f"weight of {hazard_id}")
 

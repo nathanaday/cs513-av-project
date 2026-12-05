@@ -183,6 +183,13 @@ class Town10(unittest.TestCase):
         self.assertNotIn(189, through(aware))
         self.assertTrue(all(step.target_speed_kmh == 30.0 for step in aware.steps))   # no event on it: full speed
 
+    def test_a_pedestrian_that_may_wait_for_the_car_scores_more(self):
+        lane = self.graph.get_segment("r255.s0.l-1")
+        before = Planner.hazard_scores(self.graph)[lane.id]
+        lane.assign_hazard_probability([("pedestrian", 0.03, 0.5)])
+        after = Planner.hazard_scores(self.graph)[lane.id]
+        self.assertAlmostEqual(after, before * (1 + CONFIG.planner.ahead_factor * 0.5))
+
     def test_route_names_its_world_and_survives_a_save(self):
         route = Planner.route(self.a, self.b, self.graph, risk_scale=2)
         self.assertEqual((route.graph_id, route.forecast_hash), (self.graph.graph_id, self.graph.forecast_hash()))

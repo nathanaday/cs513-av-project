@@ -37,6 +37,8 @@ class Planner:
         is multiplied by that length over the segment's length. An event starts
         at a random point along its segment, so this follows how dense the
         events are, and a road scores the same however it is cut into segments.
+        An event that can wait for the car counts more: its chance is
+        multiplied by 1 plus `planner.ahead_factor` times its ahead probability.
 
         The conditions make that score larger: it is multiplied by 1 plus the
         expected severity of every condition other than low visibility, plus the
@@ -59,7 +61,11 @@ class Planner:
                 everywhere += config.weight(hazard_id) * forecast.expected_severity()
         scores = {}
         for sid, segment in graph.segments.items():
-            events = sum(config.weight(item.hazard_id) * item.probability for item in segment.hazard_probabilities)
+            events = sum(
+                config.weight(item.hazard_id) * item.probability
+                * (1.0 + CONFIG.planner.ahead_factor * item.ahead_probability)
+                for item in segment.hazard_probabilities
+            )
             events *= CONFIG.planner.exposure_length_m / segment.length_m
             scores[sid] = events * (1.0 + everywhere + config.weight(LOW_VISIBILITY) * visibility_loss[sid])
         return scores
