@@ -78,7 +78,10 @@ world:
 safety:
   min_gap_m: 2.0
   min_gap_ahead_m: 5.0          # along the route, from the car's center
-  max_deceleration_mps2: 6.0
+  # Braking harder than this, for longer than sustained_s, is a ride a passenger does
+  # not accept. 3.4 is the deceleration AASHTO's road-design guide assumes for
+  # stopping sight distance.
+  comfort_deceleration_mps2: 3.4
   max_acceleration_mps2: 3.0
   speed_tolerance_kmh: 3.0
 
@@ -101,8 +104,12 @@ driver:
   model:
     detection_range_m: 60.0
     min_detection_range_m: 5.0
-    comfortable_deceleration_mps2: 3.0
+    comfortable_deceleration_mps2: 3.0   # at most safety.comfort_deceleration_mps2
     wet_braking_loss: 0.5
+    # The car's deceleration at full brake on a dry road, at least
+    # safety.comfort_deceleration_mps2. Not yet measured: use-pyotter/measure_braking.py
+    # measures it in CARLA.
+    max_braking_mps2: 8.0
     # How far ahead in time the driver predicts where a pedestrian it sees will walk.
     # 0 turns it off: the driver then reacts only to pedestrians already in its path.
     anticipation_s: 3.0
@@ -131,7 +138,6 @@ driver:
     speed_memory_band_mps: 1.5
     # Rough pedal response of the car.
     full_throttle_mps2: 9.0
-    full_brake_mps2: 8.0
     # The real brake is weaker than this model at part pedal (pedal 0.55 gave 3.4 m/s2 when
     # 6 was asked). While braking, pedal is added at this rate per m/s2 short per second,
     # with the measured acceleration clipped to this much beyond the limits.

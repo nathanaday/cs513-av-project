@@ -16,14 +16,15 @@ class DrivingSafetyReq:
             other road user.
         min_gap_ahead_m: The least distance allowed along the route between
             the car's center and a road user in its path.
-        max_deceleration_mps2: The hardest braking allowed.
+        comfort_deceleration_mps2: The hardest braking a passenger accepts.
+            Harder braking is allowed to avoid a collision, but the evaluation flags it.
         max_acceleration_mps2: The hardest speeding up allowed.
         speed_tolerance_kmh: How far over a speed limit still counts as keeping it.
     """
 
     min_gap_m: float = CONFIG.safety.min_gap_m
     min_gap_ahead_m: float = CONFIG.safety.min_gap_ahead_m
-    max_deceleration_mps2: float = CONFIG.safety.max_deceleration_mps2
+    comfort_deceleration_mps2: float = CONFIG.safety.comfort_deceleration_mps2
     max_acceleration_mps2: float = CONFIG.safety.max_acceleration_mps2
     speed_tolerance_kmh: float = CONFIG.safety.speed_tolerance_kmh
 
@@ -33,5 +34,5 @@ class DrivingSafetyReq:
             is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
             if not is_number or not value >= 0:
                 raise ValueError(f"{field.name} must be a number of 0 or more, got {value!r}")
-        if self.max_deceleration_mps2 == 0 or self.max_acceleration_mps2 == 0:
+        if self.comfort_deceleration_mps2 == 0 or self.max_acceleration_mps2 == 0:
             raise ValueError("the acceleration and deceleration limits must be above 0")

@@ -163,6 +163,12 @@ class Telemetry(FigureTest):
         low, high = Visualize.speed(run).axes[0].get_ylim()
         self.assertTrue(low == 0.0 and high > 8.33 * 3.6)
 
+    def test_the_acceleration_chart_marks_comfortable_braking_and_the_car_limit(self):
+        axes = Visualize.acceleration(steady_run("steady")).axes[0]
+        self.assertIn("comfortable braking 3.4 m/s2", _labels(axes))
+        self.assertIn("car's braking limit, dry road 8 m/s2", _labels(axes))
+        self.assertLess(axes.get_ylim()[0], -8.0)
+
     def test_refuses_no_runs_and_a_run_with_no_samples(self):
         for draw in (Visualize.speed, Visualize.gap, Visualize.acceleration):
             with self.assertRaises(ValueError):
@@ -181,13 +187,13 @@ class Requirements(FigureTest):
 
     def test_one_figure_per_requirement_with_its_threshold_and_formula(self):
         figures = Visualize.requirements(steady_run("steady"))
-        self.assertEqual(list(figures), ["no_collision", "min_gap", "min_gap_ahead", "braking", "acceleration",
-                                         "speed_limit"])
-        axes = figures["braking"].axes[0]
+        self.assertEqual(list(figures), ["no_collision", "min_gap", "min_gap_ahead", "braking_comfort",
+                                         "acceleration", "speed_limit"])
+        axes = figures["braking_comfort"].axes[0]
         self.assertEqual(axes.get_ylabel(), "f(t) (m/s2)")
-        self.assertIn("threshold -6 m/s2", _labels(axes))
-        self.assertEqual(figures["braking"].get_suptitle(),
-                         "braking: always (eventually[0,0.5] (acceleration_mps2 >= -6))")
+        self.assertIn("threshold -3.4 m/s2", _labels(axes))
+        self.assertEqual(figures["braking_comfort"].get_suptitle(),
+                         "braking_comfort: always (eventually[0,0.5] (acceleration_mps2 >= -3.4))")
         self.assertEqual(figures["no_collision"].axes[0].get_ylabel(), "f(t) (m/s)")
 
     def test_each_run_carries_its_least_margin_and_verdict(self):

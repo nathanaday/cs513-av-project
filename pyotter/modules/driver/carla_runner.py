@@ -436,7 +436,7 @@ class _ScenarioRun:
             blocked_m = nearest_m - self.half_length - driver.safety.min_gap_m - SETTINGS.stop_margin_m
             room_m = min(room_m, blocked_m)
         # A walker at, or about to come within, the minimum gap of the car's body from any side:
-        # stop as hard as the braking limit allows, and drive on once it has moved away.
+        # stop as hard as the car can, and drive on once it has moved away.
         if walker_too_close((car.x, car.y, car.yaw_deg), self.half_length, self.half_width, motions,
                             SETTINGS.walker_lookahead_s, driver.safety.min_gap_m):
             room_m, blocked_m = 0.0, 0.0

@@ -272,6 +272,9 @@ def sight_speed(reach_m: float, half_length_m: float, min_gap_m: float, decelera
 class SpeedControl:
     """Throttle and brake that hold a speed, within the driver's acceleration and braking limits.
 
+    Holding a speed brakes no harder than the comfort threshold. Stopping short of an
+    obstacle may brake as hard as the car can, which a wet road lowers with the grip.
+
     Attributes:
         grip: The share of dry-road braking the tires still give, from 0 to 1.
         memory: The accumulated speed error, which removes a steady offset.
@@ -309,7 +312,7 @@ class SpeedControl:
             self.memory = max(-SETTINGS.speed_memory_limit, min(SETTINGS.speed_memory_limit, memory))
         if self.asked_mps2 is not None and measured_mps2 is not None:
             # Single-tick physics spikes are clipped, so that they do not wind the trim down.
-            measured = max(-self.driver.safety.max_deceleration_mps2 - SETTINGS.brake_trim_clip_mps2,
+            measured = max(-self.braking_limit_mps2() - SETTINGS.brake_trim_clip_mps2,
                            min(SETTINGS.brake_trim_clip_mps2, measured_mps2))
             trim = self.brake_trim + SETTINGS.brake_trim_gain * (measured - self.asked_mps2) * delta_s
             self.brake_trim = max(0.0, min(1.0, trim))
@@ -319,20 +322,30 @@ class SpeedControl:
             if speed_mps < SETTINGS.hold_below_mps:
                 return 0.0, SETTINGS.hold_brake
 
+        safety = self.driver.safety
         acceleration = SETTINGS.speed_gain * error + SETTINGS.speed_memory_gain * self.memory
+        acceleration = max(-safety.comfort_deceleration_mps2, min(safety.max_acceleration_mps2, acceleration))
         if stop_within_m is not None and speed_mps > wanted_mps:
             room = max(stop_within_m, SETTINGS.least_stopping_room_m)
             acceleration = min(acceleration, -speed_mps ** 2 / (2.0 * room))
-        safety = self.driver.safety
-        acceleration = max(-safety.max_deceleration_mps2, min(safety.max_acceleration_mps2, acceleration))
+        acceleration = max(-self.braking_limit_mps2(), acceleration)
         return self._pedals(acceleration, speed_mps)
 
+    def braking_limit_mps2(self) -> float:
+        """The car's deceleration at full brake, on tires that keep the run's grip."""
+        return self.driver.max_braking_mps2 * max(self.grip, SETTINGS.least_grip)
+
     def _pedals(self, acceleration_mps2: float, speed_mps: float) -> tuple[float, float]:
-        """Turn a wanted acceleration into throttle and brake, from the car's rough pedal response."""
+        """Turn a wanted acceleration into throttle and brake, from the car's rough pedal response.
+
+        Asking for the car's braking limit presses the brake fully.
+        """
+        full_brake = self.braking_limit_mps2()
+        if acceleration_mps2 <= -full_brake:
+            return 0.0, 1.0
         pedal = acceleration_mps2 / SETTINGS.full_throttle_mps2 + SETTINGS.cruise_throttle_per_mps * speed_mps
         if pedal >= 0.0:
             self.brake_trim = 0.0
             return min(1.0, pedal), 0.0
-        full_brake = SETTINGS.full_brake_mps2 * max(self.grip, SETTINGS.least_grip)
         self.asked_mps2 = acceleration_mps2
         return 0.0, min(1.0, -pedal * SETTINGS.full_throttle_mps2 / full_brake + self.brake_trim)

@@ -121,12 +121,12 @@ class Driver:
                 stay_above=True,
             ),
             SafetyRequirement(
-                name="braking",
+                name="braking_comfort",
                 unit="m/s2",
-                limit=safety.max_deceleration_mps2,
+                limit=safety.comfort_deceleration_mps2,
                 watched=Signal.ACCELERATION_MPS2,
-                condition=eventually(acceleration >= -safety.max_deceleration_mps2, 0.0, sustained_s),
-                threshold=-safety.max_deceleration_mps2,
+                condition=eventually(acceleration >= -safety.comfort_deceleration_mps2, 0.0, sustained_s),
+                threshold=-safety.comfort_deceleration_mps2,
                 stay_above=True,
             ),
             SafetyRequirement(

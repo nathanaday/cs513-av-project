@@ -297,6 +297,8 @@ class Visualize:
     def acceleration(telemetry: DrivingScenarioTelemetry | Iterable[DrivingScenarioTelemetry]) -> Figure:
         """Draw the acceleration of runs over time. Dashed lines are the limits of the first run.
 
+        Below zero they are the comfort threshold and the car's braking limit on a dry road.
+
         Args:
             telemetry: One run, or several to compare.
 
@@ -310,13 +312,16 @@ class Visualize:
         runs = checked_runs(telemetry)
         figure, axes = time_chart(pyplot, runs, "Acceleration", "acceleration (m/s2)")
         draw_series(axes, runs, lambda run: run.signals[Signal.ACCELERATION_MPS2], linewidth=1.2)
-        safety = runs[0].driver.safety
-        shown = [safety.max_acceleration_mps2, -safety.max_deceleration_mps2]
+        driver = runs[0].driver
+        safety = driver.safety
+        shown = [safety.max_acceleration_mps2, -driver.max_braking_mps2]
         for run in runs:
             shown += run.signals[Signal.ACCELERATION_MPS2]
         fit_values(axes, shown)
         draw_limit(axes, safety.max_acceleration_mps2, f"acceleration limit {safety.max_acceleration_mps2:g} m/s2")
-        draw_limit(axes, -safety.max_deceleration_mps2, f"braking limit {safety.max_deceleration_mps2:g} m/s2")
+        draw_limit(axes, -safety.comfort_deceleration_mps2,
+                   f"comfortable braking {safety.comfort_deceleration_mps2:g} m/s2")
+        draw_limit(axes, -driver.max_braking_mps2, f"car's braking limit, dry road {driver.max_braking_mps2:g} m/s2")
         draw_legend(axes, len(runs))
         return figure
 

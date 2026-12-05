@@ -89,6 +89,20 @@ class Scenario(unittest.TestCase):
         with self.assertRaises(ValueError):
             DrivingSafetyReq(min_gap_m=-1.0)
 
+    def test_driver_model_plans_within_comfort_on_a_car_that_can_brake_harder(self):
+        driver = DriverModel()
+        self.assertEqual((driver.comfortable_deceleration_mps2, driver.safety.comfort_deceleration_mps2,
+                          driver.max_braking_mps2), (3.0, 3.4, 8.0))
+        with self.assertRaises(ValueError):
+            DriverModel(comfortable_deceleration_mps2=3.5)
+        with self.assertRaises(ValueError):
+            DriverModel(comfortable_deceleration_mps2=0.0)
+        with self.assertRaises(ValueError):
+            DriverModel(max_braking_mps2=3.0)
+        with self.assertRaises(ValueError):
+            DriverModel(safety=DrivingSafetyReq(comfort_deceleration_mps2=2.0))
+        DriverModel(safety=DrivingSafetyReq(comfort_deceleration_mps2=5.0), max_braking_mps2=5.0)
+
 
 class Control(unittest.TestCase):
     def setUp(self):
@@ -176,7 +190,7 @@ class Control(unittest.TestCase):
         self.assertEqual(brake, 0.0)
         throttle, brake = SpeedControl(DriverModel()).command(8.0, 0.0, 0.05)
         self.assertEqual(throttle, 0.0)
-        self.assertAlmostEqual(brake, (6.0 - 0.037 * 8.0 * 9.0) / 8.0)
+        self.assertAlmostEqual(brake, (3.4 - 0.037 * 8.0 * 9.0) / 8.0)   # holding a speed: comfortable braking
         holding, _ = SpeedControl(DriverModel()).command(8.0, 8.0, 0.05)
         self.assertAlmostEqual(holding, 0.037 * 8.0)
 
@@ -186,10 +200,24 @@ class Control(unittest.TestCase):
         _, limit = SpeedControl(DriverModel()).command(6.0, 5.0, 0.05, stop_within_m=0.5)
         self.assertEqual(gentle, 0.0)
         self.assertAlmostEqual(firm, (6.0 ** 2 / 8.0 - 0.037 * 6.0 * 9.0) / 8.0)
-        self.assertAlmostEqual(limit, (6.0 - 0.037 * 6.0 * 9.0) / 8.0)
-        _, slippery = SpeedControl(DriverModel(), grip=0.5).command(6.0, 5.0, 0.05, stop_within_m=4.0)
-        self.assertAlmostEqual(slippery, 2 * firm)
+        self.assertEqual(limit, 1.0)
+        _, dry = SpeedControl(DriverModel()).command(6.0, 5.0, 0.05, stop_within_m=6.0)
+        _, slippery = SpeedControl(DriverModel(), grip=0.5).command(6.0, 5.0, 0.05, stop_within_m=6.0)
+        self.assertAlmostEqual(slippery, 2 * dry)
+        _, beyond_grip = SpeedControl(DriverModel(), grip=0.5).command(6.0, 5.0, 0.05, stop_within_m=4.0)
+        self.assertEqual(beyond_grip, 1.0)   # 4.5 m/s2 asked, 4 m/s2 is all the wet tires give
         self.assertEqual(SpeedControl(DriverModel()).command(0.1, 0.0, 0.05), (0.0, 0.6))
+
+    def test_a_stop_may_brake_past_comfort_up_to_the_car_limit(self):
+        strong = DriverModel(max_braking_mps2=10.0)
+        self.assertEqual(SpeedControl(strong).braking_limit_mps2(), 10.0)
+        self.assertEqual(SpeedControl(strong, grip=0.5).braking_limit_mps2(), 5.0)
+        self.assertAlmostEqual(SpeedControl(strong, grip=0.0).braking_limit_mps2(), 10.0 * 0.1)
+        # 8 m/s with 4 m of room asks for 8 m/s2: past comfort, within this car's limit.
+        _, hard = SpeedControl(strong).command(8.0, 0.0, 0.05, stop_within_m=4.0)
+        self.assertAlmostEqual(hard, (8.0 - 0.037 * 8.0 * 9.0) / 10.0)
+        _, emergency = SpeedControl(strong).command(8.0, 0.0, 0.05, stop_within_m=0.0)
+        self.assertEqual(emergency, 1.0)
 
     def test_the_brake_presses_harder_until_the_car_slows_as_asked(self):
         # A brake as weak as CARLA's at part pedal: little more than coasting until 0.7, then steep.
@@ -197,7 +225,8 @@ class Control(unittest.TestCase):
             return 2.3 + 1.5 * brake if brake < 0.7 else 3.35 + 30.0 * (brake - 0.7)
         control, speed, measured, achieved = SpeedControl(DriverModel()), 8.0, None, []
         for _ in range(30):
-            _, brake = control.command(speed, 0.0, 0.05, stop_within_m=0.5, measured_mps2=measured)
+            room = max(speed, 0.0) ** 2 / (2.0 * 6.0)   # room that asks for 6 m/s2
+            _, brake = control.command(speed, 0.0, 0.05, stop_within_m=room, measured_mps2=measured)
             measured = -deceleration(brake)
             speed += measured * 0.05
             achieved.append(-measured)
@@ -217,8 +246,8 @@ class Evaluation(unittest.TestCase):
     def test_an_uneventful_drive_keeps_every_requirement(self):
         result = Driver.evaluate(telemetry())
         self.assertTrue(result.satisfied)
-        self.assertEqual([r.name for r in result.requirements], ["no_collision", "min_gap", "min_gap_ahead", "braking", "acceleration", "speed_limit"])
-        self.assertEqual(result.get("braking").robustness, 6.0)
+        self.assertEqual([r.name for r in result.requirements], ["no_collision", "min_gap", "min_gap_ahead", "braking_comfort", "acceleration", "speed_limit"])
+        self.assertAlmostEqual(result.get("braking_comfort").robustness, 3.4)
         self.assertAlmostEqual(result.get("speed_limit").robustness, 8.33 + 3 / 3.6 - 8.0)
         self.assertEqual(result.get("min_gap").formula, "always (gap_m >= 2)")
 
@@ -236,15 +265,16 @@ class Evaluation(unittest.TestCase):
     def test_breaches_are_named_with_how_far_and_when(self):
         gaps, braking, hits = [NO_GAP_M] * 200, [0.0] * 200, [0.0] * 200
         gaps[50], hits[150] = 0.5, 1.0
-        braking[115:130] = [-7.5] * 15   # 0.75 s of braking past the limit
+        braking[115:130] = [-5.0] * 15   # 0.75 s of braking past the comfort threshold
         record = telemetry(gap_m=gaps, acceleration_mps2=braking, collision=hits)
         record.add_event(7.5, "collision", other="walker.pedestrian.0001")
         result = Driver.evaluate(record)
         self.assertFalse(result.satisfied)
-        self.assertEqual([r.name for r in result.breached], ["no_collision", "min_gap", "braking"])
+        self.assertEqual([r.name for r in result.breached], ["no_collision", "min_gap", "braking_comfort"])
         self.assertAlmostEqual(result.get("min_gap").robustness, -1.5)
-        self.assertAlmostEqual(result.get("braking").robustness, -1.5)
-        self.assertEqual((result.get("braking").worst_time_s, result.get("braking").worst_value), (5.75, -7.5))
+        self.assertAlmostEqual(result.get("braking_comfort").robustness, -1.6)
+        comfort = result.get("braking_comfort")
+        self.assertEqual((comfort.worst_time_s, comfort.worst_value), (5.75, -5.0))
         self.assertEqual(result.collisions, 1)
         self.assertEqual(result.closest.name, "no_collision")
         self.assertIn("BREACHED", result.summary())
@@ -279,8 +309,19 @@ class Evaluation(unittest.TestCase):
         spike[20], spike[90] = 11.0, -9.0
         result = Driver.evaluate(telemetry(acceleration_mps2=spike))
         self.assertTrue(result.satisfied)
-        self.assertEqual(result.get("braking").robustness, 6.0)
+        self.assertAlmostEqual(result.get("braking_comfort").robustness, 3.4)
         self.assertEqual(result.get("acceleration").formula, "always (eventually[0,0.5] (acceleration_mps2 <= 3))")
+
+    def test_sustained_braking_past_the_comfort_threshold_is_flagged(self):
+        firm, brief = [0.0] * 200, [0.0] * 200
+        firm[100:120] = [-4.0] * 20      # 1 s, longer than the sustained time
+        brief[100:106] = [-4.0] * 6      # 0.3 s, shorter
+        result = Driver.evaluate(telemetry(acceleration_mps2=firm))
+        self.assertEqual([r.name for r in result.breached], ["braking_comfort"])
+        self.assertAlmostEqual(result.get("braking_comfort").robustness, -0.6)
+        self.assertTrue(Driver.evaluate(telemetry(acceleration_mps2=brief)).satisfied)
+        lenient = Driver.evaluate(telemetry(acceleration_mps2=firm), DrivingSafetyReq(comfort_deceleration_mps2=4.5))
+        self.assertTrue(lenient.satisfied)
 
     def test_gap_ahead_is_checked_along_the_route_against_its_own_limit(self):
         ahead = [NO_GAP_M] * 200
@@ -299,10 +340,10 @@ class Evaluation(unittest.TestCase):
         slow[150] = -9.0                 # one tick, which the sustained time ignores
         trace = telemetry(acceleration_mps2=slow).signals
         by_name = {requirement.name: requirement for requirement in Driver.requirements(DrivingSafetyReq())}
-        braking = by_name["braking"]
-        self.assertEqual((braking.threshold, braking.stay_above), (-6.0, True))
+        braking = by_name["braking_comfort"]
+        self.assertEqual((braking.threshold, braking.stay_above), (-3.4, True))
         self.assertEqual(min(braking.values(trace)), -4.0)
-        self.assertEqual(min(braking.margins(trace)), 2.0)
+        self.assertAlmostEqual(min(braking.margins(trace)), -0.6)
         speed = by_name["speed_limit"]
         self.assertAlmostEqual(speed.values(trace)[0], 8.0 - 8.33)
         self.assertEqual(by_name["min_gap"].values(trace), trace[Signal.GAP_M])
