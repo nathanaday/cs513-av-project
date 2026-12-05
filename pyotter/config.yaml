@@ -174,6 +174,16 @@ driver:
     # The car stops while a walker is, or within this time will be, closer to its body
     # than the safety requirement's min_gap_m, and drives on once the walker has moved away.
     walker_lookahead_s: 1.0
+    # The driver sees a walker within its sight radius when CARLA's cast_ray, from the
+    # driver's eye to the walker's center, meets nothing with a blocking label.
+    sight:
+      eye_height_m: 1.2         # above the car's origin, which is at road level
+      behind_m: 5.0             # walkers further than this behind the car's center are not looked for
+      body_margin_m: 0.3        # hits this close to the car's body or the walker's are their own
+      # CARLA 0.9.16 semantic labels. Poles, signs, traffic lights, the road and
+      # sidewalk surfaces, and other pedestrians do not block sight.
+      blocking_labels: [Buildings, Walls, Fences, Vegetation, Static, Dynamic, Terrain, Ground, Bridge,
+                        GuardRail, RailTrack, Car, Truck, Bus, Train, Motorcycle, Bicycle]
     settle_ticks: 20            # ticks held still after spawning the car
     contact_gap_s: 1.0          # contacts closer than this are one collision
     report_every_s: 10.0

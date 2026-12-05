@@ -6,7 +6,10 @@ What each rolled hazard does in the simulator:
 - low_visibility, the dark at night and the sun's glare shorten how far ahead the driver notices other road users.
 - a pedestrian event puts a walker at the roadside at its start time and walks it across the lane, or, when
   the event sets a motion, stands it there or walks it beside the lane, at once or once the car comes near.
-- a parked vehicle stands at the roadside for the whole run, and hides the walkers behind it from the driver.
+- a parked vehicle stands at the roadside for the whole run.
+
+The driver sees a walker only along a clear ray, cast in the simulator, from its eye to the walker, so
+buildings, parked vehicles and other solid scenery hide walkers behind them.
 
 The weather is also set to match, but that changes only what a camera would see.
 
@@ -37,7 +40,9 @@ from .hood_video import clear_frames, frame_path
 from .models.driving_scenario import DrivingScenario
 from .models.driving_scenario_telemetry import NO_GAP_M, DrivingScenarioTelemetry, Outcome, TelemetryEventKind
 from .models.road_user_track import RoadUserTrack
-from .road_users import Footprint, WalkerPath, car_triggers, in_sight, parked_footprint, walker_path
+from .road_users import (
+    RayHit, SightRay, WalkerPath, car_triggers, parked_footprint, sight_blocked, walker_path, worth_sighting,
+)
 
 SERVER = CONFIG.carla
 SETTINGS = CONFIG.driver.runner
@@ -258,33 +263,36 @@ class _Walkers:
 
     def motions(self) -> list[tuple[float, float, float, float, float]]:
         """Each walker now, as (x, y, radius, vx, vy). A walker keeps to its control: still, or straight at one speed."""
-        motions = []
-        for walker in self.walking:
-            location = walker.actor.get_location()
-            direction, speed = walker.control.direction, walker.control.speed
-            motions.append((location.x, location.y, SETTINGS.walker.radius_m, direction.x * speed, direction.y * speed))
-        return motions
+        return [self._motion(walker, walker.actor.get_location()) for walker in self.walking]
 
-    def visible(self, car: _CarState, reach_m: float, blockers: list[Footprint],
-                now_s: float) -> list[tuple[float, float, float, float, float]]:
-        """The walkers the driver sees from the car's center, as `motions` gives them.
+    @staticmethod
+    def _motion(walker: _Walker, location) -> tuple[float, float, float, float, float]:
+        direction, speed = walker.control.direction, walker.control.speed
+        return location.x, location.y, SETTINGS.walker.radius_m, direction.x * speed, direction.y * speed
 
-        A walker is seen within `reach_m` when no parked vehicle stands between
-        it and the car. Each tick a walker comes into sight after being out of it
-        is logged with its distance. A walker spawned on this tick is not yet in
-        place, and is not seen.
+    def visible(self, car: _CarState, reach_m: float, now_s: float,
+                blocked: Callable[[float, float, float], bool]) -> list[tuple[float, float, float, float, float]]:
+        """The walkers the driver sees, as `motions` gives them.
+
+        The driver looks for each walker within `reach_m` that is not far behind
+        the car, and sees it unless `blocked` says something stands between the
+        driver's eye and the walker's center. Each tick a walker comes into sight
+        after being out of it is logged with its distance. A walker spawned on
+        this tick is not yet in place, and is not seen.
         """
         seen = []
-        for walker, motion in zip(self.walking, self.motions()):
+        for walker in self.walking:
             if now_s <= walker.start_s:
                 continue
-            if not in_sight((car.x, car.y), (motion[0], motion[1]), reach_m, blockers):
+            location = walker.actor.get_location()
+            in_view = worth_sighting((car.x, car.y, car.yaw_deg), (location.x, location.y), reach_m)
+            if not in_view or blocked(location.x, location.y, location.z):
                 walker.seen = False
                 continue
-            seen.append(motion)
+            seen.append(self._motion(walker, location))
             if not walker.seen:
                 walker.seen = True
-                distance_m = math.hypot(motion[0] - car.x, motion[1] - car.y)
+                distance_m = math.hypot(location.x - car.x, location.y - car.y)
                 self.telemetry.add_event(now_s, TelemetryEventKind.HAZARD_SEEN, distance_m=round(distance_m, 2),
                                          **walker.detail)
         return seen
@@ -375,7 +383,6 @@ class _ScenarioRun:
         self.walkers = _Walkers(carla, world, scenario.graph, spawns.events, self.telemetry)
         self.parked = [(vehicle, parked_footprint(scenario.graph.get_segment(vehicle.position.segment_id), vehicle))
                        for vehicle in spawns.parked]
-        self.blockers = [footprint for _, footprint in self.parked]
 
     def set_up(self) -> None:
         """Fix the tick, set the weather, and place the car with its collision sensor and the parked vehicles."""
@@ -535,7 +542,7 @@ class _ScenarioRun:
 
         # The driving uses only the pedestrians the driver sees: where they are now, and where they
         # will walk over the next few seconds.
-        seen = self.walkers.visible(car, reach_m, self.blockers, now_s)
+        seen = self.walkers.visible(car, reach_m, now_s, lambda x, y, z: self._sight_blocked(car, x, y, z))
         coming = anticipated(seen, driver.anticipation_s, SETTINGS.anticipation_step_s)
         nearest_m = self.follower.gap_ahead(self.progress_m, coming, reach_m)
 
@@ -588,6 +595,16 @@ class _ScenarioRun:
                      f"{car.speed_mps * 3.6:5.1f} km/h  gap {shown_gap}")
             self.next_report_s += SETTINGS.report_every_s
         return throttle, brake, steer, remaining_m
+
+    def _sight_blocked(self, car: _CarState, x: float, y: float, z: float) -> bool:
+        """Whether the scene blocks the ray from the driver's eye to a walker's center at (x, y, z)."""
+        carla = self.carla
+        eye = carla.Location(car.x, car.y, car.z + SETTINGS.sight.eye_height_m)
+        hits = [RayHit(str(point.label), point.location.x, point.location.y, point.location.z)
+                for point in self.world.cast_ray(eye, carla.Location(x, y, z))]
+        ray = SightRay((car.x, car.y, car.yaw_deg), self.half_length, self.half_width, (x, y),
+                       SETTINGS.walker.radius_m)
+        return sight_blocked(ray, hits)
 
     def _car_state(self) -> _CarState:
         transform = self.ego.get_transform()

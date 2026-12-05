@@ -23,14 +23,12 @@ and cautious drivers are written.
 from __future__ import annotations
 
 import argparse
-import math
 from pathlib import Path
 
 from pyotter import Driver, Planner
 from pyotter.core import DrivingSafetyReq, WorldRoadGraph
 from pyotter.core.models.world_road_graph import SegmentPosition
 from pyotter.modules.driver import DriverModel
-from pyotter.modules.driver.road_users import in_sight, parked_footprint, walker_path
 from pyotter.modules.world import EventSpawn, ParkedVehicle, PedestrianMotion, WalkerBehavior, WorldHazardSpawns
 
 OUTPUT = Path("runs")
@@ -76,22 +74,6 @@ def parked_car_spawns(graph: WorldRoadGraph, trigger_m: float) -> WorldHazardSpa
     return placed_spawns(graph, motion, (parked,))
 
 
-def reveal_m(graph: WorldRoadGraph, spawns: WorldHazardSpawns) -> float:
-    """How near a car on the lane center comes before it sees the waiting pedestrian, in meters."""
-    segment = graph.get_segment(SEGMENT_ID)
-    event = spawns.events[0]
-    path = walker_path(segment, event.position.offset_m, event.motion)
-    blockers = [parked_footprint(graph.get_segment(vehicle.position.segment_id), vehicle)
-                for vehicle in spawns.parked]
-    offset_m = 0.0
-    while offset_m < OFFSET_M:
-        x, y, _ = segment.point_at(offset_m)
-        if in_sight((x, y), (path.x, path.y), math.inf, blockers):
-            return math.hypot(path.x - x, path.y - y)
-        offset_m += 0.1
-    return 0.0
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--trigger-m", type=float, default=30.0,
@@ -111,8 +93,6 @@ def main() -> int:
             motion = PedestrianMotion(motion.behavior, args.trigger_m, motion.speed_mps, motion.against_traffic)
         scenarios[behavior] = placed_spawns(graph, motion)
     scenarios["parked-car"] = parked_car_spawns(graph, args.parked_trigger_m)
-    print(f"parked-car: the waiting pedestrian is hidden until the car is "
-          f"{reveal_m(graph, scenarios['parked-car']):.1f} m from it")
 
     OUTPUT.mkdir(exist_ok=True)
     written = []

@@ -69,7 +69,7 @@ class TelemetryEventKind(TextEnum):
         HAZARD_BLOCKED: A rolled event could not begin, because its place was occupied.
         HAZARD_TRIGGERED: A started pedestrian that was waiting for the car began to move.
         HAZARD_SEEN: A started pedestrian came into the driver's sight after being out of it:
-            within its sight radius, and not hidden behind a parked vehicle.
+            within its sight radius, with nothing solid between the driver's eye and it.
         HAZARD_ENDED: A started event finished.
     """
 

@@ -1,5 +1,5 @@
-"""The other road users of a run: where a pedestrian event walks, where a parked vehicle stands, what the
-driver can see past the parked vehicles, and each pedestrian's path in a run's telemetry.
+"""The other road users of a run: where a pedestrian event walks, where a parked vehicle stands, how the
+driver's sight rays are read, and each pedestrian's path in a run's telemetry.
 
 Angles and positions follow CARLA's frame, as in `controller`.
 """
@@ -12,10 +12,12 @@ from dataclasses import dataclass
 from ...core.models.world_road_graph import RoadSegment, WorldRoadGraph
 from ...core.utilities.config import CONFIG
 from ..world.models.world_hazard_spawns import ParkedVehicle, PedestrianMotion, WalkerBehavior
+from .controller import box_gap
 from .models.driving_scenario_telemetry import DrivingScenarioTelemetry, Signal, TelemetryEvent, TelemetryEventKind
 from .models.road_user_track import RoadUserTrack
 
 WALKER = CONFIG.driver.runner.walker
+SIGHT = CONFIG.driver.runner.sight
 
 
 @dataclass(frozen=True)
@@ -138,40 +140,62 @@ def parked_footprint(segment: RoadSegment, parked: ParkedVehicle) -> Footprint:
     )
 
 
-def sight_blocked(eye: tuple[float, float], target: tuple[float, float], footprint: Footprint) -> bool:
-    """Whether the straight line from `eye` to `target` crosses the rectangle."""
-    start = footprint.local(*eye)
-    end = footprint.local(*target)
-    entry = 0.0
-    exit_ = 1.0
-    for axis, half in ((0, footprint.half_length_m), (1, footprint.half_width_m)):
-        entry, exit_ = _clip_to_band(start[axis], end[axis], half, entry, exit_)
-        if entry > exit_:
-            return False
-    return True
+@dataclass(frozen=True)
+class RayHit:
+    """Where a sight ray from the driver met the scene, and the semantic label of what it met."""
+
+    label: str
+    x: float
+    y: float
+    z: float
 
 
-def _clip_to_band(start: float, end: float, half: float, entry: float, exit_: float) -> tuple[float, float]:
-    """Narrow the part of a line, as fractions from start to end, to where one coordinate is within +-half."""
-    change = end - start
-    if abs(change) < 1e-12:
-        if abs(start) > half:
-            return 1.0, 0.0
-        return entry, exit_
-    first = (-half - start) / change
-    second = (half - start) / change
-    return max(entry, min(first, second)), min(exit_, max(first, second))
+@dataclass(frozen=True)
+class SightRay:
+    """A ray from the driver's eye to the center of a road user, with what it needs to read its hits.
+
+    Attributes:
+        car: The car as (x, y, yaw_deg).
+        half_length_m: Half the car's length, to recognize hits on the car's own body.
+        half_width_m: Half the car's width.
+        target: The road user's center, as (x, y).
+        target_radius_m: The road user's radius, to recognize hits on its own body.
+    """
+
+    car: tuple[float, float, float]
+    half_length_m: float
+    half_width_m: float
+    target: tuple[float, float]
+    target_radius_m: float
 
 
-def in_sight(eye: tuple[float, float], target: tuple[float, float], reach_m: float,
-             blockers: list[Footprint]) -> bool:
-    """Whether the driver at `eye` sees `target`: within `reach_m`, with no blocker in between."""
-    if math.dist(eye, target) > reach_m:
+def worth_sighting(car: tuple[float, float, float], target: tuple[float, float], reach_m: float) -> bool:
+    """Whether a road user is near enough, and not so far behind the car, that the driver looks for it."""
+    x, y, yaw_deg = car
+    dx = target[0] - x
+    dy = target[1] - y
+    if math.hypot(dx, dy) > reach_m:
         return False
-    for footprint in blockers:
-        if sight_blocked(eye, target, footprint):
-            return False
-    return True
+    yaw = math.radians(yaw_deg)
+    ahead_m = dx * math.cos(yaw) + dy * math.sin(yaw)
+    return ahead_m >= -SIGHT.behind_m
+
+
+def sight_blocked(ray: SightRay, hits: list[RayHit]) -> bool:
+    """Whether anything that blocks sight lies on the ray, other than the car's own body and the road user's.
+
+    Only the labels in the configured `blocking_labels` block sight: thin
+    things such as poles and signs, the road surface, and other pedestrians do not.
+    """
+    blocking = set(SIGHT.blocking_labels)
+    for hit in hits:
+        if hit.label not in blocking:
+            continue
+        on_car = box_gap(*ray.car, ray.half_length_m, ray.half_width_m, hit.x, hit.y, 0.0) <= SIGHT.body_margin_m
+        on_target = math.dist((hit.x, hit.y), ray.target) <= ray.target_radius_m + SIGHT.body_margin_m
+        if not on_car and not on_target:
+            return True
+    return False
 
 
 def road_users_of(telemetry: DrivingScenarioTelemetry, graph: WorldRoadGraph) -> list[RoadUserTrack]:
