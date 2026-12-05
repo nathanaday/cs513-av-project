@@ -67,7 +67,8 @@ class TelemetryEventKind(TextEnum):
     Attributes:
         HAZARD_STARTED: A rolled event began in the simulator.
         HAZARD_BLOCKED: A rolled event could not begin, because its place was occupied.
-        HAZARD_TRIGGERED: A started pedestrian that was waiting for the car began to move.
+        HAZARD_TRIGGERED: A started pedestrian that was waiting for the car began to move,
+            with the car's distance. `gave_up` is set if it moved because it waited too long.
         HAZARD_SEEN: A started pedestrian came into the driver's sight after being out of it:
             within its sight radius, with nothing solid between the driver's eye and it.
         HAZARD_ENDED: A started event finished.

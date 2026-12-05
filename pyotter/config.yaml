@@ -37,6 +37,13 @@ world:
     full_dark_below_deg: 6.0    # sun this far below the horizon or more: full night
     night_visibility_loss: 0.5  # visibility lost at full night, with headlights on
 
+  # Some pedestrians wait at the curb and step out in front of the car.
+  pedestrians:
+    ahead_on_road: 0.3          # chance a pedestrian waits for the car, outside junctions
+    ahead_in_junction: 0.1      # same, but in junctions (crosswalks)
+    ahead_m: [8.0, 25.0]        # steps out when the car is this close, picked in this range
+    give_up_s: 20.0             # crosses anyway after waiting this long
+
   # Named forecasts for the scenario set, from least risk to most.
   forecasts:
     clear-noon:
@@ -101,6 +108,7 @@ planner:
   # An event's chance on a segment is counted per this many meters of it, so a
   # road scores the same however it is cut into segments.
   exposure_length_m: 30.0
+  ahead_factor: 1.0             # extra weight for pedestrians that can step out in front of the car
   default_hazard_weight: 1.0
   hazard_weights: {}            # per hazard id; others use the default weight
 

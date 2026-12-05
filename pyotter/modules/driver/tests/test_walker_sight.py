@@ -20,7 +20,7 @@ class WalkerSight(unittest.TestCase):
         library = SimpleNamespace(filter=lambda pattern: [])
         world = SimpleNamespace(get_blueprint_library=lambda: library)
         self.record = telemetry(samples=0)
-        self.walkers = _Walkers(None, world, None, (), self.record)
+        self.walkers = _Walkers(None, world, None, (), self.record, set())
         self.car = _CarState(0.0, 0.0, 0.0, 0.0, 5.0)
 
     @staticmethod

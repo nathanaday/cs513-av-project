@@ -155,6 +155,7 @@ class _Walker:
     detail: dict
     track: RoadUserTrack
     half_height_m: float
+    give_up_s: float = math.inf
     seen: bool = False
 
     @property
@@ -167,15 +168,17 @@ class _Walkers:
 
     A rolled event becomes a walker crossing the lane at its start time. An
     event with a motion may instead stand, or walk beside the lane, and may
-    wait at the roadside until the car comes within its trigger distance.
+    wait at the roadside until the car, driving its route through the walker's
+    lane, comes within its trigger distance, or until its give-up time.
     """
 
     def __init__(self, carla, world, graph: WorldRoadGraph, events: tuple[EventSpawn, ...],
-                 telemetry: DrivingScenarioTelemetry):
+                 telemetry: DrivingScenarioTelemetry, route_segments: set[str]):
         self.carla = carla
         self.world = world
         self.graph = graph
         self.telemetry = telemetry
+        self.route_segments = route_segments
         self.pending = list(events)
         self.walking: list[_Walker] = []
         self.attempts = 0
@@ -201,11 +204,15 @@ class _Walkers:
 
     def _trigger_if_reached(self, walker: _Walker, now_s: float, car: _CarState) -> None:
         location = walker.actor.get_location()
-        if not car_triggers(walker.trigger_m, location.x, location.y, car.x, car.y, car.yaw_deg):
+        on_route = walker.detail["segment_id"] in self.route_segments
+        reached = on_route and car_triggers(walker.trigger_m, location.x, location.y, car.x, car.y, car.yaw_deg)
+        gave_up = not reached and now_s >= walker.give_up_s
+        if not reached and not gave_up:
             return
         distance_m = math.hypot(location.x - car.x, location.y - car.y)
+        extra = {"gave_up": True} if gave_up else {}
         self.telemetry.add_event(now_s, TelemetryEventKind.HAZARD_TRIGGERED, distance_m=round(distance_m, 2),
-                                 **walker.detail)
+                                 **extra, **walker.detail)
         walker.trigger_m = None
         walker.control = walker.moving_control
         walker.end_s = now_s + walker.path.duration_s
@@ -236,13 +243,16 @@ class _Walkers:
         trigger_m = event.motion.trigger_m if event.motion is not None else None
         control = moving
         end_s = now_s + path.duration_s
+        give_up_s = math.inf
         if trigger_m is not None:
             control = carla.WalkerControl(direction=direction, speed=0.0)
             end_s = math.inf
+            if event.motion.give_up_s is not None:
+                give_up_s = now_s + event.motion.give_up_s
         track = RoadUserTrack(kind=event.hazard_id, detail=dict(detail))
         self.telemetry.road_users.append(track)
         walker = _Walker(actor, control, moving, path, trigger_m, now_s, end_s, detail, track,
-                         actor.bounding_box.extent.z)
+                         actor.bounding_box.extent.z, give_up_s)
         self.walking.append(walker)
 
     @staticmethod
@@ -380,7 +390,8 @@ class _ScenarioRun:
         )
         self.follower = RouteFollower(scenario.graph, scenario.route)
         self.speed_control = SpeedControl(scenario.driver, self.grip)
-        self.walkers = _Walkers(carla, world, scenario.graph, spawns.events, self.telemetry)
+        route_segments = set(scenario.route.segment_ids)
+        self.walkers = _Walkers(carla, world, scenario.graph, spawns.events, self.telemetry, route_segments)
         self.parked = [(vehicle, parked_footprint(scenario.graph.get_segment(vehicle.position.segment_id), vehicle))
                        for vehicle in spawns.parked]
 

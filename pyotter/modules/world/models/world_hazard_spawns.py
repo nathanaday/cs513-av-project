@@ -61,7 +61,7 @@ class WalkerBehavior(TextEnum):
 
 @dataclass(frozen=True)
 class PedestrianMotion:
-    """How a pedestrian event moves, set by hand so that every run of a world meets the same pedestrian.
+    """How a pedestrian event moves: set by hand, or rolled for a pedestrian that waits for the car.
 
     Attributes:
         behavior: What it does once it moves.
@@ -72,6 +72,8 @@ class PedestrianMotion:
             an oncoming car.
         start_off_m: How far to the right of the lane center the pedestrian starts.
             None uses the configured walker start.
+        give_up_s: A waiting pedestrian moves anyway this long after its start time,
+            if the car has not come within `trigger_m`. None waits for the whole run.
     """
 
     behavior: WalkerBehavior = WalkerBehavior.CROSS
@@ -79,6 +81,7 @@ class PedestrianMotion:
     speed_mps: float | None = None
     against_traffic: bool = False
     start_off_m: float | None = None
+    give_up_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -86,8 +89,8 @@ class EventSpawn:
     """One occurrence of an event: where on the map, and when in simulation time, it starts.
 
     Attributes:
-        motion: For a pedestrian, how it moves. None, as for a rolled event,
-            crosses the lane at its start time at the configured speed.
+        motion: For a pedestrian, how it moves. None crosses the lane at its
+            start time at the configured speed.
     """
 
     hazard_id: str
@@ -163,16 +166,18 @@ class WorldHazardSpawns:
         """The spawns as plain data.
 
         Fields added after the first files were written are left out while unset,
-        so that rolled spawns keep their saved form: an event's motion, a
-        motion's start offset, and the parked vehicles.
+        so that files written before them keep their saved form: an event's
+        motion, a motion's start offset and give-up time, and the parked vehicles.
         """
         data = asdict(self)
         for event in data["events"]:
             motion = event["motion"]
             if motion is None:
                 del event["motion"]
-            elif motion["start_off_m"] is None:
-                del motion["start_off_m"]
+            else:
+                for key in ("start_off_m", "give_up_s"):
+                    if motion[key] is None:
+                        del motion[key]
         if not data["parked"]:
             del data["parked"]
         return data
