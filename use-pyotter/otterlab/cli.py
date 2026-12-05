@@ -2,7 +2,7 @@
 
     carla-server [start|status|stop]      the CARLA server job on the cluster
     otter-drive SCENARIO ...              queue drives on that server
-    otter-scenarios [list|push|show|pull] the scenario library
+    otter-scenarios [list|push|show|pull|forecasts]  the scenario library
     otter-results [list|pull|sync|push]   the telemetry library
     otter-check                           what is set up, and what is missing
     otter-build [FORECAST ...]            write the scenario set to runs/scenario-set/
@@ -19,11 +19,11 @@ from pathlib import Path
 
 from huggingface_hub import HfApi
 
-from pyotter.modules.driver import DrivingScenario, DrivingScenarioTelemetry
+from pyotter.modules.driver import DrivingScenarioTelemetry, ScenarioFile
 
 from pyotter import World
 
-from . import build, container, drive, server, slurm
+from . import build, container, drive, report, server, slurm
 from .console import FAIL, NOTE, OK, LabError, console, next_steps, show_error, size_text, table
 from .library import (
     SCENARIOS, TELEMETRY, TELEMETRY_SUFFIX, ResultsLibrary, ScenarioEntry, ScenarioLibrary,
@@ -196,6 +196,7 @@ def otter_scenarios(argv: list[str]) -> int:
     show.add_argument("scenario", metavar="SCENARIO")
     pull = actions.add_parser("pull", help=f"download scenarios to runs/{SCENARIOS}/")
     pull.add_argument("scenarios", nargs="+", metavar="SCENARIO")
+    actions.add_parser("forecasts", help="the forecasts in the library, and the named ones in pyotter's config.yaml")
     args = _parse(parser, argv, "list")
     library = ScenarioLibrary()
     if args.action == "push":
@@ -206,6 +207,8 @@ def otter_scenarios(argv: list[str]) -> int:
         for reference in args.scenarios:
             console.print(f"{OK} {relative(library.fetch(library.resolve(reference)))}")
         return 0
+    if args.action == "forecasts":
+        return _scenarios_forecasts(library)
     return _scenarios_list(library)
 
 
@@ -239,7 +242,7 @@ def _scenarios_push(library: ScenarioLibrary, files: list[Path]) -> int:
 def _scenarios_show(library: ScenarioLibrary, reference: str) -> int:
     entry = library.resolve(reference)
     path = library.fetch(entry)
-    scenario = DrivingScenario.load(path)
+    scenario = ScenarioFile.read(path)
     spawns, route = scenario.spawns, scenario.route
     conditions = ", ".join(f"{condition.hazard_id} {condition.severity:.2f}" for condition in spawns.conditions)
     facts = table("", "")
@@ -253,7 +256,19 @@ def _scenarios_show(library: ScenarioLibrary, reference: str) -> int:
     facts.add_row("[dim]conditions[/dim]", conditions or "none")
     facts.add_row("[dim]events[/dim]", f"{len(spawns.events)} in {spawns.duration_s:g} s")
     facts.add_row("[dim]file[/dim]", relative(path))
+    if scenario.unknown_driver_fields:
+        facts.add_row("[dim]driver[/dim]", f"[yellow]fields this pyotter does not know: "
+                                           f"{', '.join(scenario.unknown_driver_fields)}[/yellow]")
     console.print(facts)
+    return 0
+
+
+def _scenarios_forecasts(library: ScenarioLibrary) -> int:
+    catalog = library.catalog()
+    console.print(report.forecast_table(catalog))
+    console.print()
+    console.print(report.recipe_table(catalog))
+    next_steps([("Inspect", "uv run otter-scenarios show SCENARIO"), ("Build the named ones", "uv run otter-build")])
     return 0
 
 

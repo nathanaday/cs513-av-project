@@ -28,7 +28,7 @@ The world module handles risk modelling and world generation.
 World module entities:
 - world hazard spawns (WHS) - the hazards that occur in one run, rolled from the probabilities and a seed
 
-The forecast is stored on the WRG, not in a separate entity. Event probabilities are per segment. Condition forecasts (chance, severity, variability) and the time of day are per world.
+The forecast is stored on the WRG, not in a separate entity. Event probabilities are per segment. Condition forecasts (chance, severity, variability) and the time of day are per world. `World.summarize(graph)` gives a forecast in a few numbers, and `World.identify_forecast(graph)` names the forecast in `config.yaml` that a graph carries, if any.
 
 
 ### Planning module
@@ -47,6 +47,12 @@ Driving module entities:
 - Driving scenario telemetry (DST) - the telemetry (speed, acceleration, bounds) of a scenario run
 - Driving safety evaluation (DSE) - evaluated score based on the safety critera 
 
+Telemetry records the path of each pedestrian while it is in the run, as `road_users`. `Driver.road_users(telemetry, graph)` returns those paths. For a run recorded before pedestrians were tracked, it rebuilds them from the run's start and end events and marks them `rebuilt`. A rebuilt walker walks the straight line it was sent on, with this version's walker settings.
+
+`Driver.catalog(paths)` reads scenario files for viewing and groups them by the forecast they share, then by the roll they share. It reads a file whose driver has fields this version does not know, which `DrivingScenario.load` refuses.
+
+`Driver.run(scenario, record=folder)` also records the drive from a camera on the car's hood, writing one PNG per simulation tick into `folder`. It needs a CARLA server that renders. `Driver.video(folder, delta_s)` encodes those frames with ffmpeg to an mp4 beside the folder, at one frame per tick, so the video plays in real time. On the command line, `python -m pyotter drive SCENARIO --record` does both, and `python -m pyotter video SCENARIO` encodes a recorded drive's frames again, for example on a machine that has ffmpeg. Add `--hud` to either command to also write `NAME-hood-hud.mp4`, the video with the run's telemetry drawn over it by `Visualize.hud`. `video --hud` also works on a recording whose frames were already encoded and removed, since it draws over the mp4.
+
 
 ### Visualize module
 
@@ -63,9 +69,12 @@ Visualize.speed(runs)
 Visualize.gap(runs)
 Visualize.acceleration(runs)
 Visualize.requirements(runs)   # one figure per safety requirement
+Visualize.replay(run, scenario, "run.rrd")   # a Rerun recording; open it with `rerun run.rrd`
+Visualize.hud(run, "run-hood.mp4")   # the hood video with telemetry drawn over it, as run-hood-hud.mp4
+Visualize.hud_frame(run, index)      # one frame of that display, to preview it
 ```
 
-Labels, colors, layout, and plotting code belong here and nowhere else. The colors and sizes are the `view` section of `config.yaml`. matplotlib is optional (`pip install 'pyotter[view]'`) and is imported only when a figure is made.
+Labels, colors, layout, and plotting code belong here and nowhere else. The colors and sizes are the `view` section of `config.yaml`. matplotlib is optional (`pip install 'pyotter[view]'`) and is imported only when a figure is made. The heads-up display is drawn with Pillow, which comes with matplotlib, and needs ffmpeg and ffprobe on the PATH to lay it over a video. rerun is optional in the same way (`pip install 'pyotter[replay]'`, Python 3.11 or later).
 
 
 ## Concepts

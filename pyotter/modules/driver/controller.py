@@ -168,6 +168,46 @@ class RouteFollower:
         return nearest
 
 
+def anticipated(movers: list[tuple[float, float, float, float, float]], horizon_s: float,
+                step_s: float) -> list[tuple[float, float, float]]:
+    """Where each road user will be over the next `horizon_s` seconds, if it keeps its velocity.
+
+    Args:
+        movers: Each road user now, as (x, y, radius, vx, vy).
+        horizon_s: How far ahead to predict. 0 gives only where they are now.
+        step_s: The time between predicted positions.
+
+    Returns:
+        Each road user as (x, y, radius), now and at every step up to the horizon.
+    """
+    steps = int(horizon_s / step_s + 1e-9) if horizon_s > 0 else 0
+    return [(x + vx * k * step_s, y + vy * k * step_s, radius)
+            for x, y, radius, vx, vy in movers for k in range(steps + 1)]
+
+
+def walker_too_close(car: tuple[float, float, float], half_length: float, half_width: float,
+                     movers: list[tuple[float, float, float, float, float]], lookahead_s: float,
+                     clearance_m: float) -> bool:
+    """Whether any walker is, or soon will be, within arm's length of the car's body, in any direction.
+
+    Args:
+        car: The car as (x, y, yaw_deg).
+        half_length: Half the car's length.
+        half_width: Half the car's width.
+        movers: Each walker now, as (x, y, radius, vx, vy).
+        lookahead_s: How far ahead to look along each walker's walk.
+        clearance_m: The least room allowed between the car's body and a walker.
+    """
+    x, y, yaw_deg = car
+    for walker_x, walker_y, radius, vx, vy in movers:
+        for after_s in (0.0, lookahead_s):
+            gap = box_gap(x, y, yaw_deg, half_length, half_width,
+                          walker_x + vx * after_s, walker_y + vy * after_s, radius)
+            if gap < clearance_m:
+                return True
+    return False
+
+
 def _project(start: RoutePoint, end: RoutePoint, x: float, y: float) -> tuple[float, float]:
     """Find the point on one straight piece of the line nearest to (x, y).
 
@@ -221,21 +261,37 @@ def allowed_speed(target_mps: float, stop_within_m: float | None, deceleration_m
     return min(target_mps, stoppable)
 
 
+def sight_speed(reach_m: float, half_length_m: float, min_gap_m: float, deceleration_mps2: float) -> float:
+    """The fastest speed at which the car can still stop min_gap_m short of a road user that
+    appears at the edge of its sight, braking at deceleration_mps2. Never quite 0, so that the
+    car still creeps forward when it sees almost nothing."""
+    room_m = max(reach_m - half_length_m - min_gap_m, SETTINGS.least_stopping_room_m)
+    return math.sqrt(2.0 * deceleration_mps2 * room_m)
+
+
 class SpeedControl:
     """Throttle and brake that hold a speed, within the driver's acceleration and braking limits.
+
+    Holding a speed brakes no harder than the comfort threshold. Stopping short of an
+    obstacle may brake as hard as the car can, which a wet road lowers with the grip.
 
     Attributes:
         grip: The share of dry-road braking the tires still give, from 0 to 1.
         memory: The accumulated speed error, which removes a steady offset.
+        brake_trim: Brake pedal added to the pedal model while braking. It grows while the car
+            decelerates less than asked, since the real brake is weaker than the model at
+            part pedal, and is dropped once the car stops braking.
     """
 
     def __init__(self, driver: DriverModel, grip: float = 1.0):
         self.driver = driver
         self.grip = grip
         self.memory = 0.0
+        self.brake_trim = 0.0
+        self.asked_mps2: float | None = None   # the braking asked for on the last tick, if it braked
 
     def command(self, speed_mps: float, wanted_mps: float, delta_s: float,
-                stop_within_m: float | None = None) -> tuple[float, float]:
+                stop_within_m: float | None = None, measured_mps2: float | None = None) -> tuple[float, float]:
         """Choose the pedals for one tick.
 
         Args:
@@ -244,6 +300,8 @@ class SpeedControl:
             delta_s: The length of the tick.
             stop_within_m: Room to an obstacle, if there is one. The car then
                 brakes at least hard enough to stop in that room.
+            measured_mps2: The car's acceleration over the last tick, if known. While
+                braking, the brake is pressed harder until it matches what was asked.
 
         Returns:
             Throttle and brake, each from 0 to 1.
@@ -252,23 +310,42 @@ class SpeedControl:
         if abs(error) < SETTINGS.speed_memory_band_mps:
             memory = self.memory + error * delta_s
             self.memory = max(-SETTINGS.speed_memory_limit, min(SETTINGS.speed_memory_limit, memory))
+        if self.asked_mps2 is not None and measured_mps2 is not None:
+            # Single-tick physics spikes are clipped, so that they do not wind the trim down.
+            measured = max(-self.braking_limit_mps2() - SETTINGS.brake_trim_clip_mps2,
+                           min(SETTINGS.brake_trim_clip_mps2, measured_mps2))
+            trim = self.brake_trim + SETTINGS.brake_trim_gain * (measured - self.asked_mps2) * delta_s
+            self.brake_trim = max(0.0, min(1.0, trim))
+        self.asked_mps2 = None
         if wanted_mps < SETTINGS.stop_wanted_below_mps:
             self.memory = 0.0
             if speed_mps < SETTINGS.hold_below_mps:
                 return 0.0, SETTINGS.hold_brake
 
+        safety = self.driver.safety
         acceleration = SETTINGS.speed_gain * error + SETTINGS.speed_memory_gain * self.memory
+        acceleration = max(-safety.comfort_deceleration_mps2, min(safety.max_acceleration_mps2, acceleration))
         if stop_within_m is not None and speed_mps > wanted_mps:
             room = max(stop_within_m, SETTINGS.least_stopping_room_m)
             acceleration = min(acceleration, -speed_mps ** 2 / (2.0 * room))
-        safety = self.driver.safety
-        acceleration = max(-safety.max_deceleration_mps2, min(safety.max_acceleration_mps2, acceleration))
+        acceleration = max(-self.braking_limit_mps2(), acceleration)
         return self._pedals(acceleration, speed_mps)
 
+    def braking_limit_mps2(self) -> float:
+        """The car's deceleration at full brake, on tires that keep the run's grip."""
+        return self.driver.max_braking_mps2 * max(self.grip, SETTINGS.least_grip)
+
     def _pedals(self, acceleration_mps2: float, speed_mps: float) -> tuple[float, float]:
-        """Turn a wanted acceleration into throttle and brake, from the car's rough pedal response."""
+        """Turn a wanted acceleration into throttle and brake, from the car's rough pedal response.
+
+        Asking for the car's braking limit presses the brake fully.
+        """
+        full_brake = self.braking_limit_mps2()
+        if acceleration_mps2 <= -full_brake:
+            return 0.0, 1.0
         pedal = acceleration_mps2 / SETTINGS.full_throttle_mps2 + SETTINGS.cruise_throttle_per_mps * speed_mps
         if pedal >= 0.0:
+            self.brake_trim = 0.0
             return min(1.0, pedal), 0.0
-        full_brake = SETTINGS.full_brake_mps2 * max(self.grip, SETTINGS.least_grip)
-        return 0.0, min(1.0, -pedal * SETTINGS.full_throttle_mps2 / full_brake)
+        self.asked_mps2 = acceleration_mps2
+        return 0.0, min(1.0, -pedal * SETTINGS.full_throttle_mps2 / full_brake + self.brake_trim)

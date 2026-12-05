@@ -13,6 +13,7 @@ from ....core.models.world_hazard_library import Hazard, hazard_id_of
 from ....core.models.world_road_graph import RoadGraphError, SegmentPosition, severity_level
 from ....core.utilities.config import CONFIG
 from ....core.utilities.json_file import read_json, write_json
+from ....core.utilities.text_enum import TextEnum
 
 
 @dataclass(frozen=True)
@@ -44,13 +45,77 @@ class SunGlare:
     night_loss: float = 0.0
 
 
+class WalkerBehavior(TextEnum):
+    """What a pedestrian does once it starts moving.
+
+    Attributes:
+        STAND: Waits at the roadside and never moves.
+        WALK_ALONG: Walks parallel to the lane, beside the road.
+        CROSS: Walks across the lane.
+    """
+
+    STAND = "stand"
+    WALK_ALONG = "walk_along"
+    CROSS = "cross"
+
+
+@dataclass(frozen=True)
+class PedestrianMotion:
+    """How a pedestrian event moves, set by hand so that every run of a world meets the same pedestrian.
+
+    Attributes:
+        behavior: What it does once it moves.
+        trigger_m: The pedestrian waits at the roadside from its start time until the car
+            comes within this distance, then moves. None moves it at its start time.
+        speed_mps: Its walking speed. None uses the configured walker speed.
+        against_traffic: For WALK_ALONG, walk against the lane's direction, toward
+            an oncoming car.
+        start_off_m: How far to the right of the lane center the pedestrian starts.
+            None uses the configured walker start.
+    """
+
+    behavior: WalkerBehavior = WalkerBehavior.CROSS
+    trigger_m: float | None = None
+    speed_mps: float | None = None
+    against_traffic: bool = False
+    start_off_m: float | None = None
+
+
 @dataclass(frozen=True)
 class EventSpawn:
-    """One occurrence of an event: where on the map, and when in simulation time, it starts."""
+    """One occurrence of an event: where on the map, and when in simulation time, it starts.
+
+    Attributes:
+        motion: For a pedestrian, how it moves. None, as for a rolled event,
+            crosses the lane at its start time at the configured speed.
+    """
 
     hazard_id: str
     position: SegmentPosition
     start_s: float
+    motion: PedestrianMotion | None = None
+
+
+@dataclass(frozen=True)
+class ParkedVehicle:
+    """A vehicle that stands still at the roadside for the whole run, placed by hand.
+
+    It faces the lane's driving direction. Its footprint is stored with it, so
+    that what it hides from the driver can be worked out without the simulator.
+
+    Attributes:
+        position: The point of the lane its center is beside.
+        right_m: How far to the right of the lane center its center is.
+        blueprint: The CARLA vehicle blueprint.
+        half_length_m: Half its length, along the lane.
+        half_width_m: Half its width, across the lane.
+    """
+
+    position: SegmentPosition
+    right_m: float
+    blueprint: str = CONFIG.world.parked.blueprint
+    half_length_m: float = CONFIG.world.parked.half_length_m
+    half_width_m: float = CONFIG.world.parked.half_width_m
 
 
 @dataclass(frozen=True)
@@ -63,6 +128,7 @@ class WorldHazardSpawns:
         duration_s: The length of simulation time the events were rolled for.
         events: The event starts, in time order.
         sun: The sun, or None for a world with no time of day.
+        parked: Vehicles placed by hand that stand still for the whole run.
     """
 
     graph_id: str
@@ -72,6 +138,7 @@ class WorldHazardSpawns:
     conditions: tuple[ConditionSpawn, ...]
     events: tuple[EventSpawn, ...]
     sun: SunGlare | None = None
+    parked: tuple[ParkedVehicle, ...] = ()
     schema_version: int = CONFIG.schema_version
 
     def condition_severity(self, hazard: Hazard | str) -> float:
@@ -93,7 +160,22 @@ class WorldHazardSpawns:
         return {spawn.hazard_id for spawn in self.conditions + self.events}
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        """The spawns as plain data.
+
+        Fields added after the first files were written are left out while unset,
+        so that rolled spawns keep their saved form: an event's motion, a
+        motion's start offset, and the parked vehicles.
+        """
+        data = asdict(self)
+        for event in data["events"]:
+            motion = event["motion"]
+            if motion is None:
+                del event["motion"]
+            elif motion["start_off_m"] is None:
+                del motion["start_off_m"]
+        if not data["parked"]:
+            del data["parked"]
+        return data
 
     @classmethod
     def from_dict(cls, data: dict) -> WorldHazardSpawns:
@@ -107,6 +189,7 @@ class WorldHazardSpawns:
             fields["conditions"] = tuple(ConditionSpawn(**raw) for raw in data["conditions"])
             fields["events"] = tuple(_event_from_dict(raw) for raw in data["events"])
             fields["sun"] = SunGlare(**data["sun"]) if data.get("sun") else None
+            fields["parked"] = tuple(_parked_from_dict(raw) for raw in data.get("parked", ()))
             return cls(**fields)
         except (KeyError, TypeError) as error:
             raise RoadGraphError(f"malformed hazard spawns: {error}") from None
@@ -120,4 +203,15 @@ class WorldHazardSpawns:
 
 
 def _event_from_dict(raw: dict) -> EventSpawn:
-    return EventSpawn(raw["hazard_id"], SegmentPosition(**raw["position"]), raw["start_s"])
+    motion = None
+    if raw.get("motion"):
+        fields = dict(raw["motion"])
+        fields["behavior"] = WalkerBehavior(fields["behavior"])
+        motion = PedestrianMotion(**fields)
+    return EventSpawn(raw["hazard_id"], SegmentPosition(**raw["position"]), raw["start_s"], motion)
+
+
+def _parked_from_dict(raw: dict) -> ParkedVehicle:
+    fields = dict(raw)
+    fields["position"] = SegmentPosition(**raw["position"])
+    return ParkedVehicle(**fields)

@@ -68,7 +68,10 @@ uv run otter-scenarios                        # list
 uv run otter-scenarios push runs/*.json.gz    # add files
 uv run otter-scenarios show f6d9              # map, seed, route, conditions, events
 uv run otter-scenarios pull f6d9              # download to runs/v1/scenarios/
+uv run otter-scenarios forecasts              # each forecast in the library, and the named ones
 ```
+
+`scenario_library.ipynb` draws the same overview: the named forecasts, every forecast in the library with its map, and how to draw one roll and its routes. A scenario file does not store its forecast's name, so both group files by the forecast on their graph and name a forecast only when it matches one in pyotter's `config.yaml`. The others are labelled custom and named after their files.
 
 Build one scenario file with `drive_scenario.ipynb`, or the whole scenario set with `otter-build`. A file is stored as `v1/scenarios/NAME.SHORT.json.gz`, where NAME is the file's name and SHORT is the first 12 characters of its fingerprint. When two scenarios share a name, refer to them by fingerprint.
 
@@ -97,6 +100,8 @@ uv run otter-results sync                 # upload local results the library lac
 uv run otter-results push FILE-telemetry.json.gz    # add a run driven outside the cluster
 ```
 
+`evaluation_viewer.ipynb` pulls the runs of one scenario and evaluates them again with the checkout's pyotter. It prints a table of every run with each requirement's margin, draws the safety graphs of each driver's latest run, and writes one run as a Rerun replay (`RUN.rrd`, beside its telemetry) to play back in the Rerun viewer.
+
 A drive job uploads its own result. If that upload fails, the job ends with status 3, the files stay in `runs/v1/telemetry/`, and `otter-results sync` uploads them later. The library commands need no cluster, so they also work on a laptop.
 
 ## How It Works
@@ -113,7 +118,7 @@ The toolchain image (`carla/image/`) holds the CARLA server and a Python 3.10 wi
 | `runs/` | Scenario files and telemetry, not in git |
 | `logs/` | One log per job, not in git |
 
-Set `OTTER_HOME` to keep the converted image somewhere other than the `storage` folder in `otter.yaml`. Allow about 15 GB: the base image alone is 8.6 GB compressed.
+The converted image is kept in `~/otter-toolchain`, the `storage` folder in `otter.yaml`; set `OTTER_HOME` to keep it elsewhere. The first pull needs about 40 GB free there. Apptainer unpacks the image in that folder, not in `/tmp`, because `/tmp` on CARC's compute nodes is held in memory and the unpacked image does not fit in the server job's memory. The unpacked copy is deleted once the image is converted.
 
 ## Status
 

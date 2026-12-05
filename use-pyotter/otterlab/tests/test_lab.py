@@ -1,3 +1,4 @@
+import io
 import os
 import tempfile
 import unittest
@@ -9,7 +10,9 @@ from pyotter import Driver, Planner, World
 from pyotter.core import WorldHazardLibrary, WorldRoadGraph
 from pyotter.modules.driver import DrivingScenario
 
-from otterlab import build, container, drive, library, server, slurm
+from rich.console import Console
+
+from otterlab import build, container, drive, library, report, server, slurm
 from otterlab.console import LabError
 from otterlab.library import ResultsLibrary, ScenarioEntry, ScenarioLibrary
 from otterlab.settings import REPO, SETTINGS
@@ -129,6 +132,47 @@ class Scenarios(Lab):
         download.assert_called_once()
 
 
+class Catalog(Lab):
+    def setUp(self):
+        super().setUp()
+        for built in build.build(["drizzle"], [1], self.folder / "set"):
+            self.scenarios.push(built.path)
+        self.scenarios.push(scenario_file(self.folder, "town10-wet-seed5-risk-aware"))
+
+    def text(self, table):
+        console = Console(width=300, record=True, file=io.StringIO())
+        console.print(table)
+        return console.export_text()
+
+    def test_the_catalog_downloads_every_file_and_groups_it_by_forecast(self):
+        for path in (self.folder / "runs").rglob("*.json.gz"):
+            path.unlink()
+
+        def download(repo, path_in_repo, repo_type, local_dir):
+            target = Path(local_dir) / path_in_repo
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(self.hub.files[path_in_repo])
+
+        with mock.patch.object(library, "hf_hub_download", side_effect=download):
+            catalog = self.scenarios.catalog()
+        self.assertEqual([forecast.name for forecast in catalog.forecasts], ["drizzle", "town10-wet"])
+        self.assertEqual(len(list((self.folder / "runs").rglob("*.json.gz"))), 4)
+        self.assertEqual(catalog.named_files(), {"drizzle": 3})
+
+    def test_the_tables_name_each_forecast_file_and_driver(self):
+        catalog = self.scenarios.catalog()
+        recipes = self.text(report.recipe_table(catalog))
+        drizzle_row = next(line for line in recipes.splitlines() if line.startswith("drizzle"))
+        self.assertTrue(drizzle_row.rstrip().endswith("3"))
+        self.assertIn("custom", self.text(report.forecast_table(catalog)))
+        files = self.text(report.file_table(catalog))
+        for scenario in catalog.files:
+            self.assertIn(report.label(scenario), files)
+        roll = catalog.forecast("drizzle").roll(1)
+        drivers = self.text(report.roll_table(roll))
+        self.assertEqual([line.split()[0] for line in drivers.splitlines()[1:4]], ["risk-aware", "naive", "cautious"])
+
+
 class Build(Lab):
     def test_each_forecast_and_seed_gives_one_scenario_per_route_mode_sharing_its_hazards(self):
         built = build.build(["clear-noon", "foggy-night"], [1, 2], self.folder / "set")
@@ -229,6 +273,32 @@ class Jobs(unittest.TestCase):
         self.assertEqual(game[-1], "-carla-rpc-port=2010")
         with mock.patch.dict(os.environ, {"OTTER_HOME": "/somewhere"}):
             self.assertEqual(container.image_path(), Path("/somewhere/images/carla-toolchain-0.9.16-1.sif"))
+
+    def test_the_image_is_unpacked_beside_it_and_the_build_folder_removed(self):
+        seen = {}
+
+        def pull(command, env):
+            seen["build"] = Path(env["APPTAINER_TMPDIR"])
+            seen["existed"] = seen["build"].is_dir()
+            Path(command[3]).write_bytes(b"sif")
+            return SimpleNamespace(returncode=0)
+
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.dict(os.environ, {"OTTER_HOME": folder}), \
+                mock.patch.object(container.subprocess, "run", side_effect=pull):
+            image = container.ensure_image()
+            self.assertTrue(image.exists())
+            self.assertTrue(seen["existed"])
+            self.assertEqual(seen["build"].parent, image.parent)
+            self.assertFalse(seen["build"].exists())
+
+    def test_a_failed_pull_leaves_nothing_behind(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.dict(os.environ, {"OTTER_HOME": folder}), \
+                mock.patch.object(container.subprocess, "run", return_value=SimpleNamespace(returncode=255)):
+            with self.assertRaises(LabError):
+                container.ensure_image()
+            self.assertEqual(list((Path(folder) / "images").iterdir()), [])
 
 
 if __name__ == "__main__":

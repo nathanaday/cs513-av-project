@@ -9,9 +9,9 @@ results_repo: otter-usc/otter-telemetry
 # .github/workflows/toolchain-image.yml builds and pushes exactly this name.
 image: ghcr.io/nathanaday/cs513-av-project/carla-toolchain:0.9.16-1
 
-# Where the converted image is kept on the cluster. {user} is your login name.
-# The OTTER_HOME environment variable overrides it.
-storage: /project2/jdeshmuk_786/{user}/otter
+# Where the converted image is kept on the cluster, and where Apptainer unpacks
+# it while converting. The OTTER_HOME environment variable overrides it.
+storage: ~/otter-toolchain
 
 slurm:
   account: jdeshmuk_786

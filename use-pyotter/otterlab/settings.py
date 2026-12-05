@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import getpass
 import os
 from pathlib import Path
 
@@ -19,10 +18,8 @@ STATE = LAB / ".otter"
 
 def storage() -> Path:
     """Where the converted toolchain image is kept."""
-    override = os.environ.get("OTTER_HOME")
-    if override:
-        return Path(override).expanduser()
-    return Path(SETTINGS.storage.format(user=getpass.getuser()))
+    folder = os.environ.get("OTTER_HOME") or SETTINGS.storage
+    return Path(folder).expanduser()
 
 
 def relative(path: Path) -> str:

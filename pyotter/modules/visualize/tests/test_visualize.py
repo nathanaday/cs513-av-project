@@ -1,9 +1,17 @@
+import tempfile
 import unittest
+from dataclasses import replace
+from pathlib import Path
 
-from pyotter import Planner, Visualize, World
+from pyotter import Driver, Planner, Visualize, World
 from pyotter.core import DrivingSafetyReq, RoadGraphError, WorldHazardLibrary, WorldRoadGraph
+from pyotter.core.models.world_road_graph import SegmentPosition
 from pyotter.modules.driver import NO_GAP_M, DriverModel, DrivingScenarioTelemetry, Signal
+from pyotter.modules.driver.models.driving_scenario_telemetry import TelemetryEventKind
+from pyotter.modules.visualize.hud_drawing import acceleration_color, event_text, shown_events, shown_number
+from pyotter.modules.visualize.utilities import THEME
 from pyotter.modules.planner import PlanningError
+from pyotter.modules.world import ParkedVehicle
 
 try:
     import matplotlib
@@ -11,6 +19,11 @@ try:
     import matplotlib.pyplot
 except ImportError:
     matplotlib = None
+
+try:
+    import rerun
+except ImportError:
+    rerun = None
 
 
 class FigureTest(unittest.TestCase):
@@ -88,6 +101,12 @@ class Hazards(FigureTest):
         scales = [axes.get_xlabel() for axes in figure.axes if axes.get_xlabel() != "x (m)"]
         self.assertEqual(scales, ["chance per second that one starts", "expected severity (chance x severity)"])
 
+    def test_the_title_names_the_forecast_when_given(self):
+        self.graph.set_time_of_day(17.5)
+        self.assertEqual(Visualize.hazards(self.graph, self.hazards)._suptitle.get_text(), "Town10HD_Opt: hazard forecast")
+        figure = Visualize.hazards(self.graph, self.hazards, title="rush-hour-sunset")
+        self.assertEqual(figure._suptitle.get_text(), "Town10HD_Opt: rush-hour-sunset forecast")
+
     def test_time_of_day_alone_brings_up_the_visibility_map(self):
         self.graph.set_time_of_day(17.5)
         figure = Visualize.hazards(self.graph, self.hazards)
@@ -150,6 +169,13 @@ class Telemetry(FigureTest):
         low, high = Visualize.speed(run).axes[0].get_ylim()
         self.assertTrue(low == 0.0 and high > 8.33 * 3.6)
 
+    def test_the_acceleration_chart_marks_comfortable_braking_and_the_car_limit(self):
+        axes = Visualize.acceleration(steady_run("steady")).axes[0]
+        self.assertIn("comfortable braking 3.4 m/s2", _labels(axes))
+        limit = DriverModel().max_braking_mps2
+        self.assertIn(f"car's braking limit, dry road {limit:g} m/s2", _labels(axes))
+        self.assertLess(axes.get_ylim()[0], -limit)
+
     def test_refuses_no_runs_and_a_run_with_no_samples(self):
         for draw in (Visualize.speed, Visualize.gap, Visualize.acceleration):
             with self.assertRaises(ValueError):
@@ -168,14 +194,14 @@ class Requirements(FigureTest):
 
     def test_one_figure_per_requirement_with_its_threshold_and_formula(self):
         figures = Visualize.requirements(steady_run("steady"))
-        self.assertEqual(list(figures), ["no_collision", "min_gap", "min_gap_ahead", "braking", "acceleration",
-                                         "speed_limit"])
-        axes = figures["braking"].axes[0]
+        self.assertEqual(list(figures), ["no_collision", "min_gap", "min_gap_ahead", "braking_comfort",
+                                         "acceleration", "speed_limit"])
+        axes = figures["braking_comfort"].axes[0]
         self.assertEqual(axes.get_ylabel(), "f(t) (m/s2)")
-        self.assertIn("threshold -6 m/s2", _labels(axes))
-        self.assertEqual(figures["braking"].get_suptitle(),
-                         "braking: always (eventually[0,0.5] (acceleration_mps2 >= -6))")
-        self.assertEqual(figures["no_collision"].axes[0].get_ylabel(), "f(t)")
+        self.assertIn("threshold -3.4 m/s2", _labels(axes))
+        self.assertEqual(figures["braking_comfort"].get_suptitle(),
+                         "braking_comfort: always (eventually[0,0.5] (acceleration_mps2 >= -3.4))")
+        self.assertEqual(figures["no_collision"].axes[0].get_ylabel(), "f(t) (m/s)")
 
     def test_each_run_carries_its_least_margin_and_verdict(self):
         figures = Visualize.requirements([self.close_call(), steady_run("clear", samples=200)])
@@ -184,8 +210,7 @@ class Requirements(FigureTest):
         self.assertEqual(legend, ["close: breached, -0.50 m", "clear: kept, no road user to measure"])
         self.assertIn("-0.50", _labels(axes))
         low, high = axes.get_ylim()
-        self.assertTrue(low < 1.5 and high > 150.0)
-        self.assertEqual(axes.get_yscale(), "symlog")
+        self.assertTrue(low < 1.5 and high < 60.0)   # the 150 m and 90 m gaps are beyond the cap, not drawn
         ahead = figures["min_gap_ahead"].axes[0]
         self.assertIn("+1.00", _labels(ahead))
         self.assertEqual(ahead.get_yscale(), "linear")
@@ -197,6 +222,96 @@ class Requirements(FigureTest):
         self.assertIn("-2.00", _labels(axes))
         with self.assertRaises(ValueError):
             Visualize.requirements([])
+
+
+def hud_run():
+    run = steady_run("hud", samples=100)
+    run.add_event(1.0, TelemetryEventKind.HAZARD_SEEN, hazard_id="pedestrian", distance_m=41.6)
+    run.add_event(2.0, TelemetryEventKind.HAZARD_TRIGGERED, hazard_id="pedestrian", behavior="walk_along")
+    run.add_event(2.5, TelemetryEventKind.COLLISION, other="walker.pedestrian.0001")
+    return run
+
+
+@unittest.skipIf(matplotlib is None, "needs matplotlib")
+class Hud(unittest.TestCase):
+    def test_a_frame_is_transparent_except_for_its_panels(self):
+        image = Visualize.hud_frame(hud_run(), 10, (640, 360))
+        self.assertEqual(image.size, (640, 360))
+        self.assertEqual(image.mode, "RGBA")
+        self.assertEqual(image.getpixel((320, 200))[3], 0)
+        self.assertGreater(image.getpixel((20, 300))[3], 0)
+
+    def test_a_sample_past_the_end_draws_the_last_one(self):
+        run = hud_run()
+        last = Visualize.hud_frame(run, len(run) - 1, (320, 180))
+        past = Visualize.hud_frame(run, len(run) + 50, (320, 180))
+        self.assertEqual(last.tobytes(), past.tobytes())
+
+    def test_banners_show_recent_events_newest_first(self):
+        run = hud_run()
+        self.assertEqual(shown_events(run, 0.5), [])
+        shown = shown_events(run, 2.6)
+        self.assertEqual([event.kind for event in shown],
+                         [TelemetryEventKind.COLLISION, TelemetryEventKind.HAZARD_TRIGGERED,
+                          TelemetryEventKind.HAZARD_SEEN])
+        self.assertEqual(shown_events(run, 4.5)[0].kind, TelemetryEventKind.COLLISION)
+        self.assertEqual(shown_events(run, 10.0), [])
+
+    def test_banners_say_what_happened(self):
+        texts = [event_text(event) for event in hud_run().events]
+        self.assertEqual(texts, ["pedestrian seen at 42 m", "pedestrian starts to walk along",
+                                 "collision with walker.pedestrian.0001"])
+
+    def test_small_negative_values_read_zero(self):
+        self.assertEqual(f"{shown_number(-0.04, 1):.1f}", "0.0")
+        self.assertEqual(f"{shown_number(-0.3, 0):.0f}", "0")
+
+    def test_braking_is_colored_by_how_hard_it_is(self):
+        self.assertEqual(acceleration_color(1.0, 3.4, 7.5), THEME.hud.accelerating_color)
+        self.assertEqual(acceleration_color(-2.0, 3.4, 7.5), THEME.hud.braking_color)
+        self.assertEqual(acceleration_color(-5.0, 3.4, 7.5), THEME.hud.hard_braking_color)
+        self.assertEqual(acceleration_color(-15.0, 3.4, 7.5), THEME.hud.past_braking_limit_color)
+
+    def test_a_long_name_is_cut_to_fit_its_panel(self):
+        run = hud_run()
+        run.scenario_name = "town10-" + "x" * 200
+        image = Visualize.hud_frame(run, 0, (1280, 720))
+        right_of_panel = [image.getpixel((x, 50))[3] for x in range(330, 380)]
+        self.assertEqual(max(right_of_panel), 0)
+
+    def test_a_run_without_samples_is_refused(self):
+        empty = DrivingScenarioTelemetry("x", "g", "m", 1, "naive", 0.0, DriverModel(), 0.05)
+        with self.assertRaises(ValueError):
+            Visualize.hud_frame(empty, 0)
+
+@unittest.skipIf(rerun is None, "rerun is not installed")
+class Replay(unittest.TestCase):
+    def setUp(self):
+        hazards, self.graph = forecast_world()
+        a, b = self.graph.spawn_points[18], self.graph.spawn_points[127]
+        route = Planner.route(a, b, self.graph, risk_scale=2)
+        spawns = World.roll_hazards(self.graph, hazards, seed=5, duration_s=120)
+        segment = route.steps[0].segment_id
+        spawns = replace(spawns, parked=(ParkedVehicle(SegmentPosition(segment, 3.0), 3.0),))
+        self.scenario = Driver.scenario(self.graph, spawns, route, name="replayed")
+        self.run = steady_run("replayed", samples=80)
+        self.run.add_event(1.0, "hazard_started", hazard_id="pedestrian", segment_id=segment, offset_m=2.0)
+        self.run.add_event(2.0, "collision", other="walker.pedestrian.0001", impulse=120.0)
+
+    def test_writes_a_recording_of_the_run(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Visualize.replay(self.run, self.scenario, Path(folder) / "runs" / "replayed.rrd")
+            self.assertTrue(path.exists())
+            self.assertGreater(path.stat().st_size, 0)
+
+    def test_refuses_a_scenario_the_run_did_not_drive_and_a_run_with_no_samples(self):
+        self.run.scenario_fingerprint = "ab" * 32
+        self.scenario.fingerprint = "cd" * 32
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(ValueError, "abababababab"):
+                Visualize.replay(self.run, self.scenario, Path(folder) / "replayed.rrd")
+            with self.assertRaises(ValueError):
+                Visualize.replay(steady_run("empty", samples=0), self.scenario, Path(folder) / "empty.rrd")
 
 
 def _labels(axes):

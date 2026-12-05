@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Iterable
 
 from ...core.models.world_hazard_library import LOW_VISIBILITY, HazardKind, WorldHazardLibrary
 from ...core.models.world_road_graph import RoadGraphError, WorldRoadGraph
 from ...core.models.driving_safety_req import DrivingSafetyReq
 from ..driver.driver import Driver
+from ..driver.models.driving_safety_evaluation import DrivingSafetyEvaluation
+from ..driver.models.driving_scenario import DrivingScenario
 from ..driver.models.driving_scenario_telemetry import DrivingScenarioTelemetry, Signal
 from ..planner.models.planner_computed_waypoints import PlannerComputedWaypoints
 from ..planner.planner import PlanningError
@@ -25,6 +28,21 @@ from .driver_drawing import (
     speeds_kmh,
     time_chart,
 )
+from ..driver.hood_video import overlay, overlay_video_path, video_frames, video_size
+from .hud_drawing import HudPainter
+from .replay_drawing import (
+    blueprint,
+    log_car,
+    log_evaluation,
+    log_events,
+    log_map,
+    log_parked,
+    log_requirements,
+    log_road_users,
+    log_route,
+    log_signals,
+    rerun_tools,
+)
 from .planner_drawing import draw_event_key, draw_route_map, draw_speed_profiles
 from .utilities import THEME, draw_lanes, hue_ramp, matplotlib_tools, scale_bar, series_color, style_map
 from .world_drawing import (
@@ -41,6 +59,7 @@ from .world_drawing import (
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
+    from PIL.Image import Image
 
 
 class Visualize:
@@ -88,7 +107,8 @@ class Visualize:
         return figure
 
     @staticmethod
-    def hazards(graph: WorldRoadGraph, library: WorldHazardLibrary, *, show_junctions: bool = True) -> Figure:
+    def hazards(graph: WorldRoadGraph, library: WorldHazardLibrary, *, show_junctions: bool = True,
+                title: str = "") -> Figure:
         """Draw the forecast: one map per hazard, each with its own hue and scale.
 
         An event's map shades each segment by its chance per second. A
@@ -99,6 +119,7 @@ class Visualize:
             graph: The world, with its forecast.
             library: The hazards the forecast may name.
             show_junctions: Whether to outline each junction's bounding box.
+            title: What the forecast is called, shown in the figure's title.
 
         Returns:
             The figure.
@@ -119,7 +140,8 @@ class Visualize:
                 draw_sun_arrow(axes, graph.time_of_day_h)
             style_map(axes, hazard.id, shown.lines)
             scale_bar(figure, axes, scale, ramp, shown.unit, tools)
-        figure.suptitle(f"{graph.map_name}: hazard forecast", x=0.02, ha="left", fontsize=14, color=THEME.ink)
+        heading = f"{graph.map_name}: {title} forecast" if title else f"{graph.map_name}: hazard forecast"
+        figure.suptitle(heading, x=0.02, ha="left", fontsize=14, color=THEME.ink)
         return figure
 
     @staticmethod
@@ -279,6 +301,8 @@ class Visualize:
     def acceleration(telemetry: DrivingScenarioTelemetry | Iterable[DrivingScenarioTelemetry]) -> Figure:
         """Draw the acceleration of runs over time. Dashed lines are the limits of the first run.
 
+        Below zero they are the comfort threshold and the car's braking limit on a dry road.
+
         Args:
             telemetry: One run, or several to compare.
 
@@ -292,13 +316,16 @@ class Visualize:
         runs = checked_runs(telemetry)
         figure, axes = time_chart(pyplot, runs, "Acceleration", "acceleration (m/s2)")
         draw_series(axes, runs, lambda run: run.signals[Signal.ACCELERATION_MPS2], linewidth=1.2)
-        safety = runs[0].driver.safety
-        shown = [safety.max_acceleration_mps2, -safety.max_deceleration_mps2]
+        driver = runs[0].driver
+        safety = driver.safety
+        shown = [safety.max_acceleration_mps2, -driver.max_braking_mps2]
         for run in runs:
             shown += run.signals[Signal.ACCELERATION_MPS2]
         fit_values(axes, shown)
         draw_limit(axes, safety.max_acceleration_mps2, f"acceleration limit {safety.max_acceleration_mps2:g} m/s2")
-        draw_limit(axes, -safety.max_deceleration_mps2, f"braking limit {safety.max_deceleration_mps2:g} m/s2")
+        draw_limit(axes, -safety.comfort_deceleration_mps2,
+                   f"comfortable braking {safety.comfort_deceleration_mps2:g} m/s2")
+        draw_limit(axes, -driver.max_braking_mps2, f"car's braking limit, dry road {driver.max_braking_mps2:g} m/s2")
         draw_legend(axes, len(runs))
         return figure
 
@@ -332,3 +359,114 @@ class Visualize:
             draw_requirement(axes, runs, requirement)
             figures[requirement.name] = figure
         return figures
+
+    @staticmethod
+    def replay(telemetry: DrivingScenarioTelemetry, scenario: DrivingScenario, path: str | Path, *,
+               evaluation: DrivingSafetyEvaluation | None = None) -> Path:
+        """Write a driven run as a Rerun recording, to play back and scrub through in the Rerun viewer.
+
+        The recording holds the map and the planned route, the car moving
+        through the run with the reach of the driver's sight around it, the
+        parked vehicles, each pedestrian while it was in the run, and a red mark at each collision.
+        Beside them are the speed against the plan, one chart per safety
+        requirement as `Visualize.requirements` draws it, and a log of the run's
+        events and each requirement's moment of least margin. Pedestrians of a
+        run recorded before road users were tracked are rebuilt from its events
+        and drawn in a lighter color (see `Driver.road_users`).
+
+        Open the file with `rerun PATH`.
+
+        Args:
+            telemetry: The run.
+            scenario: The scenario the run drove, for its map and route.
+            path: Where to write the recording, usually ending in `.rrd`.
+            evaluation: The run's evaluation. Defaults to `Driver.evaluate(telemetry)`.
+
+        Returns:
+            The path of the recording.
+
+        Raises:
+            ImportError: If rerun is not installed.
+            ValueError: If the run has no samples, or its scenario has another fingerprint.
+        """
+        rr, rrb = rerun_tools("Visualize.replay")
+        if not len(telemetry):
+            raise ValueError("the telemetry has no samples")
+        known = telemetry.scenario_fingerprint and scenario.fingerprint
+        if known and telemetry.scenario_fingerprint != scenario.fingerprint:
+            raise ValueError(f"the run drove scenario {telemetry.scenario_fingerprint[:12]}, "
+                             f"not {scenario.fingerprint[:12]}")
+        evaluation = evaluation or Driver.evaluate(telemetry)
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        recording_id = f"{telemetry.scenario_name or 'run'}-{telemetry.scenario_fingerprint[:12]}"
+        rec = rr.RecordingStream("pyotter", recording_id=recording_id)
+        rec.save(path)
+        log_map(rr, rec, scenario.graph)
+        log_route(rr, rec, scenario.graph, scenario.route)
+        log_parked(rr, rec, scenario.graph, scenario.spawns)
+        log_car(rr, rec, telemetry)
+        log_road_users(rr, rec, Driver.road_users(telemetry, scenario.graph), telemetry.delta_s)
+        log_signals(rr, rec, telemetry)
+        names = log_requirements(rr, rec, telemetry)
+        log_events(rr, rec, telemetry)
+        log_evaluation(rr, rec, evaluation)
+        # After the data, so that the viewer knows the timeline the layout names.
+        rec.send_blueprint(blueprint(rrb, telemetry, names))
+        rec.flush()
+        rec.disconnect()
+        return path
+
+    @staticmethod
+    def hud_frame(telemetry: DrivingScenarioTelemetry, index: int, size: tuple[int, int] = (1280, 720)) -> Image:
+        """Draw the heads-up display of one sample of a run, to preview what `Visualize.hud` lays over a video.
+
+        The display shows the speed against the plan, the driver's chosen speed
+        and the limit; the acceleration against the comfort threshold and the
+        car's braking limit; throttle, brake and steering; the time, progress
+        along the route, the gap ahead and the driver's sight; and a banner for
+        each event of the last few seconds.
+
+        Args:
+            telemetry: The run.
+            index: The sample, from 0. Past the last sample, the last one is drawn.
+            size: The width and height of the frame, in pixels.
+
+        Returns:
+            A transparent RGBA Pillow image.
+
+        Raises:
+            ImportError: If matplotlib or Pillow is not installed.
+            ValueError: If the run has no samples.
+        """
+        width, height = size
+        return HudPainter(telemetry, width, height, "Visualize.hud_frame").frame(index)
+
+    @staticmethod
+    def hud(telemetry: DrivingScenarioTelemetry, video: str | Path, output: str | Path | None = None) -> Path:
+        """Lay the run's heads-up display over its hood camera video, frame by frame.
+
+        Frame k of a recorded drive shows the world at sample k, so frame k
+        gets the display of sample k, as `Visualize.hud_frame` draws it.
+        Frames past the last sample keep its display.
+
+        Args:
+            telemetry: The run.
+            video: The hood camera's video of the run, such as `run-hood.mp4`.
+            output: Where to write the result. Defaults to `run-hood-hud.mp4` beside the video.
+
+        Returns:
+            The path of the result.
+
+        Raises:
+            ImportError: If matplotlib or Pillow is not installed.
+            ValueError: If the run has no samples.
+            FileNotFoundError: If ffmpeg or ffprobe is not on the PATH.
+            subprocess.CalledProcessError: If ffmpeg or ffprobe fails.
+        """
+        video = Path(video)
+        output = Path(output) if output else overlay_video_path(video)
+        size = video_size(video)
+        painter = HudPainter(telemetry, size[0], size[1], "Visualize.hud")
+        images = (painter.frame(index).tobytes() for index in range(video_frames(video)))
+        return overlay(video, output, 1.0 / telemetry.delta_s, size, images)

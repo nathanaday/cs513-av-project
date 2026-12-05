@@ -8,7 +8,7 @@ One command does the driving in every environment:
 python -m pyotter drive SCENARIO.json.gz
 ```
 
-It connects to a running CARLA server, drives the scenario, writes `SCENARIO-telemetry.json.gz` beside the scenario file, and prints the safety evaluation. The scripts here start a server, run that command, and stop the server.
+It connects to a running CARLA server, drives the scenario, writes `SCENARIO-telemetry.json.gz` beside the scenario file, and prints the safety evaluation. Add `--record` to also save a video from a hood camera, on a server that renders (see [Recording a Hood Camera Video](#recording-a-hood-camera-video)). The scripts here start a server, run that command, and stop the server.
 
 A scenario file is self-contained: it holds the road graph, the rolled hazards, the route, and the driver. Build one with `use-pyotter/drive_scenario.ipynb`, which writes to `use-pyotter/runs/`.
 
@@ -43,6 +43,22 @@ use-pyotter/carla/wine/server stop
 ```
 
 `server start` returns once the server answers, which takes a few minutes. The server runs without rendering, so the weather has no visible effect, and camera sensors are not available. `server stop` ends every Wine process of the wrapper. Set `CARLA_APP` if the wrapper is not at `~/Applications/Sikarugir/CARLA.app`.
+
+### Recording a Hood Camera Video
+
+A drive can also be recorded from a camera on the car's hood, as a video that plays in real time:
+
+```bash
+use-pyotter/carla/wine/pyotter drive use-pyotter/runs/town10-seed1227-naive.json.gz --record
+```
+
+Recording needs a CARLA server that renders, such as CARLA started with its window. The server that `server start` runs uses `-nullrhi` and crashes when a client spawns a camera, so recording is off unless `--record` is given.
+
+The drive writes one PNG per simulation tick to `NAME-hood/` beside the telemetry, then encodes them to `NAME-hood.mp4` at one frame per tick (20 frames per second for a 0.05 s tick). The Windows Python cannot run the Mac's ffmpeg, so after a recorded drive the wrapper runs `python -m pyotter video` on the Mac with the same scenarios and `--output`. That step uses the repo's `.venv` Python, or `PYOTTER_HOST_PYTHON` if set, and needs ffmpeg on the PATH (`brew install ffmpeg`). Without ffmpeg the frames stay in place and the ffmpeg command that would encode them is printed. At the default 1280 by 720, each frame takes on the order of a megabyte, so the frames are deleted once the video is written; pass `--keep-frames` to keep them. The camera's mount, image size, and field of view are under `driver.runner.camera` in `pyotter/config.yaml`.
+
+Add `--hud` to also write `NAME-hood-hud.mp4`: the same video with the run's telemetry drawn over each frame. The display shows the speed against the planned speed, the driver's chosen speed and the limit; the acceleration against the comfort threshold and the car's braking limit; throttle, brake and steering; the time, progress along the route, the gap ahead and how far the driver can see; and a banner for each event, such as a pedestrian coming into sight or a collision, for 3 seconds after it happens. Frame k of the video shows the world at telemetry sample k, so each frame gets the values of its own tick. Under Wine the display is drawn in the encoding step on the Mac. To add a display to a drive recorded earlier, run `python -m pyotter video SCENARIO --hud` with the drive's scenarios and `--output`; it draws over `NAME-hood.mp4` when the frames are gone. The display's colors and layout are under `view.hud` in `pyotter/config.yaml`.
+
+The camera only renders: the physics, and therefore the telemetry, are the same as in an unrecorded drive. The telemetry's `provenance.hood_camera` names the frames folder.
 
 The wrapper's Windows Python runs pyotter from this repo, so it needs PyYAML, which pyotter reads its config with. The toolchain image has it for CARC and Docker. In the wrapper, install it once with that Python's own pip (`python.exe -m pip install pyyaml`) if `import yaml` fails.
 
