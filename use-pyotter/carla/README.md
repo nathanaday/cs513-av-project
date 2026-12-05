@@ -1,16 +1,16 @@
 # Driving Scenarios in CARLA
 
-This folder holds the launch scripts for driving a pyotter scenario on a CARLA 0.9.16 server. The reader is a teammate who has a scenario file and wants its telemetry.
+This folder holds the launch scripts for driving a pyotter scenario on a CARLA 0.9.16 server. The reader is a teammate who has a stored scenario and wants its telemetry.
 
 One command does the driving in every environment:
 
 ```bash
-python -m pyotter drive SCENARIO.json.gz
+python -m pyotter drive runs/v1/scenarios/NAME.SHORT.json -o runs/
 ```
 
-It connects to a running CARLA server, drives the scenario, writes `SCENARIO-telemetry.json.gz` beside the scenario file, and prints the safety evaluation. Add `--record` to also save a video from a hood camera, on a server that renders (see [Recording a Hood Camera Video](#recording-a-hood-camera-video)). The scripts here start a server, run that command, and stop the server.
+It connects to a running CARLA server, drives the scenario, writes `NAME-telemetry.json.gz` to the `-o` folder (beside the manifest without it), and prints the safety evaluation. Add `--record` to also save a video from a hood camera, on a server that renders (see [Recording a Hood Camera Video](#recording-a-hood-camera-video)). The scripts here start a server, run that command, and stop the server.
 
-A scenario file is self-contained: it holds the road graph, the rolled hazards, the route, and the driver. Build one with `use-pyotter/drive_scenario.ipynb`, which writes to `use-pyotter/runs/`.
+A scenario is stored as a small manifest that names a forecast file (the road graph with its forecast), a spawns file (the rolled hazards) and a route file by fingerprint, and holds the driver. `drive` finds those files in the same store, `runs/v1/forecasts/`, `runs/v1/spawns/` and `runs/v1/routes/`, and refuses to drive if one is missing or changed. Make scenarios with `uv run otter scenario make`, or download them with `uv run otter scenario pull SCENARIO`. Both put them in `use-pyotter/runs/`. See [guides/scenario.md](../guides/scenario.md).
 
 | Environment | Status on November 22, 2026 |
 |---|---|
@@ -38,7 +38,7 @@ uv run otter-drive SCENARIO
 
 ```bash
 use-pyotter/carla/wine/server start
-use-pyotter/carla/wine/pyotter drive use-pyotter/runs/town10-seed1227-naive.json.gz
+use-pyotter/carla/wine/pyotter drive use-pyotter/runs/v1/scenarios/town10-seed1227-naive.*.json -o use-pyotter/runs/
 use-pyotter/carla/wine/server stop
 ```
 
@@ -49,7 +49,7 @@ use-pyotter/carla/wine/server stop
 A drive can also be recorded from a camera on the car's hood, as a video that plays in real time:
 
 ```bash
-use-pyotter/carla/wine/pyotter drive use-pyotter/runs/town10-seed1227-naive.json.gz --record
+use-pyotter/carla/wine/pyotter drive use-pyotter/runs/v1/scenarios/town10-seed1227-naive.*.json -o use-pyotter/runs/ --record
 ```
 
 Recording needs a CARLA server that renders, such as CARLA started with its window. The server that `server start` runs uses `-nullrhi` and crashes when a client spawns a camera, so recording is off unless `--record` is given.
@@ -67,10 +67,10 @@ The wrapper's Windows Python runs pyotter from this repo, so it needs PyYAML, wh
 On Linux with Docker and the NVIDIA container toolkit:
 
 ```bash
-use-pyotter/carla/docker/run town10-seed1227-naive.json.gz
+use-pyotter/carla/docker/run use-pyotter/runs/v1/scenarios/town10-seed1227-naive.*.json
 ```
 
-The scenario files must be in `use-pyotter/runs/`. The script starts the server and the client from the toolchain image, building it first if it is not available, then drives and stops the server.
+The scenarios must be stored in `use-pyotter/runs/`, and their telemetry is written there. The script starts the server and the client from the toolchain image, building it first if it is not available, then drives and stops the server.
 
 ## Evaluating Telemetry
 

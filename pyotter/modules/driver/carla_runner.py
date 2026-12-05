@@ -387,6 +387,7 @@ class _ScenarioRun:
             },
             provenance=provenance,
             scenario_fingerprint=scenario.fingerprint,
+            scenario_inputs=dict(scenario.inputs),
         )
         self.follower = RouteFollower(scenario.graph, scenario.route)
         self.speed_control = SpeedControl(scenario.driver, self.grip)

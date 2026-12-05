@@ -45,13 +45,16 @@ class Driver:
 
     @staticmethod
     def catalog(paths: Iterable[str | Path]) -> ScenarioCatalog:
-        """Read scenario files and group them by the forecast they share, then by the roll they share.
+        """Read stored scenarios and group them by the forecast they share, then by the roll they share.
 
-        Files are read for viewing, so a file whose driver this version of
+        Args:
+            paths: Scenario manifests, each kept in a `ScenarioStore`.
+
+        Scenarios are read for viewing, so one whose driver this version of
         pyotter does not fully know is still listed.
 
         Raises:
-            RoadGraphError: If a file's world, roll or route is malformed.
+            RoadGraphError: If a scenario's world, roll or route is missing or malformed.
         """
         return ScenarioCatalog.read(paths)
 

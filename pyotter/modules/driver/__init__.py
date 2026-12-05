@@ -14,6 +14,8 @@ from .models.driving_scenario_telemetry import (
 from .models.road_user_track import RoadUserTrack
 from .models.scenario_catalog import ScenarioCatalog, ScenarioForecast, ScenarioRoll
 from .models.scenario_file import ScenarioFile
+from .models.scenario_manifest import FileReference, ScenarioManifest, StoredKind
+from .scenario_store import ScenarioStore
 
 __all__ = [
     "Driver",
@@ -22,6 +24,7 @@ __all__ = [
     "DrivingSafetyReq",
     "DrivingScenario",
     "DrivingScenarioTelemetry",
+    "FileReference",
     "NO_GAP_M",
     "Outcome",
     "RequirementResult",
@@ -30,8 +33,11 @@ __all__ = [
     "ScenarioCatalog",
     "ScenarioFile",
     "ScenarioForecast",
+    "ScenarioManifest",
     "ScenarioRoll",
+    "ScenarioStore",
     "Signal",
+    "StoredKind",
     "TelemetryEvent",
     "TelemetryEventKind",
 ]

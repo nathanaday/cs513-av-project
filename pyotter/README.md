@@ -49,7 +49,9 @@ Driving module entities:
 
 Telemetry records the path of each pedestrian while it is in the run, as `road_users`. `Driver.road_users(telemetry, graph)` returns those paths. For a run recorded before pedestrians were tracked, it rebuilds them from the run's start and end events and marks them `rebuilt`. A rebuilt walker walks the straight line it was sent on, with this version's walker settings.
 
-`Driver.catalog(paths)` reads scenario files for viewing and groups them by the forecast they share, then by the roll they share. It reads a file whose driver has fields this version does not know, which `DrivingScenario.load` refuses.
+`ScenarioStore(root)` keeps scenarios on disk. `store.save(scenario)` writes the forecast, the spawns and the route each to a file of its own, then a small manifest that names them by fingerprint and holds the driver, and returns the manifest's path. `store.load(path)` reads a manifest and its files back into a `DrivingScenario`, and refuses one whose files are missing or changed. `ScenarioStore.of(path)` finds the store a manifest is kept in.
+
+`Driver.catalog(paths)` reads stored scenarios for viewing and groups them by the forecast file they share, then by the spawns file they share. It reads a scenario whose driver has fields this version does not know, which `ScenarioStore.load` refuses.
 
 `Driver.run(scenario, record=folder)` also records the drive from a camera on the car's hood, writing one PNG per simulation tick into `folder`. It needs a CARLA server that renders. `Driver.video(folder, delta_s)` encodes those frames with ffmpeg to an mp4 beside the folder, at one frame per tick, so the video plays in real time. On the command line, `python -m pyotter drive SCENARIO --record` does both, and `python -m pyotter video SCENARIO` encodes a recorded drive's frames again, for example on a machine that has ffmpeg. Add `--hud` to either command to also write `NAME-hood-hud.mp4`, the video with the run's telemetry drawn over it by `Visualize.hud`. `video --hud` also works on a recording whose frames were already encoded and removed, since it draws over the mp4.
 
@@ -86,7 +88,7 @@ Labels, colors, layout, and plotting code belong here and nowhere else. The colo
 - Sun is a time-of-day setting whose glare is computed per lane from the lane's heading, and scaled down by rain/fog.
 - Night uses the same time-of-day setting: once the sun is below the horizon, visibility drops everywhere
 - Some pedestrians wait at the curb and step out when the car gets close. The chance is in the forecast so the planner can use it, and the distance is part of the roll
-- Named forecasts in config.yaml make the scenario set, from clear-noon to storm-crowds, and otter-build in use-pyotter rolls seeds of each for all three route modes
+- Named forecasts in config.yaml make the scenario set, from clear-noon to storm-crowds, and `otter scenario make` in use-pyotter rolls seeds of each for all three route modes
 
 ## Guidelines
 
@@ -119,13 +121,14 @@ CONFIG.driver.controller.speed_gain
 ```
 
 - A model's default comes from the config (`min_gap_m: float = CONFIG.safety.min_gap_m`)
-- A scenario file stores the driver and planner values
+- A stored scenario keeps the driver values in its manifest and the planner values in its route file
 - Names with a fixed set of values are enums
 
 ### Files
 
-- Every entity saves to JSON, compressed when the path ends in `.gz`. The same entity always gives the same bytes
-- A scenario file's fingerprint is the SHA-256 of its bytes (`scenario.fingerprint`). Telemetry and evaluations record it as `scenario_fingerprint`, so a run names the exact scenario it drove
+- Every entity saves to JSON, compressed when the path ends in `.gz`. The same entity always gives the same bytes, so a file's fingerprint (the SHA-256 of its bytes) identifies its content
+- A `ScenarioStore` keeps each file as `ROOT/vN/KIND/NAME.SHORT.SUFFIX`, where KIND is `forecasts`, `spawns`, `routes` or `scenarios` and SHORT is the first 12 characters of the fingerprint. A file whose bytes are already kept is not written again, so scenarios that share a roll or a route share its file
+- A scenario's fingerprint is that of its manifest (`scenario.fingerprint`), and `scenario.inputs` holds those of its forecast, spawns and route files. Telemetry records them as `scenario_fingerprint` and `scenario_inputs`, and evaluations record `scenario_fingerprint`, so a run names the exact files it drove
 
 ### Code Style
 

@@ -124,7 +124,7 @@ class WorldHazardProbability:
     def identify(cls, graph: WorldRoadGraph) -> str | None:
         """The named forecast that a graph carries, or None if it carries none of them.
 
-        A scenario file stores the forecast on its graph but not the forecast's
+        A forecast file stores the forecast on its graph but not the forecast's
         name. Each named forecast is applied to a copy of the graph, and the
         one whose forecast hash matches is the answer.
         """

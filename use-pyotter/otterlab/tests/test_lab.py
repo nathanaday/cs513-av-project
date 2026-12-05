@@ -8,24 +8,37 @@ from unittest import mock
 
 from pyotter import Driver, Planner, World
 from pyotter.core import WorldHazardLibrary, WorldRoadGraph
-from pyotter.modules.driver import DrivingScenario
+from pyotter.modules.driver import ScenarioStore, StoredKind
 
 from rich.console import Console
 
 from otterlab import build, container, drive, library, report, server, slurm
 from otterlab.console import LabError
-from otterlab.library import ResultsLibrary, ScenarioEntry, ScenarioLibrary
+from otterlab.library import Entry, Library, RunLibrary
 from otterlab.settings import REPO, SETTINGS
+from pyotter.modules.driver.tests.test_driver import telemetry
+
+SCENARIO = StoredKind.SCENARIO
 
 
 def scenario_file(folder: Path, name: str, seed: int = 5) -> Path:
+    """Store a scenario in a store at `folder` and return its manifest."""
     hazards, graph = WorldHazardLibrary(), WorldRoadGraph.from_template("town10")
     graph.set_condition(hazards.wet_road, probability=1.0, severity=0.8)
     route = Planner.route(graph.spawn_points[18], graph.spawn_points[127], graph)
     spawns = World.roll_hazards(graph, hazards, seed=seed, duration_s=120)
-    path = folder / f"{name}.json.gz"
-    Driver.scenario(graph, spawns, route, name=name).save(path)
-    return path
+    return ScenarioStore(folder).save(Driver.scenario(graph, spawns, route, name=name))
+
+
+def download_from(hub):
+    """A stand-in for `hf_hub_download` that reads the fake hub."""
+
+    def download(repo, path_in_repo, repo_type, local_dir):
+        target = Path(local_dir) / path_in_repo
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(hub.files[path_in_repo])
+
+    return download
 
 
 class FakeHub:
@@ -35,10 +48,14 @@ class FakeHub:
         self.files: dict[str, bytes] = {}
 
     def list_repo_tree(self, repo, path_in_repo=None, recursive=False, repo_type=None):
-        return [
-            SimpleNamespace(path=path, size=len(data), lfs=None)
-            for path, data in sorted(self.files.items()) if path.startswith(f"{path_in_repo}/")
-        ]
+        files = []
+        for path, data in sorted(self.files.items()):
+            if not path.startswith(f"{path_in_repo}/"):
+                continue
+            if not recursive and "/" in path.removeprefix(f"{path_in_repo}/"):
+                continue
+            files.append(SimpleNamespace(path=path, size=len(data), lfs=None))
+        return files
 
     def upload_file(self, path_or_fileobj, path_in_repo, repo_id, repo_type, commit_message):
         self.files[path_in_repo] = Path(path_or_fileobj).read_bytes()
@@ -65,79 +82,94 @@ class Lab(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         self.hub = FakeHub()
-        self.scenarios = ScenarioLibrary("team/scenarios", self.hub)
+        self.library = Library("team/library", self.hub)
 
 
 class Scenarios(Lab):
-    def test_a_pushed_scenario_is_stored_under_its_name_and_fingerprint(self):
-        path = scenario_file(self.folder, "Town10 Naive")
-        entry, added = self.scenarios.push(path)
-        fingerprint = DrivingScenario.load(path).fingerprint
+    def test_a_pushed_scenario_is_kept_with_the_files_it_names(self):
+        path = scenario_file(self.folder / "store", "Town10 Naive")
+        entry, added = self.library.push(path)
+        fingerprint = ScenarioStore.of(path).load(path).fingerprint
         self.assertTrue(added)
         self.assertEqual((entry.name, entry.short), ("town10-naive", fingerprint[:12]))
-        self.assertEqual(list(self.hub.files), [f"{library.PARTITION}/scenarios/town10-naive.{fingerprint[:12]}.json.gz"])
-        self.assertEqual(self.scenarios.entries(), [ScenarioEntry("town10-naive", fingerprint[:12], "", path.stat().st_size)])
+        kinds = sorted(path.split("/")[1] for path in self.hub.files)
+        self.assertEqual(kinds, ["forecasts", "routes", "scenarios", "spawns"])
+        self.assertIn(f"{library.PARTITION}/scenarios/town10-naive.{fingerprint[:12]}.json", self.hub.files)
+        self.assertEqual(self.library.entries(SCENARIO), [Entry(SCENARIO, "town10-naive", fingerprint[:12], "", path.stat().st_size)])
+        self.assertTrue(entry.local.is_file())
 
-    def test_the_same_bytes_are_stored_once_whatever_the_file_is_called(self):
-        first = scenario_file(self.folder, "first")
-        second = self.folder / "second.json.gz"
-        second.write_bytes(first.read_bytes())
-        self.scenarios.push(first)
-        entry, added = self.scenarios.push(second)
+    def test_a_file_already_in_the_library_is_not_uploaded_again(self):
+        self.library.push(scenario_file(self.folder / "store", "first"))
+        before = dict(self.hub.files)
+        entry, added = self.library.push(scenario_file(self.folder / "store", "first"))
         self.assertFalse(added)
         self.assertEqual(entry.name, "first")
-        self.assertEqual(len(self.hub.files), 1)
+        self.assertEqual(self.hub.files, before)
 
-    def test_a_scenario_is_found_by_name_label_or_fingerprint_prefix(self):
-        entry, _ = self.scenarios.push(scenario_file(self.folder, "town10-naive"))
-        for reference in ("town10-naive", entry.label, entry.short, entry.short[:4], entry.short.upper()):
-            self.assertEqual(self.scenarios.resolve(reference).label, entry.label)
+    def test_two_scenarios_of_one_roll_share_its_files_in_the_library(self):
+        self.library.push(scenario_file(self.folder / "store", "first"))
+        self.library.push(scenario_file(self.folder / "store", "second"))
+        kinds = sorted(path.split("/")[1] for path in self.hub.files)
+        self.assertEqual(kinds, ["forecasts", "routes", "scenarios", "scenarios", "spawns"])
+
+    def test_a_scenario_is_found_by_name_label_fingerprint_prefix_or_part_of_its_name(self):
+        entry, _ = self.library.push(scenario_file(self.folder, "town10-naive"))
+        for reference in ("town10-naive", entry.label, entry.short, entry.short[:4], entry.short.upper(), "naive"):
+            self.assertEqual(self.library.resolve(SCENARIO, reference).label, entry.label)
         with self.assertRaises(LabError):
-            self.scenarios.resolve("town10")
+            self.library.resolve(SCENARIO, "cautious")
+        self.library.push(scenario_file(self.folder, "town10-naive-again", seed=2))
         with self.assertRaises(LabError):
-            self.scenarios.resolve(entry.short[:3])
+            self.library.resolve(SCENARIO, "naive")
 
     def test_a_name_shared_by_two_scenarios_must_be_told_apart_by_fingerprint(self):
-        (self.folder / "a").mkdir()
-        (self.folder / "b").mkdir()
-        first, _ = self.scenarios.push(scenario_file(self.folder / "a", "town10", seed=1))
-        second, _ = self.scenarios.push(scenario_file(self.folder / "b", "town10", seed=2))
+        first, _ = self.library.push(scenario_file(self.folder / "a", "town10", seed=1))
+        second, _ = self.library.push(scenario_file(self.folder / "b", "town10", seed=2))
         with self.assertRaises(LabError) as raised:
-            self.scenarios.resolve("town10")
+            self.library.resolve(SCENARIO, "town10")
         self.assertIn(first.label, str(raised.exception))
-        self.assertEqual(self.scenarios.resolve(second.short).label, second.label)
+        self.assertEqual(self.library.resolve(SCENARIO, second.short).label, second.label)
 
-    def test_a_file_that_is_not_a_scenario_is_refused(self):
-        path = self.folder / "notes.json.gz"
+    def test_a_file_that_is_not_a_stored_scenario_is_refused(self):
+        path = self.folder / "notes.json"
         path.write_bytes(b"not a scenario")
         with self.assertRaises(LabError):
-            self.scenarios.push(path)
+            self.library.push(path)
         self.assertEqual(self.hub.files, {})
 
     def test_a_scenario_of_another_schema_version_is_refused(self):
         path = scenario_file(self.folder, "town10-naive")
         with mock.patch.object(library.CONFIG, "schema_version", library.CONFIG.schema_version + 1):
             with self.assertRaises(LabError) as raised:
-                self.scenarios.push(path)
+                self.library.push(path)
         self.assertIn("schema version", str(raised.exception))
         self.assertEqual(self.hub.files, {})
 
     def test_fetch_uses_the_local_copy_and_refuses_one_with_other_bytes(self):
-        entry, _ = self.scenarios.push(scenario_file(self.folder, "town10-naive"))
-        self.assertEqual(self.scenarios.fetch(entry), entry.local)
+        entry, _ = self.library.push(scenario_file(self.folder / "store", "town10-naive"))
+        self.assertEqual(self.library.pull(entry), entry.local)
         entry.local.write_bytes(b"changed")
         with mock.patch.object(library, "hf_hub_download") as download:
             with self.assertRaises(LabError):
-                self.scenarios.fetch(entry)
+                self.library.pull(entry)
         download.assert_called_once()
+
+    def test_fetch_downloads_the_files_a_scenario_names(self):
+        entry, _ = self.library.push(scenario_file(self.folder / "store", "town10-naive"))
+        for path in list((self.folder / "runs").rglob("*.json*")):
+            path.unlink()
+        with mock.patch.object(library, "hf_hub_download", side_effect=download_from(self.hub)) as download:
+            manifest = self.library.pull(entry)
+        self.assertEqual(download.call_count, 4)
+        self.assertEqual(ScenarioStore.of(manifest).load(manifest).name, "town10-naive")
 
 
 class Catalog(Lab):
     def setUp(self):
         super().setUp()
         for built in build.build(["drizzle"], [1], self.folder / "set"):
-            self.scenarios.push(built.path)
-        self.scenarios.push(scenario_file(self.folder, "town10-wet-seed5-risk-aware"))
+            self.library.push(built.path)
+        self.library.push(scenario_file(self.folder / "store", "town10-wet-seed5-risk-aware"))
 
     def text(self, table):
         console = Console(width=300, record=True, file=io.StringIO())
@@ -145,22 +177,16 @@ class Catalog(Lab):
         return console.export_text()
 
     def test_the_catalog_downloads_every_file_and_groups_it_by_forecast(self):
-        for path in (self.folder / "runs").rglob("*.json.gz"):
+        for path in list((self.folder / "runs").rglob("*.json*")):
             path.unlink()
-
-        def download(repo, path_in_repo, repo_type, local_dir):
-            target = Path(local_dir) / path_in_repo
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(self.hub.files[path_in_repo])
-
-        with mock.patch.object(library, "hf_hub_download", side_effect=download):
-            catalog = self.scenarios.catalog()
+        with mock.patch.object(library, "hf_hub_download", side_effect=download_from(self.hub)):
+            catalog = self.library.catalog()
         self.assertEqual([forecast.name for forecast in catalog.forecasts], ["drizzle", "town10-wet"])
-        self.assertEqual(len(list((self.folder / "runs").rglob("*.json.gz"))), 4)
+        self.assertEqual(len(list((self.folder / "runs").rglob("*.json*"))), len(self.hub.files))
         self.assertEqual(catalog.named_files(), {"drizzle": 3})
 
     def test_the_tables_name_each_forecast_file_and_driver(self):
-        catalog = self.scenarios.catalog()
+        catalog = self.library.catalog()
         recipes = self.text(report.recipe_table(catalog))
         drizzle_row = next(line for line in recipes.splitlines() if line.startswith("drizzle"))
         self.assertTrue(drizzle_row.rstrip().endswith("3"))
@@ -177,10 +203,12 @@ class Build(Lab):
     def test_each_forecast_and_seed_gives_one_scenario_per_route_mode_sharing_its_hazards(self):
         built = build.build(["clear-noon", "foggy-night"], [1, 2], self.folder / "set")
         self.assertEqual(len(built), 12)
-        self.assertEqual(built[0].path.name, "town10-clear-noon-seed1-risk-aware.json.gz")
-        first = [DrivingScenario.load(item.path) for item in built[:3]]
-        self.assertEqual({scenario.spawns for scenario in first}, {first[0].spawns})
+        self.assertTrue(built[0].path.name.startswith("town10-clear-noon-seed1-risk-aware."))
+        store = ScenarioStore(self.folder / "set")
+        first = [store.load(item.path) for item in built[:3]]
+        self.assertEqual({scenario.inputs["spawns"] for scenario in first}, {first[0].inputs["spawns"]})
         self.assertEqual({scenario.route.mode for scenario in first}, {item.mode for item in built})
+        self.assertEqual(len(list((self.folder / "set" / library.PARTITION / "spawns").iterdir())), 4)
 
     def test_the_same_forecast_and_seed_give_the_same_bytes(self):
         once = build.build(["drizzle"], [3], self.folder / "a")
@@ -196,14 +224,13 @@ class Build(Lab):
 
 class Results(Lab):
     def test_only_results_the_library_lacks_are_pending(self):
-        results = ResultsLibrary("team/telemetry", self.hub)
+        results = RunLibrary("team/library", self.hub)
         first = results.telemetry_path("town10.abc123abc123", "20261122T000000Z-1")
         second = results.telemetry_path("town10.abc123abc123", "20261122T000000Z-2")
         for path in (first, second):
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(b"telemetry")
+            telemetry(samples=3).save(path)
         address = results.upload([first], "one")
-        self.assertIn("team/telemetry", address)
+        self.assertIn("team/library", address)
         self.assertEqual(list(self.hub.files), [f"{library.PARTITION}/telemetry/town10.abc123abc123/{first.name}"])
         self.assertEqual(results.pending(), [second])
         runs = results.runs("town10")

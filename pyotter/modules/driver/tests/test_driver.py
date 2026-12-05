@@ -43,33 +43,6 @@ class Scenario(unittest.TestCase):
         self.route = Planner.route(self.a, self.b, self.graph, risk_scale=2)
         self.spawns = World.roll_hazards(self.graph, self.hazards, seed=5, duration_s=120)
 
-    def test_scenario_is_one_file_holding_the_rolled_world_the_route_and_the_driver(self):
-        driver = DriverModel(safety=DrivingSafetyReq(min_gap_m=3.0), detection_range_m=40.0)
-        scenario = Driver.scenario(self.graph, self.spawns, self.route, driver=driver, name="demo")
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "scenario.json.gz"
-            scenario.save(path)
-            loaded = DrivingScenario.load(path)
-        self.assertEqual((loaded.spawns, loaded.route, loaded.driver, loaded.name), (self.spawns, self.route, driver, "demo"))
-        self.assertEqual(loaded.graph, self.graph)
-        self.assertEqual(loaded.duration_s, 120.0)
-
-    def test_a_scenario_file_has_one_fingerprint_however_often_it_is_written(self):
-        scenario = Driver.scenario(self.graph, self.spawns, self.route, name="demo")
-        self.assertEqual(scenario.fingerprint, "")
-        with tempfile.TemporaryDirectory() as folder:
-            first, second = Path(folder) / "first.json.gz", Path(folder) / "second.json.gz"
-            scenario.save(first)
-            saved = scenario.fingerprint
-            DrivingScenario.load(first).save(second)
-            self.assertEqual(first.read_bytes(), second.read_bytes())
-            self.assertEqual(DrivingScenario.load(second).fingerprint, saved)
-        self.assertEqual(len(saved), 64)
-        other = Driver.scenario(self.graph, self.spawns, self.route, name="other")
-        with tempfile.TemporaryDirectory() as folder:
-            other.save(Path(folder) / "other.json.gz")
-        self.assertNotEqual(other.fingerprint, saved)
-
     def test_scenario_rejects_parts_that_do_not_belong_together(self):
         other = WorldRoadGraph.from_template("town10")
         other.set_time_of_day(8.0)

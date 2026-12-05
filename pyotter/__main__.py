@@ -1,8 +1,8 @@
 """Command line for pyotter: drive a scenario on a CARLA server, and evaluate its telemetry.
 
-    python -m pyotter drive scenario.json.gz
-    python -m pyotter drive scenario.json.gz --record
-    python -m pyotter video scenario.json.gz --hud
+    python -m pyotter drive runs/v1/scenarios/NAME.SHORT.json
+    python -m pyotter drive runs/v1/scenarios/NAME.SHORT.json --record
+    python -m pyotter video runs/v1/scenarios/NAME.SHORT.json --hud
     python -m pyotter evaluate runs/*-telemetry.json.gz
 """
 
@@ -16,8 +16,8 @@ from pathlib import Path
 from .core.utilities.config import CONFIG
 from .modules.driver.driver import Driver
 from .modules.driver.models.driving_safety_evaluation import DrivingSafetyEvaluation
-from .modules.driver.models.driving_scenario import DrivingScenario
 from .modules.driver.models.driving_scenario_telemetry import DrivingScenarioTelemetry
+from .modules.driver.scenario_store import ScenarioStore
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -47,7 +47,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"pyotter {CONFIG.version}")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    drive = commands.add_parser("drive", help="drive scenario files on a running CARLA server and save their telemetry")
+    drive = commands.add_parser("drive", help="drive stored scenarios on a running CARLA server and save their telemetry")
     _add_scenario_options(drive)
     drive.add_argument("--record", action="store_true",
                        help="also record the hood camera to NAME-hood/ and NAME-hood.mp4 beside the telemetry; "
@@ -126,7 +126,7 @@ def _wait(args: argparse.Namespace) -> int:
 
 def _drive(args: argparse.Namespace) -> int:
     for path in args.scenarios:
-        scenario = DrivingScenario.load(path)
+        scenario = ScenarioStore.of(path).load(path)
         output = _telemetry_path(path, args.output)
         frames = _recording_folder(output) if args.record else None
         print(f"=== {path}")

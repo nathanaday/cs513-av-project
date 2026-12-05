@@ -1,4 +1,4 @@
-"""Scenario catalog: scenario files grouped by the forecast they share, then by the roll they share.
+"""Scenario catalog: stored scenarios grouped by the forecast file they share, then by the roll file they share.
 
 The naive, cautious and risk-aware files of one roll differ only in their
 route. The rolls of one forecast differ in their seed or their duration.
@@ -97,7 +97,7 @@ class ScenarioForecast:
 
 
 class ScenarioCatalog:
-    """Scenario files grouped by forecast, then by roll.
+    """Stored scenarios grouped by forecast file, then by spawns file.
 
     Attributes:
         forecasts: The forecasts, by name.
@@ -106,7 +106,7 @@ class ScenarioCatalog:
     def __init__(self, files: Iterable[ScenarioFile]):
         by_forecast = defaultdict(list)
         for scenario in files:
-            by_forecast[scenario.graph.forecast_hash()].append(scenario)
+            by_forecast[scenario.manifest.forecast.fingerprint].append(scenario)
         forecasts = [_forecast(group) for group in by_forecast.values()]
         self.forecasts = tuple(sorted(forecasts, key=lambda forecast: forecast.name))
 
@@ -138,8 +138,8 @@ class ScenarioCatalog:
 def _forecast(files: list[ScenarioFile]) -> ScenarioForecast:
     by_roll = defaultdict(list)
     for scenario in files:
-        by_roll[(scenario.spawns.seed, scenario.spawns.duration_s)].append(scenario)
-    rolls = [_roll(by_roll[key]) for key in sorted(by_roll)]
+        by_roll[scenario.manifest.spawns.fingerprint].append(scenario)
+    rolls = sorted((_roll(group) for group in by_roll.values()), key=lambda roll: (roll.seed, roll.duration_s))
     return ScenarioForecast(ForecastSummary.of(files[0].graph), tuple(rolls))
 
 

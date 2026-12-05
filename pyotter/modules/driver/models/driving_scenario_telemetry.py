@@ -99,8 +99,10 @@ class DrivingScenarioTelemetry:
     """The record of one run.
 
     Attributes:
-        scenario_fingerprint: The fingerprint of the scenario file that was
-            driven, or empty for a scenario that was never saved.
+        scenario_fingerprint: The fingerprint of the scenario manifest that was
+            driven, or empty for a scenario that was never stored.
+        scenario_inputs: The fingerprints of that scenario's forecast, spawns
+            and route files, by those names, or empty for one never stored.
         route_mode: The mode of the route that was driven.
         route_risk_scale: The risk scale of that route.
         driver: The driver the run was driven with.
@@ -128,6 +130,7 @@ class DrivingScenarioTelemetry:
     events: list[TelemetryEvent] = field(default_factory=list)
     road_users: list[RoadUserTrack] = field(default_factory=list)
     scenario_fingerprint: str = ""
+    scenario_inputs: dict[str, str] = field(default_factory=dict)
     schema_version: int = CONFIG.schema_version
 
     def __post_init__(self) -> None:

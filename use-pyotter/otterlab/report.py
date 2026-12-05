@@ -1,4 +1,4 @@
-"""Tables of the scenario library: the named forecasts, the forecasts in the library, their files and rolls."""
+"""What the lab prints about files: one summary per file type, and the tables of the scenario catalog."""
 
 from __future__ import annotations
 
@@ -6,8 +6,10 @@ from rich.table import Table
 
 from pyotter import World
 from pyotter.core.models.world_road_graph import ConditionForecast, severity_level
-from pyotter.modules.driver import ScenarioCatalog, ScenarioFile, ScenarioRoll
-from pyotter.modules.world import ForecastSummary, WorldHazardProbability
+from pyotter.core import WorldRoadGraph
+from pyotter.modules.driver import DrivingSafetyEvaluation, DrivingScenarioTelemetry, ScenarioCatalog, ScenarioFile, ScenarioRoll
+from pyotter.modules.planner import PlannerComputedWaypoints
+from pyotter.modules.world import ForecastSummary, WorldHazardProbability, WorldHazardSpawns
 
 from .console import table
 from .library import SHORT
@@ -15,10 +17,95 @@ from .library import SHORT
 SECONDS_PER_MINUTE = 60.0
 
 
-def recipe_table(catalog: ScenarioCatalog) -> Table:
-    """The named forecasts in pyotter's `config.yaml`, and how many files of each the library holds."""
-    files = catalog.named_files()
-    listing = table("forecast", "time", "pedestrians /km/s", "junction ×", "hotspots", "conditions", "library files")
+def facts() -> Table:
+    """A two-column table of labels and values, without a header."""
+    grid = table("", "")
+    grid.show_header = False
+    return grid
+
+
+def forecast_facts(graph: WorldRoadGraph) -> Table:
+    """What a forecast says could happen."""
+    summary = ForecastSummary.of(graph)
+    grid = facts()
+    grid.add_row("[dim]forecast[/dim]", f"[bold]{summary.name or 'custom'}[/bold]")
+    grid.add_row("[dim]map[/dim]", f"{summary.map_name}, {summary.segments} lanes, {summary.junctions} junctions")
+    grid.add_row("[dim]time of day[/dim]", hour_text(summary.time_of_day_h))
+    grid.add_row("[dim]conditions[/dim]", conditions_text(summary.conditions))
+    grid.add_row("[dim]events[/dim]", events_text(summary))
+    return grid
+
+
+def spawns_facts(spawns: WorldHazardSpawns, forecast: str) -> Table:
+    """What one roll made happen. `forecast` names the forecast it was rolled from."""
+    waiting = [event for event in spawns.events if event.motion is not None and event.motion.trigger_m is not None]
+    conditions = ", ".join(f"{condition.hazard_id} {condition.severity:.2f} ({condition.level})"
+                           for condition in spawns.conditions)
+    sun = "no sun"
+    if spawns.sun:
+        sun = f"glare {spawns.sun.strength:.2f}, night loss {spawns.sun.night_loss:.2f}"
+    grid = facts()
+    grid.add_row("[dim]seed[/dim]", f"[bold]{spawns.seed}[/bold]")
+    grid.add_row("[dim]duration[/dim]", f"{spawns.duration_s:g} s")
+    grid.add_row("[dim]conditions[/dim]", conditions or "none")
+    grid.add_row("[dim]sun[/dim]", sun)
+    grid.add_row("[dim]events[/dim]", f"{len(spawns.events)} pedestrians, {len(waiting)} of them wait for the car")
+    grid.add_row("[dim]parked cars[/dim]", str(len(spawns.parked)))
+    grid.add_row("[dim]rolled from[/dim]", forecast)
+    return grid
+
+
+def route_facts(route: PlannerComputedWaypoints, forecast: str) -> Table:
+    """Where a route goes and how fast. `forecast` names the forecast it was planned from."""
+    speeds = [step.target_speed_kmh for step in route.steps]
+    grid = facts()
+    grid.add_row("[dim]driver[/dim]", f"[bold]{route.mode.value}[/bold], risk scale {route.risk_scale:g}")
+    grid.add_row("[dim]trip[/dim]", f"{route.origin.segment_id} → {route.destination.segment_id}")
+    grid.add_row("[dim]length[/dim]", f"{route.distance_m:.0f} m in {len(route.steps)} lanes")
+    grid.add_row("[dim]planned time[/dim]", f"{route.estimated_time_s:.0f} s")
+    grid.add_row("[dim]speeds[/dim]", f"{min(speeds):g} to {max(speeds):g} km/h")
+    grid.add_row("[dim]predicted penalty[/dim]", f"{route.predicted_penalty:.2f}")
+    grid.add_row("[dim]planned from[/dim]", forecast)
+    return grid
+
+
+def scenario_facts(scenario: ScenarioFile) -> Table:
+    """The files a scenario names, and what they hold in short."""
+    manifest = scenario.manifest
+    spawns, route = scenario.spawns, scenario.route
+    grid = facts()
+    grid.add_row("[dim]scenario[/dim]", f"[bold]{scenario.name}[/bold]")
+    grid.add_row("[dim]forecast[/dim]", f"{manifest.forecast.label}  ({ForecastSummary.of(scenario.graph).name or 'custom'})")
+    grid.add_row("[dim]spawns[/dim]", f"{manifest.spawns.label}  (seed {spawns.seed}, {len(spawns.events)} events)")
+    grid.add_row("[dim]route[/dim]", f"{manifest.route.label}  ({route.mode.value}, about {route.estimated_time_s:.0f} s)")
+    grid.add_row("[dim]tick[/dim]", f"{manifest.delta_s:g} s")
+    if scenario.unknown_driver_fields:
+        grid.add_row("[dim]driver[/dim]", f"[yellow]fields this pyotter does not know: "
+                                          f"{', '.join(scenario.unknown_driver_fields)}[/yellow]")
+    return grid
+
+
+def run_facts(telemetry: DrivingScenarioTelemetry, evaluation: DrivingSafetyEvaluation) -> Table:
+    """How a run went, and whether it kept the safety requirements."""
+    verdict = "[green]kept all[/green]"
+    if not evaluation.satisfied:
+        verdict = "[red]breached " + ", ".join(result.name for result in evaluation.breached) + "[/red]"
+    closest = evaluation.closest
+    grid = facts()
+    grid.add_row("[dim]scenario[/dim]", f"[bold]{telemetry.scenario_name}[/bold]")
+    grid.add_row("[dim]driver[/dim]", telemetry.route_mode)
+    grid.add_row("[dim]outcome[/dim]", str(evaluation.outcome))
+    grid.add_row("[dim]time[/dim]", f"{evaluation.duration_s:.1f} s over {evaluation.distance_m:.0f} m")
+    grid.add_row("[dim]collisions[/dim]", str(evaluation.collisions))
+    grid.add_row("[dim]verdict[/dim]", verdict)
+    grid.add_row("[dim]closest call[/dim]", f"{closest.name} {closest.margin_ratio:+.0%}")
+    return grid
+
+
+def recipe_table(catalog: ScenarioCatalog | None = None) -> Table:
+    """The named forecasts in pyotter's `config.yaml`, and how many scenarios of each a catalog holds."""
+    files = catalog.named_files() if catalog is not None else {}
+    listing = table("forecast", "time", "pedestrians /km/s", "junction ×", "hotspots", "conditions", "scenarios")
     for name in World.forecast_names():
         recipe = WorldHazardProbability.from_config(name)
         hotspots = ", ".join(f"{junction} ×{factor:g}" for junction, factor in recipe.hotspots)

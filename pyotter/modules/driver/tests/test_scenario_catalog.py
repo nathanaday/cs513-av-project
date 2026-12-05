@@ -5,13 +5,14 @@ from pathlib import Path
 from pyotter import Driver, Planner, World
 from pyotter.core import RoadGraphError, WorldHazardLibrary, WorldRoadGraph
 from pyotter.core.utilities.json_file import read_json, write_json
-from pyotter.modules.driver import DrivingScenario, ScenarioFile
+from pyotter.modules.driver import ScenarioFile, ScenarioStore
 from pyotter.modules.planner import RouteMode
 
 
 def write_rolls(folder, graph, stem, seeds, duration_s=120.0):
-    """One file per route mode for each seed, named like otter-build names them."""
+    """One scenario per route mode for each seed, named like the lab names them."""
     hazards = WorldHazardLibrary()
+    store = ScenarioStore(folder)
     a, b = graph.spawn_points[18], graph.spawn_points[127]
     paths = []
     for seed in seeds:
@@ -19,9 +20,8 @@ def write_rolls(folder, graph, stem, seeds, duration_s=120.0):
         for mode in RouteMode:
             route = Planner.route(a, b, graph, mode=mode, risk_scale=2)
             name = f"{stem}-seed{seed}-{mode.value}"
-            path = Path(folder) / f"{name}.json.gz"
-            Driver.scenario(graph, spawns, route, name=name).save(path)
-            paths.append(path)
+            scenario = Driver.scenario(graph, spawns, route, name=name)
+            paths.append(store.save(scenario, forecast_name=stem, spawns_name=f"{stem}-seed{seed}"))
     return paths
 
 
@@ -85,7 +85,7 @@ class UnknownDriver(unittest.TestCase):
             with self.assertRaisesRegex(RoadGraphError, "reaction_time_s"):
                 scenario.load()
             with self.assertRaises(RoadGraphError):
-                DrivingScenario.load(path)
+                ScenarioStore.of(path).load(path)
 
     def test_events_on_route_are_those_on_its_segments(self):
         with tempfile.TemporaryDirectory() as folder:

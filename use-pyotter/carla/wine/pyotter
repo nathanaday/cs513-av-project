@@ -2,9 +2,9 @@
 # Run pyotter's command line with the wrapper's Windows Python, which has the CARLA client.
 #
 # Usage:
-#   use-pyotter/carla/wine/pyotter drive use-pyotter/runs/scenario.json.gz
-#   use-pyotter/carla/wine/pyotter drive use-pyotter/runs/scenario.json.gz --record
-#   use-pyotter/carla/wine/pyotter drive use-pyotter/runs/scenario.json.gz --record --hud
+#   use-pyotter/carla/wine/pyotter drive use-pyotter/runs/v1/scenarios/NAME.SHORT.json -o use-pyotter/runs/
+#   use-pyotter/carla/wine/pyotter drive use-pyotter/runs/v1/scenarios/NAME.SHORT.json -o use-pyotter/runs/ --record
+#   use-pyotter/carla/wine/pyotter drive use-pyotter/runs/v1/scenarios/NAME.SHORT.json -o use-pyotter/runs/ --record --hud
 #   use-pyotter/carla/wine/pyotter wait
 #
 # File arguments may be macOS paths; they are converted for Windows.

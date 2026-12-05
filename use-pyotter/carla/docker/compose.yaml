@@ -3,7 +3,7 @@
 # Use the run script beside this file, or:
 #   docker compose up -d carla
 #   docker compose run --rm otter wait --host carla
-#   docker compose run --rm otter drive /runs/SCENARIO.json.gz --host carla
+#   docker compose run --rm otter drive /runs/v1/scenarios/NAME.SHORT.json --output /runs --host carla
 #   docker compose down
 services:
   carla:

@@ -47,6 +47,11 @@ def next_steps(steps: list[tuple[str, str]]) -> None:
         console.print(f"  [dim]{label:<{width}}[/dim]  {command}")
 
 
+def plural(count: int, word: str) -> str:
+    """A count with its word, as `1 file` or `3 files`."""
+    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+
+
 def size_text(size: int) -> str:
     if size >= 1_000_000:
         return f"{size / 1_000_000:.1f} MB"

@@ -1,4 +1,4 @@
-"""Write scenarios with one hand-placed pedestrian that is certain to appear, one per behavior and driver.
+"""Store scenarios with one hand-placed pedestrian that is certain to appear, one per behavior and driver.
 
 The pedestrian waits at the roadside beside a straight lane of the Town10
 route from spawn point 35 to 2. When the car comes within the trigger
@@ -15,7 +15,7 @@ The forecast is left empty, so the planner does not know about the
 pedestrian, and the naive and risk-aware routes are the same. Only the naive
 and cautious drivers are written.
 
-    python make_pedestrian_scenarios.py              # writes runs/town10-r35to2-ped-*.json.gz
+    python make_pedestrian_scenarios.py              # stores runs/v1/scenarios/town10-r35to2-ped-*.json
     python make_pedestrian_scenarios.py --trigger-m 20
     python make_pedestrian_scenarios.py --list       # only prints what it would write
 """
@@ -28,10 +28,10 @@ from pathlib import Path
 from pyotter import Driver, Planner
 from pyotter.core import DrivingSafetyReq, WorldRoadGraph
 from pyotter.core.models.world_road_graph import SegmentPosition
-from pyotter.modules.driver import DriverModel
+from pyotter.modules.driver import DriverModel, ScenarioStore
 from pyotter.modules.world import EventSpawn, ParkedVehicle, PedestrianMotion, WalkerBehavior, WorldHazardSpawns
 
-OUTPUT = Path("runs")
+STORE = ScenarioStore(Path("runs"))
 ORIGIN, DESTINATION = 35, 2
 SEGMENT_ID = "r20.s0.l5"       # straight, 55 m, about 410 m into the route
 OFFSET_M = 30.0
@@ -80,7 +80,7 @@ def main() -> int:
                         help="how near the car comes before the pedestrian moves (default 30)")
     parser.add_argument("--parked-trigger-m", type=float, default=22.0,
                         help="the same, for the pedestrian hidden by the parked car (default 22)")
-    parser.add_argument("--list", action="store_true", help="print the scenarios without writing files")
+    parser.add_argument("--list", action="store_true", help="print the scenarios without storing them")
     args = parser.parse_args()
 
     graph = WorldRoadGraph.from_template("town10")
@@ -94,18 +94,20 @@ def main() -> int:
         scenarios[behavior] = placed_spawns(graph, motion)
     scenarios["parked-car"] = parked_car_spawns(graph, args.parked_trigger_m)
 
-    OUTPUT.mkdir(exist_ok=True)
     written = []
+    stem = f"town10-r{ORIGIN}to{DESTINATION}"
     for behavior, spawns in scenarios.items():
         for mode in MODES:
             route = Planner.route(origin, destination, graph, mode=mode)
-            name = f"town10-r{ORIGIN}to{DESTINATION}-ped-{behavior}-{mode}"
-            path = OUTPUT / f"{name}.json.gz"
+            name = f"{stem}-ped-{behavior}-{mode}"
+            shown = name
             if not args.list:
-                Driver.scenario(graph, spawns, route, driver=driver, name=name).save(path)
-            print(f"{path}  {route.estimated_time_s:5.1f} s planned")
-            written.append(path)
-    print(f"{len(written)} scenario files{' (not written)' if args.list else ''}")
+                scenario = Driver.scenario(graph, spawns, route, driver=driver, name=name)
+                shown = STORE.save(scenario, forecast_name=stem, spawns_name=f"{stem}-ped-{behavior}",
+                                   route_name=f"{stem}-{mode}")
+            print(f"{shown}  {route.estimated_time_s:5.1f} s planned")
+            written.append(name)
+    print(f"{len(written)} scenarios{' (not stored)' if args.list else ''}")
     return 0
 
 

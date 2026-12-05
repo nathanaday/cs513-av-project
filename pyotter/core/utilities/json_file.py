@@ -13,13 +13,18 @@ import json
 from pathlib import Path
 
 
+def json_bytes(data: dict, compressed: bool) -> bytes:
+    """The bytes `write_json` writes for `data`, compressed or not."""
+    text = json.dumps(data, sort_keys=True).encode("utf-8")
+    if compressed:
+        text = gzip.compress(text, mtime=0)
+    return text
+
+
 def write_json(path: str | Path, data: dict) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(data, sort_keys=True).encode("utf-8")
-    if path.suffix == ".gz":
-        text = gzip.compress(text, mtime=0)
-    path.write_bytes(text)
+    path.write_bytes(json_bytes(data, path.suffix == ".gz"))
 
 
 def read_json(path: str | Path) -> dict:
@@ -27,6 +32,11 @@ def read_json(path: str | Path) -> dict:
     opener = gzip.open if path.suffix == ".gz" else open
     with opener(path, "rt", encoding="utf-8") as stream:
         return json.load(stream)
+
+
+def bytes_fingerprint(data: bytes) -> str:
+    """The SHA-256 of some bytes, as 64 hexadecimal characters."""
+    return hashlib.sha256(data).hexdigest()
 
 
 def file_fingerprint(path: str | Path) -> str:

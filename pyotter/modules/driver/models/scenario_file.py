@@ -1,9 +1,9 @@
-"""Scenario file: a scenario read for viewing, whatever its driver holds.
+"""Scenario file: a stored scenario read for viewing, whatever its driver holds.
 
-`DrivingScenario.load` refuses a file whose driver has a field this version of
-pyotter does not know, as a file written on another branch can. Viewing a file
-needs only its world, its roll and its route, so a `ScenarioFile` loads those
-and keeps the driver as stored.
+`ScenarioStore.load` refuses a manifest whose driver has a field this version
+of pyotter does not know, as one written on another branch can. Viewing a
+scenario needs only its world, its roll and its route, so a `ScenarioFile`
+loads those and keeps the driver as stored.
 """
 
 from __future__ import annotations
@@ -12,21 +12,23 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ....core.models.world_road_graph import WorldRoadGraph
-from ....core.utilities.json_file import file_fingerprint, read_json
+from ....core.utilities.json_file import file_fingerprint
 from ...planner.models.planner_computed_waypoints import PlannerComputedWaypoints
 from ...world.models.world_hazard_spawns import EventSpawn, WorldHazardSpawns
 from .driver_model import DriverModel
 from .driving_scenario import DrivingScenario
+from .scenario_manifest import ScenarioManifest
 
 
 @dataclass(frozen=True, eq=False)
 class ScenarioFile:
-    """One scenario file, read for viewing.
+    """One stored scenario, read for viewing.
 
     Attributes:
-        path: Where the file is.
-        name: The scenario's name, as stored in the file.
-        fingerprint: The SHA-256 of the file's bytes.
+        path: Where its manifest is.
+        name: The scenario's name, as stored in the manifest.
+        fingerprint: The SHA-256 of the manifest's bytes.
+        manifest: The manifest, naming the files of the forecast, roll and route.
         graph: The world, with its forecast.
         spawns: The roll.
         route: The planned route.
@@ -36,6 +38,7 @@ class ScenarioFile:
     path: Path
     name: str
     fingerprint: str
+    manifest: ScenarioManifest
     graph: WorldRoadGraph
     spawns: WorldHazardSpawns
     route: PlannerComputedWaypoints
@@ -43,21 +46,26 @@ class ScenarioFile:
 
     @classmethod
     def read(cls, path: str | Path) -> ScenarioFile:
-        """Read a scenario file's world, roll and route.
+        """Read a stored scenario's world, roll and route from the store its manifest is kept in.
 
         Raises:
-            RoadGraphError: If the world, the roll or the route is malformed.
+            RoadGraphError: If the manifest is not in a store, or a part is
+                missing, malformed, or not the file the manifest names.
         """
+        from ..scenario_store import ScenarioStore
+
         path = Path(path)
-        data = read_json(path)
+        manifest = ScenarioManifest.load(path)
+        graph, spawns, route = ScenarioStore.of(path).parts(manifest)
         return cls(
             path=path,
-            name=data.get("name", ""),
+            name=manifest.name,
             fingerprint=file_fingerprint(path),
-            graph=WorldRoadGraph.from_dict(data["graph"]),
-            spawns=WorldHazardSpawns.from_dict(data["spawns"]),
-            route=PlannerComputedWaypoints.from_dict(data["route"]),
-            driver=data["driver"],
+            manifest=manifest,
+            graph=graph,
+            spawns=spawns,
+            route=route,
+            driver=manifest.driver,
         )
 
     @property
@@ -83,4 +91,6 @@ class ScenarioFile:
         Raises:
             RoadGraphError: If the driver has a field this version of pyotter does not know.
         """
-        return DrivingScenario.load(self.path)
+        from ..scenario_store import ScenarioStore
+
+        return ScenarioStore.of(self.path).load(self.path)

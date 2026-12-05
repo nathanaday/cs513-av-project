@@ -1,23 +1,27 @@
 #!/usr/bin/env bash
-# Drive scenario files with Docker: start a CARLA server, drive, write telemetry, stop the server.
+# Drive stored scenarios with Docker: start a CARLA server, drive, write telemetry, stop the server.
 #
 # Usage:
-#   use-pyotter/carla/docker/run SCENARIO.json.gz [SCENARIO.json.gz ...]
+#   use-pyotter/carla/docker/run use-pyotter/runs/v1/scenarios/NAME.SHORT.json [...]
 #
-# The scenario files must be in use-pyotter/runs/. Telemetry is written beside them.
+# The scenarios must be stored in use-pyotter/runs/. Telemetry is written to use-pyotter/runs/.
 # Needs Docker with the NVIDIA container toolkit. Both containers run the toolchain image.
 
 set -euo pipefail
+here="$PWD"
 cd "$(dirname "$0")"
 [[ $# -gt 0 ]] || { sed -n 2,8p "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+runs="$(cd ../../runs && pwd)"
 
 scenarios=()
 for path in "$@"; do
-  [[ -f "../../runs/$(basename "$path")" ]] || { echo "not in use-pyotter/runs/: $path" >&2; exit 2; }
-  scenarios+=("/runs/$(basename "$path")")
+  [[ "$path" = /* ]] || path="$here/$path"
+  full="$(cd "$(dirname "$path")" 2>/dev/null && pwd)/$(basename "$path")"
+  [[ -f "$full" && "$full" == "$runs"/* ]] || { echo "not stored in use-pyotter/runs/: $path" >&2; exit 2; }
+  scenarios+=("/runs/${full#"$runs"/}")
 done
 
 trap 'docker compose down' EXIT
 docker compose up -d carla
 docker compose run --rm otter wait --host carla
-docker compose run --rm otter drive "${scenarios[@]}" --host carla
+docker compose run --rm otter drive "${scenarios[@]}" --output /runs --host carla

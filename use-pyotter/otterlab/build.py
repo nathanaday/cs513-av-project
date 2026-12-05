@@ -1,7 +1,17 @@
-"""Build the scenario set: each named forecast, a few seeds, and every way of choosing a route.
+"""Make the library's files from the named forecasts in pyotter's `config.yaml`.
 
-The scenarios of one forecast and seed share their rolled hazards, so the
-naive, cautious and risk-aware drives of them can be compared directly.
+The trip, the planner's weights, the map and how long to roll hazards for come
+from `build` in `otter.yaml`. Every file goes into a scenario store, `runs/`
+unless another root is given, named after its forecast:
+
+    forecast   town10-FORECAST
+    spawns     town10-FORECAST-seedN
+    route      town10-FORECAST-MODE
+    scenario   town10-FORECAST-seedN-MODE
+
+The same forecast, seed and mode always give the same bytes, so making a file
+again changes nothing, and the scenarios of one forecast and seed share their
+forecast and spawns files.
 """
 
 from __future__ import annotations
@@ -11,26 +21,27 @@ from pathlib import Path
 
 from pyotter import Driver, Planner, World
 from pyotter.core import WorldHazardLibrary, WorldRoadGraph
-from pyotter.modules.planner import PlannerConfig, RouteMode
+from pyotter.modules.driver import ScenarioStore, StoredKind
+from pyotter.modules.planner import PlannerComputedWaypoints, PlannerConfig, RouteMode
+from pyotter.modules.world import WorldHazardSpawns
 
+from . import settings
 from .console import LabError
-from .settings import RUNS, SETTINGS
-
-BUILT = RUNS / "scenario-set"
+from .settings import SETTINGS
 
 
 @dataclass(frozen=True)
 class Built:
-    """One scenario file that was written.
+    """One scenario that was stored.
 
     Attributes:
-        path: Where the file is.
+        path: Where its manifest is.
         forecast: The forecast's name.
         seed: The seed its hazards were rolled from.
         mode: How its route was chosen.
         planned_s: The planner's estimate of the drive's time.
         events: How many events were rolled.
-        fingerprint: The SHA-256 of the file's bytes.
+        fingerprint: The SHA-256 of the manifest's bytes.
     """
 
     path: Path
@@ -42,52 +53,105 @@ class Built:
     fingerprint: str
 
 
-def build(forecasts: list[str], seeds: list[int], output: Path = BUILT) -> list[Built]:
-    """Write one scenario file per forecast, seed and route mode.
+def forecast_name(forecast: str) -> str:
+    return f"{SETTINGS.build.template}-{forecast}"
 
-    The trip, the planner's weights and how long to roll hazards for come
-    from `build` in `otter.yaml`.
 
-    Args:
-        forecasts: Names from `world.forecasts` in pyotter's `config.yaml`.
-        seeds: The seeds to roll each forecast with.
-        output: The folder to write into.
-
-    Returns:
-        What was written, in order.
+def require_forecasts(forecasts: list[str]) -> None:
+    """Refuse names that are not named forecasts in pyotter's `config.yaml`.
 
     Raises:
-        LabError: If a forecast is unknown, or a seed was given twice.
+        LabError: If a name is unknown.
     """
     known = World.forecast_names()
     unknown = [name for name in forecasts if name not in known]
     if unknown:
         raise LabError(f"Unknown forecast: {', '.join(unknown)}.", f"Use any of {', '.join(known)}.")
+
+
+def forecast_graph(forecast: str) -> WorldRoadGraph:
+    """The map of `otter.yaml` with a named forecast applied."""
+    require_forecasts([forecast])
+    graph = WorldRoadGraph.from_template(SETTINGS.build.template)
+    World.forecast(graph, forecast)
+    return graph
+
+
+def roll(graph: WorldRoadGraph, seed: int, duration_s: float | None = None) -> WorldHazardSpawns:
+    """The hazards of one run of a forecast, for the duration in `otter.yaml` unless another is given."""
+    duration_s = duration_s or SETTINGS.build.duration_s
+    return World.roll_hazards(graph, WorldHazardLibrary(), seed=seed, duration_s=duration_s)
+
+
+def plan(graph: WorldRoadGraph, mode: RouteMode | str) -> PlannerComputedWaypoints:
+    """The trip of `otter.yaml`, planned one way on a forecast."""
+    settings = SETTINGS.build
+    start, end = graph.spawn_points[settings.start_spawn], graph.spawn_points[settings.end_spawn]
+    config = PlannerConfig(weights=dict(settings.hazard_weights.items()))
+    return Planner.route(start, end, graph, mode=RouteMode(mode), risk_scale=settings.risk_scale, config=config)
+
+
+def make_forecast(forecast: str, root: Path | None = None) -> Path:
+    """Store a named forecast on the map. Returns the file's path."""
+    store = ScenarioStore(root or settings.RUNS)
+    reference = store.save_forecast(forecast_graph(forecast), forecast_name(forecast))
+    return store.path(StoredKind.FORECAST, reference)
+
+
+def make_spawns(forecast: str, seed: int, root: Path | None = None, duration_s: float | None = None) -> Path:
+    """Store one roll of a named forecast. Returns the file's path."""
+    store = ScenarioStore(root or settings.RUNS)
+    spawns = roll(forecast_graph(forecast), seed, duration_s)
+    reference = store.save_spawns(spawns, f"{forecast_name(forecast)}-seed{seed}")
+    return store.path(StoredKind.SPAWNS, reference)
+
+
+def make_route(forecast: str, mode: RouteMode | str, root: Path | None = None) -> Path:
+    """Store the trip planned one way on a named forecast. Returns the file's path."""
+    store = ScenarioStore(root or settings.RUNS)
+    route = plan(forecast_graph(forecast), mode)
+    reference = store.save_route(route, f"{forecast_name(forecast)}-{RouteMode(mode).value}")
+    return store.path(StoredKind.ROUTE, reference)
+
+
+def build(forecasts: list[str], seeds: list[int], output: Path | None = None,
+          modes: list[RouteMode] | None = None) -> list[Built]:
+    """Store one scenario per forecast, seed and route mode.
+
+    Args:
+        forecasts: Names from `world.forecasts` in pyotter's `config.yaml`.
+        seeds: The seeds to roll each forecast with.
+        output: The root of the scenario store to write into. Defaults to `runs/`.
+        modes: The route modes. Defaults to all three.
+
+    Returns:
+        What was stored, in order.
+
+    Raises:
+        LabError: If a forecast is unknown, or a seed was given twice.
+    """
+    require_forecasts(forecasts)
     if len(set(seeds)) != len(seeds):
         raise LabError("A seed was given twice.")
-    hazards = WorldHazardLibrary()
     built = []
     for forecast in forecasts:
         for seed in seeds:
-            built += _build_one(forecast, seed, output, hazards)
+            built += _build_one(forecast, seed, output or settings.RUNS, modes or list(RouteMode))
     return built
 
 
-def _build_one(forecast: str, seed: int, output: Path, hazards: WorldHazardLibrary) -> list[Built]:
-    """The three scenarios of one forecast and seed, sharing one roll of the hazards."""
-    settings = SETTINGS.build
-    graph = WorldRoadGraph.from_template(settings.template)
-    World.forecast(graph, forecast)
-    spawns = World.roll_hazards(graph, hazards, seed=seed, duration_s=settings.duration_s)
-    start, end = graph.spawn_points[settings.start_spawn], graph.spawn_points[settings.end_spawn]
-    config = PlannerConfig(weights=dict(settings.hazard_weights.items()))
+def _build_one(forecast: str, seed: int, output: Path, modes: list[RouteMode]) -> list[Built]:
+    """The scenarios of one forecast and seed, sharing one roll of the hazards."""
+    store = ScenarioStore(output)
+    graph = forecast_graph(forecast)
+    spawns = roll(graph, seed)
+    stem = forecast_name(forecast)
     built = []
-    for mode in RouteMode:
-        route = Planner.route(start, end, graph, mode=mode, risk_scale=settings.risk_scale, config=config)
-        name = f"{settings.template}-{forecast}-seed{seed}-{mode.value}"
-        scenario = Driver.scenario(graph, spawns, route, name=name)
-        path = output / f"{name}.json.gz"
-        scenario.save(path)
+    for mode in modes:
+        route = plan(graph, mode)
+        scenario = Driver.scenario(graph, spawns, route, name=f"{stem}-seed{seed}-{mode.value}")
+        path = store.save(scenario, forecast_name=stem, spawns_name=f"{stem}-seed{seed}",
+                          route_name=f"{stem}-{mode.value}")
         built.append(Built(path, forecast, seed, mode, route.estimated_time_s, len(spawns.events),
                            scenario.fingerprint))
     return built

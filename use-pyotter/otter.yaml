@@ -1,9 +1,9 @@
-# Settings of the lab commands (carla-server, otter-drive, otter-scenarios,
-# otter-results, otter-check, otter-build). Read through SETTINGS in otterlab/settings.py.
+# Settings of the lab commands (carla-server, otter-drive, otter, otter-check).
+# Read through SETTINGS in otterlab/settings.py.
 
-# Hugging Face datasets: every scenario file, and the telemetry of every run.
-scenarios_repo: otter-usc/otter-scenarios
-results_repo: otter-usc/otter-telemetry
+# The Hugging Face dataset: every scenario with the forecast, spawns and route
+# files it names, and the telemetry and evaluation of every run.
+repo: otter-usc/otter-library
 
 # The toolchain image: the CARLA server and a Python with the CARLA client.
 # .github/workflows/toolchain-image.yml builds and pushes exactly this name.
@@ -39,7 +39,7 @@ carla:
 watch:
   poll_s: 3.0                   # how often carla-server asks Slurm for news
 
-# otter-build: the scenario set. The trip and weights are those of drive_scenario.ipynb.
+# `otter ... make`: the scenario set. The trip, the planner weights, and the seeds it rolls.
 build:
   template: town10
   start_spawn: 18               # spawn point indexes of the trip

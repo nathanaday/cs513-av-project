@@ -1,11 +1,11 @@
-"""Write a set of scenario files that each change one thing, on a new Town10 route.
+"""Store a set of scenarios that each change one thing, on a new Town10 route.
 
 Every world uses the same route (spawn point 35 to 2) and the same pedestrian
 hotspots, so that a difference between two scenarios comes from the one thing
 that differs. Each world is written once per driver (naive, cautious, risk-aware).
 
-    python make_scenarios.py            # writes runs/town10-r35to2-*.json.gz
-    python make_scenarios.py --list     # only prints what it would write
+    python make_scenarios.py            # stores runs/v1/scenarios/town10-r35to2-*.json
+    python make_scenarios.py --list     # only prints what it would store
 """
 
 from __future__ import annotations
@@ -15,10 +15,10 @@ from pathlib import Path
 
 from pyotter import Driver, Planner, World
 from pyotter.core import DrivingSafetyReq, WorldHazardLibrary, WorldRoadGraph
-from pyotter.modules.driver import DriverModel
+from pyotter.modules.driver import DriverModel, ScenarioStore
 from pyotter.modules.planner import PlannerConfig
 
-OUTPUT = Path("runs")
+STORE = ScenarioStore(Path("runs"))
 ORIGIN, DESTINATION = 35, 2
 DURATION_S = 300.0             # long enough for a car that crawls through thick fog
 MODES = ("naive", "cautious", "risk-aware")
@@ -34,7 +34,7 @@ WORLDS = {
     "baseline": (None, None, NOON, (1227,)),                          # dry, clear, sun high: no condition
     "icy": ((1.0, 1.0, 0.0), None, NOON, (1227,)),                    # the wettest road the model has
     "bright-sun": (None, None, LOW_SUN, (1227,)),                     # dry and clear, low sun ahead
-    "mixed": ((0.9, "high", 0.1), (0.5, "mid", 0.4), LOW_SUN, (7, 42, 1227)),   # drive_scenario.ipynb's mix
+    "mixed": ((0.9, "high", 0.1), (0.5, "mid", 0.4), LOW_SUN, (7, 42, 1227)),   # the old drive demo's mix
 }
 
 
@@ -61,13 +61,12 @@ def build_graph(hazards: WorldHazardLibrary, wet, fog, time_of_day_h: float) -> 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--list", action="store_true", help="print the worlds without writing files")
+    parser.add_argument("--list", action="store_true", help="print the worlds without storing them")
     args = parser.parse_args()
 
     hazards = WorldHazardLibrary()
     driver = DriverModel(safety=DrivingSafetyReq())
     config = PlannerConfig(weights={"pedestrian": PEDESTRIAN_WEIGHT})
-    OUTPUT.mkdir(exist_ok=True)
     written = []
     for world, (wet, fog, time_of_day_h, seeds) in WORLDS.items():
         graph, hotspots = build_graph(hazards, wet, fog, time_of_day_h)
@@ -78,15 +77,18 @@ def main() -> int:
             sun = f"sun {spawns.sun.strength:.2f}" if spawns.sun else "no sun"
             print(f"{world:10} seed {seed:4}: hotspots {hotspots}, {conditions}, {sun}, "
                   f"{len(spawns.events)} pedestrian starts")
+            stem = f"town10-r{ORIGIN}to{DESTINATION}-{world}"
             for mode in MODES:
                 route = Planner.route(origin, destination, graph, mode=mode, risk_scale=RISK_SCALE, config=config)
-                name = f"town10-r{ORIGIN}to{DESTINATION}-{world}-seed{seed}-{mode}"
-                path = OUTPUT / f"{name}.json.gz"
+                name = f"{stem}-seed{seed}-{mode}"
+                shown = name
                 if not args.list:
-                    Driver.scenario(graph, spawns, route, driver=driver, name=name).save(path)
-                print(f"    {path}  {route.estimated_time_s:5.1f} s planned")
-                written.append(path)
-    print(f"{len(written)} scenario files{' (not written)' if args.list else ''}")
+                    scenario = Driver.scenario(graph, spawns, route, driver=driver, name=name)
+                    shown = STORE.save(scenario, forecast_name=stem, spawns_name=f"{stem}-seed{seed}",
+                                       route_name=f"{stem}-{mode}")
+                print(f"    {shown}  {route.estimated_time_s:5.1f} s planned")
+                written.append(name)
+    print(f"{len(written)} scenarios{' (not stored)' if args.list else ''}")
     return 0
 
 
