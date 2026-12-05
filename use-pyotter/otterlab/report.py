@@ -12,7 +12,6 @@ from pyotter.modules.planner import PlannerComputedWaypoints
 from pyotter.modules.world import ForecastSummary, WorldHazardProbability, WorldHazardSpawns
 
 from .console import table
-from .library import SHORT
 
 SECONDS_PER_MINUTE = 60.0
 
@@ -63,7 +62,7 @@ def route_facts(route: PlannerComputedWaypoints, forecast: str) -> Table:
     grid.add_row("[dim]trip[/dim]", f"{route.origin.segment_id} → {route.destination.segment_id}")
     grid.add_row("[dim]length[/dim]", f"{route.distance_m:.0f} m in {len(route.steps)} lanes")
     grid.add_row("[dim]planned time[/dim]", f"{route.estimated_time_s:.0f} s")
-    grid.add_row("[dim]speeds[/dim]", f"{min(speeds):g} to {max(speeds):g} km/h")
+    grid.add_row("[dim]speeds[/dim]", f"{min(speeds):g} to {max(speeds):g} km/h" if speeds else "no steps")
     grid.add_row("[dim]predicted penalty[/dim]", f"{route.predicted_penalty:.2f}")
     grid.add_row("[dim]planned from[/dim]", forecast)
     return grid
@@ -152,27 +151,15 @@ def roll_table(roll: ScenarioRoll) -> Table:
     return listing
 
 
-def roll_text(roll: ScenarioRoll) -> str:
-    """What a roll produced, in one line."""
-    spawns = roll.spawns
-    conditions = ", ".join(f"{condition.hazard_id} {condition.severity:.2f} ({condition.level})"
-                           for condition in spawns.conditions)
-    sun = "no sun"
-    if spawns.sun:
-        sun = f"sun glare {spawns.sun.strength:.2f}, night loss {spawns.sun.night_loss:.2f}"
-    return f"seed {roll.seed}, {roll.duration_s:g} s: {conditions or 'no conditions'}; {sun}; {len(spawns.events)} events"
-
-
 def label(scenario: ScenarioFile) -> str:
     """The name with the short fingerprint, as the library stores and resolves it."""
-    return f"{scenario.name}.{scenario.fingerprint[:SHORT]}"
+    return scenario.path.stem
 
 
 def hour_text(time_of_day_h: float | None) -> str:
     if time_of_day_h is None:
         return "no sun"
-    hours = int(time_of_day_h)
-    minutes = round((time_of_day_h - hours) * 60)
+    hours, minutes = divmod(round(time_of_day_h * 60) % (24 * 60), 60)
     return f"{hours:02d}:{minutes:02d}"
 
 

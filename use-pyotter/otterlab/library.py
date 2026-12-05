@@ -15,12 +15,14 @@ and checked with pyotter before it is uploaded and after it is downloaded.
 
 from __future__ import annotations
 
-import shutil
+import re
 import string
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from glob import escape
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Iterator
 
 from huggingface_hub import HfApi, hf_hub_download, snapshot_download
@@ -28,23 +30,21 @@ from huggingface_hub.errors import EntryNotFoundError, HfHubHTTPError, Repositor
 
 from pyotter import Driver
 from pyotter.core import RoadGraphError
-from pyotter.core.utilities.config import CONFIG
-from pyotter.core.utilities.json_file import file_fingerprint
+from pyotter.core.utilities.json_file import bytes_fingerprint, file_fingerprint, write_bytes
 from pyotter.modules.driver import (
-    DrivingScenarioTelemetry, ScenarioCatalog, ScenarioFile, ScenarioManifest, ScenarioStore, StoredKind,
+    DrivingSafetyEvaluation, DrivingScenarioTelemetry, FileReference, ScenarioCatalog, ScenarioFile, ScenarioStore, StoredKind,
 )
-from pyotter.modules.driver.scenario_store import PARTITION, stored_path, suffix_of
+from pyotter.modules.driver.models.driving_scenario import validate_parts
+from pyotter.modules.driver.models.scenario_manifest import SHORT
+from pyotter.modules.driver.scenario_store import PARTITION, clean_name, stored_path, suffix_of
 
 from .console import LabError
 from .settings import RUNS, SETTINGS
 
 DATASET = "dataset"
-SCENARIOS = f"{PARTITION}/{StoredKind.SCENARIO.value}"
-SCENARIO_SUFFIX = suffix_of(StoredKind.SCENARIO)
 TELEMETRY = f"{PARTITION}/telemetry"
 TELEMETRY_SUFFIX = "-telemetry.json.gz"
 EVALUATION_SUFFIX = "-evaluation.json"
-SHORT = 12
 SHORTEST_PREFIX = 4
 
 # The file types of the store, by the name the commands use.
@@ -54,6 +54,10 @@ TYPES = {
     "route": StoredKind.ROUTE,
     "scenario": StoredKind.SCENARIO,
 }
+
+
+class NoMatch(LabError):
+    """No stored file matches the requested name or fingerprint."""
 
 
 def kind_of(what: str | StoredKind) -> StoredKind:
@@ -116,7 +120,7 @@ class Entry:
         if not filename.endswith(suffix):
             return None
         name, _, short = filename.removesuffix(suffix).rpartition(".")
-        if not name or len(short) != SHORT or not all(character in string.hexdigits for character in short):
+        if name != clean_name(name) or not re.fullmatch(rf"[a-f0-9]{{{SHORT}}}", short):
             return None
         return cls(kind, name, short, fingerprint, size)
 
@@ -172,56 +176,40 @@ def _hub(repo: str) -> Iterator[None]:
         raise LabError(f"Cannot reach Hugging Face ({error}).", "Check the network, then try again.") from error
 
 
-def require_current_schema(schema_version: int, path: Path) -> None:
-    """Refuse a file of another schema version, which belongs in another partition.
-
-    Raises:
-        LabError: If the file's schema version is not the one this checkout of pyotter writes.
-    """
-    if schema_version != CONFIG.schema_version:
-        raise LabError(
-            f"{path} has schema version {schema_version}, and this checkout of pyotter writes "
-            f"version {CONFIG.schema_version}.",
-            f"Make the file again with this checkout, or use a checkout at version {schema_version}.",
-        )
-
-
 def check_file(path: Path, kind: StoredKind):
     """Read and check a stored file with pyotter, and return what it holds.
 
     Raises:
         LabError: If the file is not a stored file of this kind, or pyotter refuses it.
     """
-    try:
-        if ScenarioStore.kind_of(path) != kind:
-            raise LabError(f"{path} is not a {type_name(kind)} file.")
-        return ScenarioStore.of(path).read_file(path)
-    except RoadGraphError as error:
-        raise LabError(f"{path} is not a valid {type_name(kind)} file: {error}.") from error
+    content = read(path, kind)
+    return content.manifest if isinstance(content, ScenarioFile) else content
 
 
-def read(path: str | Path):
+def read(path: str | Path, kind: StoredKind | None = None):
     """Open any file the lab keeps, after checking it with pyotter.
 
     Returns:
         A `WorldRoadGraph` for a forecast, `WorldHazardSpawns` for spawns,
         `PlannerComputedWaypoints` for a route, a `ScenarioFile` for a scenario,
-        and `DrivingScenarioTelemetry` for a run's telemetry.
+        and `DrivingScenarioTelemetry` or `DrivingSafetyEvaluation` for run results.
 
     Raises:
         LabError: If pyotter refuses the file.
     """
     path = Path(path)
-    if path.name.endswith(TELEMETRY_SUFFIX):
-        return RunLibrary.check(path)
+    if kind is None and path.name.endswith((TELEMETRY_SUFFIX, EVALUATION_SUFFIX)):
+        return RunLibrary.read_result(path)
     try:
-        kind = ScenarioStore.kind_of(path)
+        store = ScenarioStore.of(path)
+        actual = store.kind_of(path)
+        if kind is not None and actual != kind:
+            raise LabError(f"{path} is not a {type_name(kind)} file.")
+        if actual == StoredKind.SCENARIO:
+            return store.view(path)
+        return store.read_file(path)
     except RoadGraphError as error:
         raise LabError(str(error)) from error
-    content = check_file(path, kind)
-    if kind == StoredKind.SCENARIO:
-        return ScenarioFile.read(path)
-    return content
 
 
 class Library:
@@ -235,7 +223,7 @@ class Library:
         """Every file of a kind in the library, sorted by label."""
         kind = kind_of(kind)
         entries = []
-        for file in self._tree(f"{PARTITION}/{kind.value}", recursive=False):
+        for file in self._tree(f"{PARTITION}/{kind.value}"):
             large_file = getattr(file, "lfs", None)
             fingerprint = large_file.sha256 if large_file is not None else ""
             entry = Entry.parse(kind, file.path, getattr(file, "size", 0) or 0, fingerprint)
@@ -273,17 +261,39 @@ class Library:
         """
         kind = kind_of(kind)
         candidates = [listed.entry for listed in self.listing(kind, library)]
-        matches = [entry for entry in candidates if _matches(entry, reference)]
+        return self._resolve(kind, reference, candidates, library=library)
+
+    def _resolve(self, kind: StoredKind, reference: str, candidates: list[Entry], library: bool = True) -> Entry:
+        matches = [entry for entry in candidates if reference in (entry.name, entry.label)]
+        if not matches and _is_fingerprint_prefix(reference):
+            prefix = reference.lower()
+            matches = [entry for entry in candidates if entry.short.startswith(prefix[:SHORT])]
+            if len(prefix) > SHORT:
+                matches = [entry for entry in matches if self._full_fingerprint(entry, library=library).startswith(prefix)]
         if not matches:
             matches = [entry for entry in candidates if reference in entry.name]
         if len(matches) == 1:
             return matches[0]
         name = type_name(kind)
         if not matches:
-            raise LabError(f"No {name} matches '{reference}'.", f"See them all with `uv run otter {name} list`.")
+            raise NoMatch(f"No {name} matches '{reference}'.", f"See them all with `uv run otter {name} list`.")
         labels = ", ".join(entry.label for entry in matches)
         raise LabError(f"'{reference}' matches {len(matches)} {name} files: {labels}.",
                        "Use the fingerprint instead of the name.")
+
+    def _full_fingerprint(self, entry: Entry, library: bool = True) -> str:
+        if entry.fingerprint:
+            return entry.fingerprint
+        if entry.local.is_file():
+            fingerprint = file_fingerprint(entry.local)
+            if fingerprint.startswith(entry.short):
+                return fingerprint
+        if not library:
+            return ""
+        # Small Hub files have a Git object ID, so hash their actual bytes.
+        with TemporaryDirectory() as folder, _hub(self.repo):
+            hf_hub_download(self.repo, entry.path, repo_type=DATASET, local_dir=folder)
+            return file_fingerprint(Path(folder) / entry.path)
 
     def push(self, path: str | Path, kind: StoredKind | None = None) -> tuple[Entry, bool]:
         """Add a stored file to the library. A scenario brings the files it names that the library lacks.
@@ -307,27 +317,42 @@ class Library:
             except RoadGraphError as error:
                 raise LabError(str(error)) from error
         check_file(path, kind)
-        entry = Entry.parse(kind, path.name, path.stat().st_size, file_fingerprint(path))
         store = ScenarioStore.of(path)
         files = [path]
         if kind == StoredKind.SCENARIO:
             files = store.files_of(path)
-        relative = [file.relative_to(store.root).as_posix() for file in files]
-        kept = {file.path for file in self._tree(PARTITION, recursive=True)}
-        if entry.path in kept:
-            return entry, False
-        with _hub(self.repo):
-            self.api.upload_folder(
-                repo_id=self.repo, repo_type=DATASET, folder_path=str(store.root),
-                allow_patterns=[file for file in relative if file not in kept],
-                commit_message=f"Add {type_name(kind)} {entry.label}",
-            )
-        if store.root.resolve() != RUNS.resolve():
-            for file in relative:
-                target = RUNS / file
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(store.root / file, target)
-        return entry, True
+        missing = []
+        destinations = []
+        for source in files:
+            file_kind = store.kind_of(source)
+            local = Entry.parse(file_kind, source.name, source.stat().st_size, file_fingerprint(source))
+            existing = self._existing(local)
+            if existing is None:
+                missing.append(local.path)
+            destinations.append(existing or local)
+        entry = destinations[0]
+        if missing:
+            with _hub(self.repo):
+                self.api.upload_folder(
+                    repo_id=self.repo, repo_type=DATASET, folder_path=str(store.root),
+                    allow_patterns=missing, commit_message=f"Add {type_name(kind)} {entry.label}",
+                )
+        for source, destination in zip(files, destinations):
+            if source.resolve() != destination.local.resolve() and not _has_fingerprint(
+                destination.local, destination.fingerprint, destination.short
+            ):
+                write_bytes(destination.local, source.read_bytes())
+        return entry, bool(missing)
+
+    def _existing(self, local: Entry) -> Entry | None:
+        """Find these bytes in the dataset, including under an earlier name."""
+        for remote in self.entries(local.kind):
+            if remote.short == local.short:
+                if self._full_fingerprint(remote) == local.fingerprint:
+                    return remote
+                if remote.label == local.label:
+                    raise LabError(f"{local.path} in {self.repo} has different contents.")
+        return None
 
     def unpushed(self, kind: StoredKind | str) -> list[Entry]:
         """The files of a kind under `runs/` that the library does not have."""
@@ -345,13 +370,37 @@ class Library:
         Raises:
             LabError: If no file matches, a download fails, or pyotter refuses a downloaded file.
         """
-        entry = what if isinstance(what, Entry) else self.resolve(kind_of(what), reference)
-        self._fetch(entry.path, entry.fingerprint, entry.short)
-        if entry.kind == StoredKind.SCENARIO:
-            manifest = ScenarioManifest.load(entry.local)
-            for kind, reference in manifest.references.items():
-                self._fetch(stored_path(kind, reference), reference.fingerprint, reference.short)
-        check_file(entry.local, entry.kind)
+        if isinstance(what, Entry):
+            entry = what
+        else:
+            kind = kind_of(what)
+            entry = self._resolve(kind, reference, self.entries(kind))
+        if entry.name != clean_name(entry.name) or not re.fullmatch(rf"[a-f0-9]{{{SHORT}}}", entry.short):
+            raise LabError(f"Invalid library entry: {entry.label}")
+        RUNS.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=RUNS) as folder:
+            stage = Path(folder)
+            path = self._fetch(entry.path, entry.fingerprint, entry.short, stage)
+            if entry.kind == StoredKind.SCENARIO:
+                try:
+                    manifest = ScenarioStore.of(path).read_manifest(path)
+                except RoadGraphError as error:
+                    raise LabError(str(error)) from error
+                children = []
+                parts = []
+                for kind, part in manifest.references.items():
+                    child = self._fetch_part(kind, part, stage)
+                    children.append(child)
+                    parts.append(check_file(child, kind))
+                try:
+                    validate_parts(*parts, manifest.delta_s)
+                except (ValueError, TypeError) as error:
+                    raise LabError(f"{entry.label} has incompatible parts: {error}") from error
+                for child in children:
+                    _install(child, stage)
+            else:
+                check_file(path, entry.kind)
+            _install(path, stage)
         return entry.local
 
     def catalog(self) -> ScenarioCatalog:
@@ -359,19 +408,32 @@ class Library:
         paths = [self.pull(entry) for entry in self.entries(StoredKind.SCENARIO)]
         return Driver.catalog(paths)
 
-    def _fetch(self, path_in_repo: str, fingerprint: str, short: str) -> None:
+    def _fetch_part(self, kind: StoredKind, part: FileReference, stage: Path) -> Path:
+        local = ScenarioStore(RUNS).referenced_path(kind, part)
+        if _has_fingerprint(local, part.fingerprint, part.short):
+            return local
+        # The same content may already have had a different name when it was shared.
+        candidates = [entry for entry in self.entries(kind) if entry.short == part.short]
+        for entry in sorted(candidates, key=lambda entry: entry.name != part.name):
+            if entry.name == part.name or self._full_fingerprint(entry) == part.fingerprint:
+                return self._fetch(entry.path, part.fingerprint, part.short, stage)
+        raise LabError(f"{stored_path(kind, part)} is missing from {self.repo}.")
+
+    def _fetch(self, path_in_repo: str, fingerprint: str, short: str, stage: Path) -> Path:
         local = RUNS / path_in_repo
         if _has_fingerprint(local, fingerprint, short):
-            return
+            return local
         with _hub(self.repo):
-            hf_hub_download(self.repo, path_in_repo, repo_type=DATASET, local_dir=RUNS)
-        if not _has_fingerprint(local, fingerprint, short):
-            raise LabError(f"{path_in_repo} in {self.repo} does not have the fingerprint in its name.")
+            hf_hub_download(self.repo, path_in_repo, repo_type=DATASET, local_dir=stage)
+        downloaded = stage / path_in_repo
+        if not _has_fingerprint(downloaded, fingerprint, short):
+            raise LabError(f"{path_in_repo} in {self.repo} does not match its fingerprint.")
+        return downloaded
 
-    def _tree(self, folder: str, recursive: bool) -> list:
+    def _tree(self, folder: str) -> list:
         with _hub(self.repo):
             try:
-                return list(self.api.list_repo_tree(self.repo, folder, recursive=recursive, repo_type=DATASET))
+                return list(self.api.list_repo_tree(self.repo, folder, repo_type=DATASET))
             except EntryNotFoundError:
                 return []
 
@@ -404,7 +466,6 @@ class RunLibrary:
             telemetry = DrivingScenarioTelemetry.load(path)
         except Exception as error:
             raise LabError(f"{path} is not a valid telemetry file ({error}).") from error
-        require_current_schema(telemetry.schema_version, path)
         return telemetry
 
     @classmethod
@@ -416,15 +477,16 @@ class RunLibrary:
         return target
 
     def runs(self, scenario: str = "") -> list[RunEntry]:
-        """Every run in the library, or those of the scenarios whose label starts with `scenario`."""
-        return [run for run in self._remote() if run.scenario.startswith(scenario)]
+        """Every run in the library, or those of the scenarios whose label contains `scenario`."""
+        return [run for run in self._remote() if scenario in run.scenario]
 
     def local(self, scenario: str = "") -> list[RunEntry]:
-        """The runs under `runs/`, or those of the scenarios whose label starts with `scenario`."""
+        """The runs under `runs/`, or those of the scenarios whose label contains `scenario`."""
         runs = []
-        for path in sorted((RUNS / TELEMETRY).glob(f"{scenario}*/*{TELEMETRY_SUFFIX}")):
+        for path in (RUNS / TELEMETRY).glob(f"*/*{TELEMETRY_SUFFIX}"):
             run_id = path.name.removesuffix(TELEMETRY_SUFFIX)
-            runs.append(RunEntry(path.parent.name, run_id, path.stat().st_size))
+            if scenario in path.parent.name:
+                runs.append(RunEntry(path.parent.name, run_id, path.stat().st_size))
         return sorted(runs, key=lambda run: (run.scenario, run.run_id))
 
     def resolve(self, reference: str) -> RunEntry:
@@ -433,8 +495,11 @@ class RunLibrary:
         Raises:
             LabError: If no run matches, or more than one does.
         """
-        matches = [run for run in self.local() if run.run_id.startswith(reference)
-                   or f"{run.scenario}/{run.run_id}".startswith(reference)]
+        runs = self.local()
+        matches = [run for run in runs if reference in (run.run_id, f"{run.scenario}/{run.run_id}")]
+        if not matches:
+            matches = [run for run in runs if run.run_id.startswith(reference)
+                       or f"{run.scenario}/{run.run_id}".startswith(reference)]
         if len(matches) == 1:
             return matches[0]
         if not matches:
@@ -458,10 +523,14 @@ class RunLibrary:
         Raises:
             LabError: If pyotter refuses a telemetry file, or the upload fails. The files stay where they are.
         """
+        if not files:
+            raise LabError("No run files to upload.")
+        files = [Path(path).resolve() for path in files]
         for path in files:
-            if path.name.endswith(TELEMETRY_SUFFIX):
-                self.check(path)
-        patterns = [path.relative_to(RUNS).as_posix() for path in files]
+            if path.parent.parent != (RUNS / TELEMETRY).resolve():
+                raise LabError(f"{path} is outside {RUNS / TELEMETRY}")
+            self.read_result(path)
+        patterns = [escape(path.relative_to(RUNS.resolve()).as_posix()) for path in files]
         with _hub(self.repo):
             commit = self.api.upload_folder(
                 repo_id=self.repo, repo_type=DATASET, folder_path=str(RUNS), allow_patterns=patterns,
@@ -479,25 +548,91 @@ class RunLibrary:
             LabError: If pyotter refuses the file, or its scenario is not in the library.
         """
         telemetry = self.check(path)
-        scenario = _scenario_of(telemetry, scenarios, path)
+        fingerprint = telemetry.scenario_fingerprint
+        if not fingerprint:
+            raise LabError(f"{path} does not name a stored scenario.")
+        library = Library(self.repo, self.api)
+        matches = [entry for entry in scenarios if entry.short == fingerprint[:SHORT]
+                   and library._full_fingerprint(entry) == fingerprint]
+        if len(matches) != 1:
+            raise LabError(f"Expected one library scenario with fingerprint {fingerprint}, found {len(matches)}.")
+        scenario = matches[0]
+        manifest_path = library.pull(scenario)
+        manifest = ScenarioStore.of(manifest_path).read_manifest(manifest_path)
+        if telemetry.scenario_inputs != manifest.inputs:
+            raise LabError(f"{path} does not name the inputs of {scenario.label}.")
+        evaluation = Driver.evaluate(telemetry)
         driven = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         target = self.telemetry_path(scenario.label, f"{driven}-local")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, target)
-        return [target, self.evaluate(target)]
+        content = path.read_bytes()
+        try:
+            write_bytes(target, content, replace=False)
+        except FileExistsError:
+            if file_fingerprint(target) != bytes_fingerprint(content):
+                raise LabError(f"{target} already holds another drive from the same second.",
+                               "Give the second run a distinct run ID in the scenario's telemetry folder.") from None
+        sidecar = self.evaluation_path(target)
+        evaluation.save(sidecar)
+        return [target, sidecar]
 
     def pull(self, scenario: str = "") -> list[RunEntry]:
-        """Download every run, or those of the scenarios whose label starts with `scenario`, and check each.
+        """Download every run, or those of the scenarios whose label contains `scenario`, and check each.
 
         Raises:
             LabError: If a download fails, or pyotter refuses a downloaded telemetry file.
         """
-        with _hub(self.repo):
-            snapshot_download(self.repo, repo_type=DATASET, local_dir=RUNS, allow_patterns=[f"{TELEMETRY}/{scenario}*/*"])
-        runs = self.local(scenario)
+        runs = self.runs(scenario)
+        if not runs:
+            return []
+        patterns = []
         for run in runs:
-            self.check(run.local)
+            for path in (run.local, self.evaluation_path(run.local)):
+                patterns.append(escape(path.relative_to(RUNS).as_posix()))
+        RUNS.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=RUNS) as folder:
+            stage = Path(folder)
+            with _hub(self.repo):
+                snapshot_download(self.repo, repo_type=DATASET, local_dir=stage, allow_patterns=patterns)
+            files = []
+            for run in runs:
+                path = stage / run.local.relative_to(RUNS)
+                files.append(path)
+                evaluation = self.evaluation_path(path)
+                if evaluation.exists():
+                    files.append(evaluation)
+            for path in files:
+                self.read_result(path)
+            for path in files:
+                _install(path, stage)
         return runs
+
+    @staticmethod
+    def check_evaluation(path: Path) -> DrivingSafetyEvaluation:
+        try:
+            return DrivingSafetyEvaluation.load(path)
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            raise LabError(f"{path} is not a valid evaluation ({error}).") from error
+
+    @classmethod
+    def read_result(cls, path: Path) -> DrivingScenarioTelemetry | DrivingSafetyEvaluation:
+        stored = path.parent.parent.name == "telemetry"
+        if stored and path.parent.parent.parent.name != PARTITION:
+            raise LabError(f"{path} is outside the current {PARTITION} partition.")
+        if path.name.endswith(TELEMETRY_SUFFIX):
+            record = cls.check(path)
+        elif path.name.endswith(EVALUATION_SUFFIX):
+            record = cls.check_evaluation(path)
+        else:
+            raise LabError(f"Unknown run file: {path}")
+        if stored:
+            fingerprint = record.scenario_fingerprint
+            if not isinstance(fingerprint, str) or not re.fullmatch(r"[a-f0-9]{64}", fingerprint):
+                raise LabError(f"{path} must name the stored scenario it was driven from.")
+            if not path.parent.name.endswith("." + fingerprint[:SHORT]):
+                raise LabError(f"{path} belongs to a different scenario")
+            if isinstance(record, DrivingScenarioTelemetry) and not record.scenario_inputs:
+                raise LabError(f"{path} must name its forecast, spawns and route fingerprints.")
+        return record
 
     def _tree(self) -> list:
         with _hub(self.repo):
@@ -515,31 +650,16 @@ class RunLibrary:
         return sorted(runs, key=lambda run: (run.scenario, run.run_id))
 
 
-def _scenario_of(telemetry: DrivingScenarioTelemetry, scenarios: list[Entry], path: Path) -> Entry:
-    fingerprint = telemetry.scenario_fingerprint
-    if not fingerprint:
-        raise LabError(f"{path} does not name the scenario it was driven from.",
-                       "Drive a stored scenario: telemetry records the scenario's fingerprint.")
-    for entry in scenarios:
-        if fingerprint.startswith(entry.short):
-            return entry
-    raise LabError(f"The scenario of {path} ({fingerprint[:SHORT]}) is not in the library.",
-                   "Add it first with `uv run otter scenario push SCENARIO`.")
-
-
 def _is_fingerprint_prefix(text: str) -> bool:
-    return len(text) >= SHORTEST_PREFIX and all(character in string.hexdigits for character in text)
+    return SHORTEST_PREFIX <= len(text) <= 64 and all(character in string.hexdigits for character in text)
 
 
-def _matches(entry: Entry, reference: str) -> bool:
-    if reference in (entry.name, entry.label):
-        return True
-    if not _is_fingerprint_prefix(reference):
-        return False
-    reference = reference.lower()
-    if len(reference) > SHORT and entry.fingerprint:
-        return entry.fingerprint.startswith(reference)
-    return entry.short.startswith(reference[:SHORT])
+def _install(path: Path, stage: Path) -> None:
+    """Move a checked download into the mirror. A verified cache hit is already there."""
+    if path.is_relative_to(stage):
+        target = RUNS / path.relative_to(stage)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        path.replace(target)
 
 
 def _has_fingerprint(path: Path, fingerprint: str, short: str) -> bool:

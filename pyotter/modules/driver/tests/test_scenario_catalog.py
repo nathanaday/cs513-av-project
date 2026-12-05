@@ -4,7 +4,7 @@ from pathlib import Path
 
 from pyotter import Driver, Planner, World
 from pyotter.core import RoadGraphError, WorldHazardLibrary, WorldRoadGraph
-from pyotter.core.utilities.json_file import read_json, write_json
+from pyotter.core.utilities.json_file import file_fingerprint, read_json, write_json
 from pyotter.modules.driver import ScenarioFile, ScenarioStore
 from pyotter.modules.planner import RouteMode
 
@@ -78,6 +78,7 @@ class UnknownDriver(unittest.TestCase):
             data = read_json(path)
             data["driver"]["reaction_time_s"] = 3.0
             write_json(path, data)
+            path = path.rename(path.with_name(f"{data['name']}.{file_fingerprint(path)[:12]}.json"))
             scenario = ScenarioFile.read(path)
             self.assertEqual(scenario.unknown_driver_fields, ("reaction_time_s",))
             self.assertEqual((scenario.name, scenario.stem), ("town10-hotspot-seed7-risk-aware", "town10-hotspot"))

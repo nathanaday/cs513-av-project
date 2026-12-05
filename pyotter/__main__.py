@@ -17,6 +17,7 @@ from .core.utilities.config import CONFIG
 from .modules.driver.driver import Driver
 from .modules.driver.models.driving_safety_evaluation import DrivingSafetyEvaluation
 from .modules.driver.models.driving_scenario_telemetry import DrivingScenarioTelemetry
+from .modules.driver.models.scenario_manifest import SHORT
 from .modules.driver.scenario_store import ScenarioStore
 
 
@@ -32,8 +33,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "wait":
         return _wait(args)
     if args.command in ("drive", "video"):
-        if args.output and len(args.scenarios) > 1 and args.output.suffix:
+        if args.output and len(args.scenarios) > 1 and args.output.suffix and not args.output.is_dir():
             parser.error("with several scenarios, --output must be a folder")
+        targets = [_telemetry_path(path, args.output) for path in args.scenarios]
+        if len(set(targets)) != len(targets):
+            parser.error("these scenarios share an output filename; drive each with its own --output")
     if args.command == "drive":
         return _drive(args)
     if args.command == "video":
@@ -96,14 +100,18 @@ def _add_server_options(parser: argparse.ArgumentParser, timeout_s: float) -> No
 
 def _beside(path: Path, suffix: str) -> Path:
     """A file beside another, named after it: `run.json.gz` gives `run-telemetry.json.gz`."""
-    stem = path.name.split(".")[0]
+    stem = path.name.removesuffix(".gz").removesuffix(".json").removesuffix("-telemetry")
     return path.with_name(f"{stem}{suffix}")
 
 
 def _telemetry_path(scenario: Path, output: Path | None) -> Path:
     """Where a scenario's telemetry goes: beside it, or at or in `--output`."""
-    path = _beside(scenario, "-telemetry.json.gz")
-    if output and output.suffix:
+    stem = scenario.name.removesuffix(".gz").removesuffix(".json")
+    name, _, short = stem.rpartition(".")
+    if name and len(short) == SHORT and all(c in "0123456789abcdef" for c in short):
+        stem = name
+    path = scenario.with_name(f"{stem}-telemetry.json.gz")
+    if output and output.suffix and not output.is_dir():
         return output
     if output:
         return output / path.name
@@ -112,8 +120,7 @@ def _telemetry_path(scenario: Path, output: Path | None) -> Path:
 
 def _recording_folder(telemetry: Path) -> Path:
     """The hood camera's frames folder beside a telemetry file: `run-telemetry.json.gz` gives `run-hood/`."""
-    stem = telemetry.name.split(".")[0].removesuffix("-telemetry")
-    return telemetry.with_name(f"{stem}-hood")
+    return _beside(telemetry, "-hood")
 
 
 def _wait(args: argparse.Namespace) -> int:

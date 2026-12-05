@@ -8,6 +8,7 @@ from unittest import mock
 
 from pyotter import Driver, Planner, World
 from pyotter.core import WorldHazardLibrary, WorldRoadGraph
+from pyotter.core.utilities.config import CONFIG
 from pyotter.modules.driver import ScenarioStore, StoredKind
 
 from rich.console import Console
@@ -19,6 +20,13 @@ from otterlab.settings import REPO, SETTINGS
 from pyotter.modules.driver.tests.test_driver import telemetry
 
 SCENARIO = StoredKind.SCENARIO
+
+
+def stored_telemetry(samples=3):
+    record = telemetry(samples=samples)
+    record.scenario_fingerprint = "abc123abc123" + "0" * 52
+    record.scenario_inputs = {"forecast": "1" * 64, "spawns": "2" * 64, "route": "3" * 64}
+    return record
 
 
 def scenario_file(folder: Path, name: str, seed: int = 5) -> Path:
@@ -139,7 +147,7 @@ class Scenarios(Lab):
 
     def test_a_scenario_of_another_schema_version_is_refused(self):
         path = scenario_file(self.folder, "town10-naive")
-        with mock.patch.object(library.CONFIG, "schema_version", library.CONFIG.schema_version + 1):
+        with mock.patch.object(CONFIG, "schema_version", CONFIG.schema_version + 1):
             with self.assertRaises(LabError) as raised:
                 self.library.push(path)
         self.assertIn("schema version", str(raised.exception))
@@ -228,7 +236,7 @@ class Results(Lab):
         first = results.telemetry_path("town10.abc123abc123", "20261122T000000Z-1")
         second = results.telemetry_path("town10.abc123abc123", "20261122T000000Z-2")
         for path in (first, second):
-            telemetry(samples=3).save(path)
+            stored_telemetry().save(path)
         address = results.upload([first], "one")
         self.assertIn("team/library", address)
         self.assertEqual(list(self.hub.files), [f"{library.PARTITION}/telemetry/town10.abc123abc123/{first.name}"])

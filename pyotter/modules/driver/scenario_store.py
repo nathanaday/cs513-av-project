@@ -9,16 +9,22 @@ share a roll or a route share its file.
 
 from __future__ import annotations
 
+import gzip
+import json
+import os
 import re
+import zlib
+from contextlib import contextmanager
 from pathlib import Path
 
 from ...core.models.world_road_graph import RoadGraphError, WorldRoadGraph
 from ...core.utilities.config import CONFIG
-from ...core.utilities.json_file import bytes_fingerprint, file_fingerprint, json_bytes, read_json
+from ...core.utilities.json_file import bytes_fingerprint, file_fingerprint, json_bytes, write_bytes
 from ..planner.models.planner_computed_waypoints import PlannerComputedWaypoints
 from ..world.models.world_hazard_spawns import WorldHazardSpawns
 from .models.driver_model import DriverModel
-from .models.driving_scenario import DrivingScenario
+from .models.driving_scenario import DrivingScenario, validate_parts
+from .models.scenario_file import ScenarioFile
 from .models.scenario_manifest import SHORT, FileReference, ScenarioManifest, StoredKind
 
 PARTITION = f"v{CONFIG.schema_version}"
@@ -44,6 +50,28 @@ def stored_path(kind: StoredKind, reference: FileReference) -> str:
     return f"{PARTITION}/{kind.value}/{reference.label}{suffix_of(kind)}"
 
 
+@contextmanager
+def _write_lock(folder: Path):
+    """Serialize the lookup and first write so concurrent builders agree on one name."""
+    folder.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        import msvcrt
+
+        with (folder / ".write.lock").open("a+b") as lock:
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            yield
+    else:
+        import fcntl
+
+        fd = os.open(folder, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(fd)
+
+
 class ScenarioStore:
     """The stored files under one root folder."""
 
@@ -59,8 +87,8 @@ class ScenarioStore:
         """
         path = Path(path)
         kinds = {kind.value: kind for kind in StoredKind}
-        if path.parent.name not in kinds or not path.parent.parent.name.startswith("v"):
-            raise RoadGraphError(f"{path} is not in a scenario store: it must be kept as ROOT/vN/KIND/FILE")
+        if path.parent.name not in kinds or path.parent.parent.name != PARTITION:
+            raise RoadGraphError(f"{path} is not in a scenario store: expected ROOT/{PARTITION}/KIND/FILE")
         return kinds[path.parent.name]
 
     @classmethod
@@ -79,6 +107,7 @@ class ScenarioStore:
 
     def save_forecast(self, graph: WorldRoadGraph, name: str) -> FileReference:
         """Keep a road graph with its forecast."""
+        graph.validate()
         return self._save(StoredKind.FORECAST, name, graph.to_dict())
 
     def save_spawns(self, spawns: WorldHazardSpawns, name: str) -> FileReference:
@@ -94,12 +123,12 @@ class ScenarioStore:
         """Keep a scenario: its forecast, roll and route each in a file, and a manifest that names them.
 
         A file whose bytes are already kept is not written again, and keeps the
-        name it was first kept under. Each part's name defaults to the scenario's. The scenario's fingerprint and inputs are set to those
-        of the files.
+        name it was first kept under. Each part's name defaults to the scenario's.
 
         Returns:
             The manifest's path.
         """
+        scenario.validate()
         name = scenario.name or "scenario"
         forecast = self.save_forecast(scenario.graph, forecast_name or name)
         spawns = self.save_spawns(scenario.spawns, spawns_name or name)
@@ -108,7 +137,7 @@ class ScenarioStore:
                                     scenario.schema_version)
         reference = self._save(StoredKind.SCENARIO, name, manifest.to_dict())
         scenario.fingerprint = reference.fingerprint
-        scenario.inputs = _inputs(manifest)
+        scenario.inputs = manifest.inputs
         return self.path(StoredKind.SCENARIO, reference)
 
     def load(self, path: str | Path) -> DrivingScenario:
@@ -119,19 +148,14 @@ class ScenarioStore:
                 the manifest names, or the driver has a field this version of
                 pyotter does not know.
         """
-        manifest = ScenarioManifest.load(path)
-        graph, spawns, route = self.parts(manifest)
+        view = self.view(path)
+        manifest = view.manifest
         scenario = DrivingScenario(
-            graph=graph,
-            spawns=spawns,
-            route=route,
-            driver=DriverModel.from_dict(manifest.driver),
-            name=manifest.name,
-            delta_s=manifest.delta_s,
-            schema_version=manifest.schema_version,
+            graph=view.graph, spawns=view.spawns, route=view.route, driver=DriverModel.from_dict(view.driver),
+            name=view.name, delta_s=manifest.delta_s, schema_version=manifest.schema_version,
         )
-        scenario.fingerprint = file_fingerprint(path)
-        scenario.inputs = _inputs(manifest)
+        scenario.fingerprint = view.fingerprint
+        scenario.inputs = manifest.inputs
         return scenario
 
     def parts(self, manifest: ScenarioManifest) -> tuple[WorldRoadGraph, WorldHazardSpawns, PlannerComputedWaypoints]:
@@ -140,15 +164,38 @@ class ScenarioStore:
         Raises:
             RoadGraphError: If a part is missing or does not have the fingerprint the manifest names.
         """
-        graph = WorldRoadGraph.from_dict(self._read(StoredKind.FORECAST, manifest.forecast))
-        spawns = WorldHazardSpawns.from_dict(self._read(StoredKind.SPAWNS, manifest.spawns))
-        route = PlannerComputedWaypoints.from_dict(self._read(StoredKind.ROUTE, manifest.route))
+        graph, spawns, route = (self._read(self.referenced_path(kind, ref), kind, ref.fingerprint)[0]
+                                for kind, ref in manifest.references.items())
+        try:
+            validate_parts(graph, spawns, route, manifest.delta_s)
+        except TypeError as error:
+            raise RoadGraphError(f"malformed scenario parts: {error}") from error
         return graph, spawns, route
+
+    def referenced_path(self, kind: StoredKind, reference: FileReference) -> Path:
+        """Locate a part even if another store first saved its bytes under a different name."""
+        path = self.path(kind, reference)
+        if not path.exists() or file_fingerprint(path) != reference.fingerprint:
+            kept = self._find(kind, reference.fingerprint)
+            if kept:
+                return self.path(kind, kept)
+        return path
+
+    def read_manifest(self, path: str | Path) -> ScenarioManifest:
+        """Verify the manifest itself before resolving its references."""
+        return self._read(Path(path), StoredKind.SCENARIO)[0]
+
+    def view(self, path: str | Path) -> ScenarioFile:
+        """Read the manifest and its three verified parts once, keeping the driver as stored."""
+        path = Path(path)
+        manifest, fingerprint = self._read(path, StoredKind.SCENARIO)
+        graph, spawns, route = self.parts(manifest)
+        return ScenarioFile(path, manifest.name, fingerprint, manifest, graph, spawns, route, manifest.driver)
 
     def files_of(self, path: str | Path) -> list[Path]:
         """A manifest and the files it names."""
-        manifest = ScenarioManifest.load(path)
-        parts = [self.path(kind, reference) for kind, reference in manifest.references.items()]
+        manifest = self.read_manifest(path)
+        parts = [self.referenced_path(kind, reference) for kind, reference in manifest.references.items()]
         return [Path(path)] + parts
 
     def scenarios(self) -> list[Path]:
@@ -174,68 +221,59 @@ class ScenarioStore:
         """
         path = Path(path)
         kind = self.kind_of(path)
-        short = path.name.removesuffix(suffix_of(kind)).rpartition(".")[2]
-        if len(short) != SHORT or not file_fingerprint(path).startswith(short):
-            raise RoadGraphError(f"{path} does not have the fingerprint in its name")
-        try:
-            data = read_json(path)
-        except (OSError, ValueError) as error:
-            raise RoadGraphError(f"{path} is not a JSON file pyotter wrote ({error})") from None
-        if data.get("schema_version") != CONFIG.schema_version:
-            raise RoadGraphError(
-                f"{path} has schema version {data.get('schema_version')}, and this pyotter reads "
-                f"version {CONFIG.schema_version}"
-            )
-        try:
-            return self._entity(kind, data)
-        except (KeyError, TypeError, ValueError) as error:
-            raise RoadGraphError(f"{path} is malformed ({error})") from None
+        if kind == StoredKind.SCENARIO:
+            return self.view(path).manifest
+        return self._read(path, kind)[0]
 
-    def _entity(self, kind: StoredKind, data: dict):
-        if kind == StoredKind.FORECAST:
-            return WorldRoadGraph.from_dict(data)
-        if kind == StoredKind.SPAWNS:
-            return WorldHazardSpawns.from_dict(data)
-        if kind == StoredKind.ROUTE:
-            return PlannerComputedWaypoints.from_dict(data)
-        manifest = ScenarioManifest.from_dict(data)
-        self.parts(manifest)
-        return manifest
+    def _read(self, path: Path, kind: StoredKind, expected: str = ""):
+        if path.parent.resolve() != (self.root / PARTITION / kind.value).resolve():
+            raise RoadGraphError(f"{path} is outside this store's {kind.value} folder")
+        suffix = suffix_of(kind)
+        name, _, short = path.name.removesuffix(suffix).rpartition(".")
+        if not path.name.endswith(suffix) or not name or name != clean_name(name) or len(short) != SHORT:
+            raise RoadGraphError(f"{path} must be named NAME.SHORT{suffix}")
+        try:
+            content = path.read_bytes()
+            fingerprint = bytes_fingerprint(content)
+            if not fingerprint.startswith(short) or (expected and fingerprint != expected):
+                raise RoadGraphError(f"{path} does not match its fingerprint")
+            data = json.loads(gzip.decompress(content) if suffix.endswith(".gz") else content)
+            if not isinstance(data, dict):
+                raise RoadGraphError(f"{path} must contain a JSON object")
+            if data.get("schema_version") != CONFIG.schema_version:
+                raise RoadGraphError(f"{path} has schema version {data.get('schema_version')}, "
+                                     f"expected {CONFIG.schema_version}")
+            models = {StoredKind.FORECAST: WorldRoadGraph, StoredKind.ROUTE: PlannerComputedWaypoints,
+                      StoredKind.SPAWNS: WorldHazardSpawns, StoredKind.SCENARIO: ScenarioManifest}
+            return models[kind].from_dict(data), fingerprint
+        except FileNotFoundError:
+            raise RoadGraphError(f"{path} is missing") from None
+        except RoadGraphError:
+            raise
+        except (OSError, EOFError, zlib.error, AttributeError, KeyError, TypeError, ValueError, IndexError) as error:
+            raise RoadGraphError(f"{path} is malformed ({error})") from error
 
     def _save(self, kind: StoredKind, name: str, data: dict) -> FileReference:
+        if data.get("schema_version") != CONFIG.schema_version:
+            raise RoadGraphError(f"cannot store schema version {data.get('schema_version')} in {PARTITION}")
         content = json_bytes(data, suffix_of(kind).endswith(".gz"))
         fingerprint = bytes_fingerprint(content)
-        kept = self._find(kind, fingerprint)
-        if kept is not None:
-            return kept
         reference = FileReference(clean_name(name), fingerprint)
         path = self.path(kind, reference)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
+        with _write_lock(path.parent):
+            kept = self._find(kind, fingerprint)
+            if kept is not None:
+                return kept
+            if path.exists() and file_fingerprint(path).startswith(reference.short):
+                raise RoadGraphError(f"{path} already names different bytes with the same short fingerprint")
+            write_bytes(path, content)
         return reference
 
     def _find(self, kind: StoredKind, fingerprint: str) -> FileReference | None:
         """The file of this kind already kept with these bytes, under whatever name."""
-        reference = FileReference("", fingerprint)
         folder = self.root / PARTITION / kind.value
-        for path in folder.glob(f"*.{reference.short}{suffix_of(kind)}"):
+        for path in sorted(folder.glob(f"*.{fingerprint[:SHORT]}{suffix_of(kind)}")):
             if file_fingerprint(path) == fingerprint:
                 name = path.name.removesuffix(suffix_of(kind)).rpartition(".")[0]
                 return FileReference(name, fingerprint)
         return None
-
-    def _read(self, kind: StoredKind, reference: FileReference) -> dict:
-        path = self.path(kind, reference)
-        if not path.is_file():
-            raise RoadGraphError(f"{path} is missing; the scenario names it")
-        if file_fingerprint(path) != reference.fingerprint:
-            raise RoadGraphError(f"{path} does not have the fingerprint the scenario names")
-        return read_json(path)
-
-
-def _inputs(manifest: ScenarioManifest) -> dict[str, str]:
-    return {
-        "forecast": manifest.forecast.fingerprint,
-        "spawns": manifest.spawns.fingerprint,
-        "route": manifest.route.fingerprint,
-    }

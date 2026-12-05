@@ -47,4 +47,4 @@ path = library.pull("forecast", "heavy-rain")
 
 ## The File
 
-`runs/v1/forecasts/town10-FORECAST.SHORT.json.gz` holds the whole road graph with the chances stored on its lanes. It is the largest file type, about 100 KB, and the one every other type is made from.
+`runs/v1/forecasts/town10-FORECAST.SHORT.json.gz` holds the whole road graph with the chances stored on its lanes. The bundled Town10 forecast occupies about 100 KB compressed.

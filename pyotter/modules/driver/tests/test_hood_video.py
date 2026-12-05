@@ -178,6 +178,13 @@ class CommandLine(unittest.TestCase):
         named = cli._telemetry_path(Path("runs/town10.json.gz"), Path("out/first.json.gz"))
         self.assertEqual(cli._recording_folder(named), Path("out/first-hood"))
 
+    def test_dotted_names_keep_their_recording_and_evaluation_paths(self):
+        path = Path("runs/v1/scenarios/town.trip.0123456789ab.json")
+        output = cli._telemetry_path(path, Path("out"))
+        self.assertEqual(output, Path("out/town.trip-telemetry.json.gz"))
+        self.assertEqual(cli._recording_folder(output), Path("out/town.trip-hood"))
+        self.assertEqual(cli._beside(output, "-evaluation.json"), Path("out/town.trip-evaluation.json"))
+
     @unittest.skipUnless(FFMPEG and FFPROBE, "needs ffmpeg and ffprobe")
     def test_video_takes_the_drives_arguments_and_its_tick(self):
         with tempfile.TemporaryDirectory() as tmp:

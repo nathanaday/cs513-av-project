@@ -79,7 +79,8 @@ def forecast_graph(forecast: str) -> WorldRoadGraph:
 
 def roll(graph: WorldRoadGraph, seed: int, duration_s: float | None = None) -> WorldHazardSpawns:
     """The hazards of one run of a forecast, for the duration in `otter.yaml` unless another is given."""
-    duration_s = duration_s or SETTINGS.build.duration_s
+    if duration_s is None:
+        duration_s = SETTINGS.build.duration_s
     return World.roll_hazards(graph, WorldHazardLibrary(), seed=seed, duration_s=duration_s)
 
 
@@ -133,25 +134,19 @@ def build(forecasts: list[str], seeds: list[int], output: Path | None = None,
     require_forecasts(forecasts)
     if len(set(seeds)) != len(seeds):
         raise LabError("A seed was given twice.")
+    store = ScenarioStore(output or settings.RUNS)
     built = []
     for forecast in forecasts:
+        graph = forecast_graph(forecast)
+        stem = forecast_name(forecast)
+        routes = [plan(graph, mode) for mode in (modes or list(RouteMode))]
         for seed in seeds:
-            built += _build_one(forecast, seed, output or settings.RUNS, modes or list(RouteMode))
-    return built
-
-
-def _build_one(forecast: str, seed: int, output: Path, modes: list[RouteMode]) -> list[Built]:
-    """The scenarios of one forecast and seed, sharing one roll of the hazards."""
-    store = ScenarioStore(output)
-    graph = forecast_graph(forecast)
-    spawns = roll(graph, seed)
-    stem = forecast_name(forecast)
-    built = []
-    for mode in modes:
-        route = plan(graph, mode)
-        scenario = Driver.scenario(graph, spawns, route, name=f"{stem}-seed{seed}-{mode.value}")
-        path = store.save(scenario, forecast_name=stem, spawns_name=f"{stem}-seed{seed}",
-                          route_name=f"{stem}-{mode.value}")
-        built.append(Built(path, forecast, seed, mode, route.estimated_time_s, len(spawns.events),
-                           scenario.fingerprint))
+            spawns = roll(graph, seed)
+            roll_name = f"{stem}-seed{seed}"
+            for route in routes:
+                mode = route.mode
+                scenario = Driver.scenario(graph, spawns, route, name=f"{roll_name}-{mode.value}")
+                path = store.save(scenario, forecast_name=stem, spawns_name=roll_name, route_name=f"{stem}-{mode.value}")
+                built.append(Built(path, forecast, seed, mode, route.estimated_time_s, len(spawns.events),
+                                   scenario.fingerprint))
     return built

@@ -8,16 +8,17 @@
 from __future__ import annotations
 
 import argparse
+import string
 from pathlib import Path
 
 from pyotter import Driver, World
-from pyotter.modules.driver import ScenarioFile, StoredKind
+from pyotter.modules.driver import StoredKind
 from pyotter.modules.driver.scenario_store import PARTITION
 from pyotter.modules.planner import RouteMode
 
 from . import build, report
 from .console import NOTE, OK, LabError, console, next_steps, plural, size_text, table
-from .library import TELEMETRY, TELEMETRY_SUFFIX, TYPES, Entry, Library, RunLibrary, check_file, type_name, web_address
+from .library import SHORT, TELEMETRY, TELEMETRY_SUFFIX, TYPES, Entry, Library, NoMatch, RunLibrary, check_file, read, type_name, web_address
 from .settings import RUNS, SETTINGS, relative
 
 # What each kind of file holds, in the order the data flows.
@@ -177,7 +178,7 @@ def _list(args) -> int:
 def _show(args) -> int:
     kind = args.kind
     path = _path_of(args.library, kind, args.reference)
-    content = check_file(path, kind)
+    content = read(path, kind)
     if kind == StoredKind.FORECAST:
         console.print(report.forecast_facts(content))
     elif kind == StoredKind.SPAWNS:
@@ -185,7 +186,7 @@ def _show(args) -> int:
     elif kind == StoredKind.ROUTE:
         console.print(report.route_facts(content, _forecast_named(args.library, content.forecast_hash)))
     else:
-        console.print(report.scenario_facts(ScenarioFile.read(path)))
+        console.print(report.scenario_facts(content))
     console.print(f"  [dim]file[/dim]  {relative(path)}")
     return 0
 
@@ -211,8 +212,7 @@ def _push(args) -> int:
 
 def _pull(args) -> int:
     for reference in args.references:
-        entry = args.library.resolve(args.kind, reference)
-        console.print(f"{OK} {relative(args.library.pull(entry))}")
+        console.print(f"{OK} {relative(args.library.pull(args.kind, reference))}")
     return 0
 
 
@@ -231,12 +231,8 @@ def _path_of(library: Library, kind: StoredKind, reference: str) -> Path:
         return path
     try:
         return library.resolve(kind, reference, library=False).local
-    except LabError:
-        entry = library.resolve(kind, reference)
-    if not entry.local.is_file():
-        console.print(f"{NOTE} Pulling {entry.label} from the library.")
-        library.pull(entry)
-    return entry.local
+    except NoMatch:
+        return library.pull(kind, reference)
 
 
 def _local_path(library: Library, kind: StoredKind, reference: str) -> Path:
@@ -254,7 +250,7 @@ def _mark(present: bool) -> str:
 # run
 
 def _run_list(args) -> int:
-    scenario = _scenario_label(args.library, args.scenario)
+    scenario = _run_filter(args)
     here = {(run.scenario, run.run_id): run for run in args.runs.local(scenario)}
     remote = {} if args.here else {(run.scenario, run.run_id): run for run in args.runs.runs(scenario)}
     keys = sorted(set(here) | set(remote))
@@ -275,7 +271,7 @@ def _run_list(args) -> int:
 
 def _run_show(args) -> int:
     run = args.runs.resolve(args.reference)
-    telemetry = args.runs.check(run.local)
+    telemetry = args.runs.read_result(run.local)
     console.print(report.run_facts(telemetry, Driver.evaluate(telemetry)))
     console.print(f"  [dim]file[/dim]  {relative(run.local)}")
     return 0
@@ -303,7 +299,7 @@ def _run_push(args) -> int:
 
 
 def _run_pull(args) -> int:
-    scenario = _scenario_label(args.library, args.scenario)
+    scenario = _run_filter(args)
     pulled = args.runs.pull(scenario)
     console.print(f"{OK} {plural(len(pulled), 'run')} in {relative(RUNS / TELEMETRY)}/")
     next_steps([("Look", "uv run otter run list --here"),
@@ -311,16 +307,9 @@ def _run_pull(args) -> int:
     return 0
 
 
-def _scenario_label(library: Library, reference: str) -> str:
-    """The label of the scenario a reference means.
-
-    A reference that matches no single scenario is kept as it is, so that the
-    start of a label, such as a name without its driver, covers every scenario
-    that starts with it.
-    """
-    if not reference:
-        return ""
-    try:
-        return library.resolve(StoredKind.SCENARIO, reference).label
-    except LabError:
-        return reference
+def _run_filter(args) -> str:
+    """Run folders carry only the short fingerprint. Resolve a longer digest against the manifests."""
+    reference = args.scenario
+    if SHORT < len(reference) <= 64 and all(c in string.hexdigits for c in reference):
+        return args.library.resolve(StoredKind.SCENARIO, reference, library=not getattr(args, "here", False)).label
+    return reference

@@ -9,26 +9,12 @@ On a Discovery login node, from this folder:
 ```bash
 uv sync
 uv run carla-server                         # queues a GPU job, returns when CARLA answers
-uv run otter-drive town10-seed1227-naive    # queues the drive, prints its job id
+uv run otter scenario make heavy-rain --seed 1 --mode naive
+uv run otter-drive heavy-rain-seed1-naive   # queues the drive and prints its job ID
 tail -f logs/JOB.log
 ```
 
 When the drive ends, its telemetry and evaluation are in `runs/v1/telemetry/` and in the library. Nothing else needs to be installed, copied, or downloaded by hand.
-
-```
-$ uv run otter-drive town10-seed1227-naive runs/v1/scenarios/town10-seed1227-risk-aware.8be52dc548aa.json
-✓ Added town10-seed1227-risk-aware.8be52dc548aa to the scenario library.
-✓ Queued 2 on the CARLA server (job 4101). They run one at a time.
-
-job    scenario                     fingerprint
-4102   town10-seed1227-naive        f6d948589e74
-4103   town10-seed1227-risk-aware   8be52dc548aa
-
-  Watch    tail -f logs/4102.log
-  Queue    squeue --me
-  Results  runs/v1/telemetry/town10-seed1227-naive.f6d948589e74/
-  Library  https://huggingface.co/datasets/otter-usc/otter-library
-```
 
 `SCENARIO` is a name from the library, the first characters of a fingerprint, or the manifest of a stored scenario. A manifest is added to the library, with the files it names, before it is driven.
 
@@ -57,7 +43,7 @@ Ctrl-C during the wait stops the watching and leaves the job in the queue. One s
 
 ## Schema Versions
 
-The library is partitioned by pyotter's schema version (`schema_version` in `pyotter/config.yaml`, 1 today). Every path in a dataset starts with `vN/`, and the local `runs/` folder has the same layout. The commands read and write only the partition of the checkout they run from, and they refuse a file whose own `schema_version` differs. When the schema changes, version 2 files go to `v2/` and the `v1/` files stay as they are. The paths below show `v1`.
+The library is partitioned by pyotter's schema version (`schema_version` in `pyotter/config.yaml`, 1 today). Every library data path starts with `vN/`, and the local `runs/` folder has the same layout. The commands read and write only the partition of the checkout they run from, and they refuse a file whose own `schema_version` differs. When the schema changes, version 2 files go to `v2/` and the `v1/` files stay as they are. The paths below show `v1`.
 
 ## The Library
 

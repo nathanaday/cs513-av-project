@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ....core.models.world_road_graph import WorldRoadGraph
-from ....core.utilities.json_file import file_fingerprint
 from ...planner.models.planner_computed_waypoints import PlannerComputedWaypoints
 from ...world.models.world_hazard_spawns import EventSpawn, WorldHazardSpawns
 from .driver_model import DriverModel
@@ -54,19 +53,7 @@ class ScenarioFile:
         """
         from ..scenario_store import ScenarioStore
 
-        path = Path(path)
-        manifest = ScenarioManifest.load(path)
-        graph, spawns, route = ScenarioStore.of(path).parts(manifest)
-        return cls(
-            path=path,
-            name=manifest.name,
-            fingerprint=file_fingerprint(path),
-            manifest=manifest,
-            graph=graph,
-            spawns=spawns,
-            route=route,
-            driver=manifest.driver,
-        )
+        return ScenarioStore.of(path).view(path)
 
     @property
     def unknown_driver_fields(self) -> tuple[str, ...]:

@@ -1,13 +1,16 @@
+from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock
 
 from pyotter import Driver, Planner, World
 from pyotter.core import DrivingSafetyReq, RoadGraphError
 from pyotter.core.utilities.config import CONFIG
 from pyotter.core import WorldRoadGraph
 from pyotter.core.utilities.json_file import file_fingerprint, read_json, write_json
-from pyotter.modules.driver import DriverModel, ScenarioManifest, ScenarioStore, StoredKind
+from pyotter.modules.driver import DriverModel, DrivingScenarioTelemetry, ScenarioFile, ScenarioManifest, ScenarioStore, StoredKind
+from pyotter.modules.driver.carla_runner import _ScenarioRun
 from pyotter.modules.planner import PlannerComputedWaypoints
 from pyotter.modules.world import WorldHazardSpawns
 from pyotter.modules.driver.tests.test_driver import world
@@ -97,6 +100,60 @@ class ReadFile(Store):
             self.store.read_file(route)
         renamed = route.with_name(f"other.{file_fingerprint(route)[:12]}.json.gz")
         route.rename(renamed)
+        with self.assertRaisesRegex(RoadGraphError, "schema version"):
+            self.store.read_file(renamed)
+
+    def test_every_scenario_reader_checks_the_manifest_it_uses(self):
+        path = self.store.save(self.scenario())
+        data = read_json(path)
+        data["name"] = "changed"
+        write_json(path, data)
+        for reader in (self.store.read_file, self.store.load, ScenarioManifest.load, ScenarioFile.read):
+            with self.subTest(reader=reader), self.assertRaisesRegex(RoadGraphError, "fingerprint"):
+                reader(path)
+
+    def test_valid_bytes_in_another_partition_or_store_are_refused(self):
+        path = self.store.save(self.scenario())
+        with self.assertRaises(RoadGraphError):
+            ScenarioStore(self.root / "elsewhere").read_file(path)
+        misplaced = self.store.root / "v99" / "scenarios" / path.name
+        misplaced.parent.mkdir(parents=True)
+        path.rename(misplaced)
+        with self.assertRaises(RoadGraphError):
+            ScenarioStore.of(misplaced)
+
+    def test_telemetry_names_the_manifest_and_each_input_the_runner_loaded(self):
+        path = self.store.save(self.scenario())
+        scenario = self.store.load(path)
+        run = _ScenarioRun(MagicMock(), MagicMock(), MagicMock(), scenario, {}, print)
+        output = self.root / "drive-telemetry.json.gz"
+        run.telemetry.save(output)
+        telemetry = DrivingScenarioTelemetry.load(output)
+        manifest, forecast, spawns, route = self.store.files_of(path)
+        self.assertEqual(telemetry.scenario_fingerprint, file_fingerprint(manifest))
+        self.assertEqual(telemetry.scenario_inputs, {
+            "forecast": file_fingerprint(forecast), "spawns": file_fingerprint(spawns), "route": file_fingerprint(route),
+        })
+
+    def test_concurrent_saves_under_different_names_keep_one_copy(self):
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            refs = list(pool.map(lambda name: self.store.save_route(self.route, name), ["a", "b", "c", "d"]))
+        self.assertEqual(len(set(refs)), 1)
+        self.assertEqual(len(self.store.files(StoredKind.ROUTE)), 1)
+
+    def test_matching_hash_does_not_hide_a_wrong_version_in_a_referenced_part(self):
+        path = self.store.save(self.scenario())
+        manifest = read_json(path)
+        (route,) = self.store.files(StoredKind.ROUTE)
+        data = read_json(route)
+        data["schema_version"] += 1
+        write_json(route, data)
+        fingerprint = file_fingerprint(route)
+        name = manifest["route"]["name"]
+        route.rename(route.with_name(f"{name}.{fingerprint[:12]}.json.gz"))
+        manifest["route"]["fingerprint"] = fingerprint
+        write_json(path, manifest)
+        renamed = path.rename(path.with_name(f"demo.{file_fingerprint(path)[:12]}.json"))
         with self.assertRaisesRegex(RoadGraphError, "schema version"):
             self.store.read_file(renamed)
 

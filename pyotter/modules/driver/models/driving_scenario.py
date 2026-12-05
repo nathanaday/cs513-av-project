@@ -59,20 +59,26 @@ class DrivingScenario:
         Raises:
             RoadGraphError: On the first problem found.
         """
-        graph = self.graph
-        if self.spawns.graph_id != graph.graph_id or self.spawns.probabilities_hash != graph.forecast_hash():
-            raise RoadGraphError("the spawns were rolled from a different map or a different forecast")
-        if self.route.graph_id != graph.graph_id:
-            raise RoadGraphError("the route was planned on a different map")
-        if not self.route.steps:
-            raise RoadGraphError("the route is empty")
-        for step in self.route.steps:
-            graph.get_segment(step.segment_id)
-        longest_tick_s = CONFIG.driver.longest_tick_s
-        if not 0.0 < self.delta_s <= longest_tick_s:
-            raise RoadGraphError(f"the tick must be above 0 and at most {longest_tick_s:g} s")
-        if self.route.estimated_time_s > self.duration_s:
-            raise RoadGraphError(
-                f"the route needs about {self.route.estimated_time_s:.0f} s but the hazards were "
-                f"rolled for {self.duration_s:g} s; roll a longer run"
-            )
+        validate_parts(self.graph, self.spawns, self.route, self.delta_s)
+
+
+def validate_parts(graph: WorldRoadGraph, spawns: WorldHazardSpawns, route: PlannerComputedWaypoints,
+                   delta_s: float) -> None:
+    """Check that a manifest describes one consistent trip, independently of its driver."""
+    forecast_hash = graph.forecast_hash()
+    if spawns.graph_id != graph.graph_id or spawns.probabilities_hash != forecast_hash:
+        raise RoadGraphError("the spawns were rolled from a different map or a different forecast")
+    if route.graph_id != graph.graph_id or route.forecast_hash != forecast_hash:
+        raise RoadGraphError("the route was planned on a different map or a different forecast")
+    if not route.steps:
+        raise RoadGraphError("the route is empty")
+    for step in route.steps:
+        graph.get_segment(step.segment_id)
+    longest_tick_s = CONFIG.driver.longest_tick_s
+    if not 0.0 < delta_s <= longest_tick_s:
+        raise RoadGraphError(f"the tick must be above 0 and at most {longest_tick_s:g} s")
+    if route.estimated_time_s > spawns.duration_s:
+        raise RoadGraphError(
+            f"the route needs about {route.estimated_time_s:.0f} s but the hazards were "
+            f"rolled for {spawns.duration_s:g} s; roll a longer run"
+        )

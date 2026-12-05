@@ -11,7 +11,7 @@ from pyotter.modules.driver import DrivingSafetyEvaluation, DrivingScenarioTelem
 from pyotter.modules.planner import RouteMode
 
 from .console import table
-from .library import RunEntry
+from .library import RunEntry, RunLibrary
 
 DRIVER_ORDER = [RouteMode.NAIVE.value, RouteMode.CAUTIOUS.value, RouteMode.RISK_AWARE.value]
 
@@ -26,7 +26,7 @@ class EvaluatedRun:
 
     @classmethod
     def load(cls, entry: RunEntry) -> EvaluatedRun:
-        telemetry = DrivingScenarioTelemetry.load(entry.local)
+        telemetry = RunLibrary.read_result(entry.local)
         return cls(entry, telemetry, Driver.evaluate(telemetry))
 
     @property

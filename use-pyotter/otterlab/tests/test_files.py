@@ -2,6 +2,7 @@
 
 import fnmatch
 import io
+import os
 from pathlib import Path
 from unittest import mock
 
@@ -9,7 +10,7 @@ from rich.console import Console
 
 from pyotter.core import WorldRoadGraph
 from pyotter.core.utilities.json_file import file_fingerprint, read_json, write_json
-from pyotter.modules.driver import ScenarioManifest, StoredKind
+from pyotter.modules.driver import ScenarioManifest, ScenarioStore, StoredKind
 from pyotter.modules.driver.tests.test_driver import telemetry
 from pyotter.modules.planner import PlannerComputedWaypoints
 from pyotter.modules.world import WorldHazardSpawns
@@ -17,7 +18,7 @@ from pyotter.modules.world import WorldHazardSpawns
 from otterlab import build, library, otter, settings
 from otterlab.console import LabError
 from otterlab.library import Library, RunLibrary, check_file
-from otterlab.tests.test_lab import FakeHub, Lab, download_from
+from otterlab.tests.test_lab import FakeHub, Lab, download_from, scenario_file, stored_telemetry
 
 ENTITIES = {
     StoredKind.FORECAST: WorldRoadGraph,
@@ -87,7 +88,7 @@ class RoundTrip(Files):
                 self.assertEqual([listed.in_library for listed in self.library.listing(kind)], [True])
                 self.forget_local()
                 pulled = self.library.pull(self.library.resolve(kind, entry.short))
-                self.assertEqual(file_fingerprint(pulled), file_fingerprint(path) if path.exists() else entry.fingerprint)
+                self.assertEqual(file_fingerprint(pulled), entry.fingerprint)
                 self.assertIsInstance(check_file(pulled, kind), entity)
                 self.assertFalse(self.library.push(pulled, kind)[1])
 
@@ -105,6 +106,53 @@ class RoundTrip(Files):
         self.library.push(first, StoredKind.SPAWNS)
         build.make_spawns("drizzle", 2)
         self.assertEqual([entry.name for entry in self.library.unpushed(StoredKind.SPAWNS)], ["town10-drizzle-seed2"])
+
+
+    def test_independent_stores_share_identical_parts_under_the_first_name(self):
+        self.library.push(scenario_file(self.folder / "first", "alpha"))
+        second, _ = self.library.push(scenario_file(self.folder / "second", "beta"))
+        self.assertEqual(len(self.hub.files), 5)
+        self.forget_local()
+        path = self.library.pull(second)
+        self.assertEqual(ScenarioStore.of(path).load(path).name, "beta")
+
+    def test_long_fingerprints_check_every_supplied_character(self):
+        entry, _ = self.library.push(make(StoredKind.ROUTE))
+        for cached in (True, False):
+            if not cached:
+                self.forget_local()
+            self.assertEqual(self.library.resolve("route", entry.fingerprint).label, entry.label)
+            wrong = entry.fingerprint[:-1] + ("0" if entry.fingerprint[-1] != "0" else "1")
+            with self.assertRaisesRegex(LabError, "No route matches"):
+                self.library.resolve("route", wrong)
+
+    def test_run_filters_match_one_roll_offline_and_in_the_library(self):
+        for driver in ("naive", "cautious"):
+            path = self.runs.telemetry_path(f"town10-heavy-rain-seed1-{driver}.abc123abc123", "job")
+            stored_telemetry().save(path)
+            self.runs.upload([path], "one")
+        with mock.patch.object(self.hub, "list_repo_tree", side_effect=AssertionError("offline")):
+            shown = self.otter("run", "list", "heavy-rain-seed1", "--here")
+        self.assertIn("cautious", shown)
+        self.assertIn("naive", shown)
+        self.forget_local()
+        self.assertIn("2 runs", self.otter("run", "pull", "heavy-rain-seed1"))
+
+    def test_a_second_import_cannot_overwrite_a_different_run_from_the_same_second(self):
+        entry, _ = self.library.push(make(StoredKind.SCENARIO))
+        source = self.folder / "drive-telemetry.json.gz"
+        for samples in (3, 4):
+            record = telemetry(samples=samples)
+            record.scenario_fingerprint = entry.fingerprint
+            record.scenario_inputs = ScenarioManifest.load(entry.local).inputs
+            record.save(source)
+            os.utime(source, (100, 100))
+            if samples == 3:
+                first, _ = self.runs.file_outside_run(source, [entry])
+            else:
+                with self.assertRaisesRegex(LabError, "another drive"):
+                    self.runs.file_outside_run(source, [entry])
+        self.assertEqual(len(library.read(first)), 3)
 
 
 class Refused(Files):
@@ -129,6 +177,7 @@ class Refused(Files):
         self.hub.files[entry.path] = b"not a forecast"
         with self.assertRaises(LabError):
             self.library.pull(entry)
+        self.assertFalse(entry.local.exists())
 
     def test_a_bad_telemetry_file_is_refused_both_ways(self):
         path = self.runs.telemetry_path("town10.abc123abc123", "20261205T000000Z-1")
@@ -141,6 +190,31 @@ class Refused(Files):
         path.unlink()
         with self.assertRaises(LabError):
             self.runs.pull()
+        self.assertFalse(path.exists())
+
+    def test_a_library_run_must_identify_its_scenario_and_inputs(self):
+        path = self.runs.telemetry_path("town10.abc123abc123", "job")
+        record = stored_telemetry()
+        record.scenario_inputs = {}
+        record.save(path)
+        with self.assertRaisesRegex(LabError, "forecast, spawns and route"):
+            self.runs.upload([path], "missing inputs")
+        self.assertEqual(self.hub.files, {})
+
+    def test_an_invalid_evaluation_cannot_replace_a_good_local_run(self):
+        path = self.runs.telemetry_path("town10.abc123abc123", "job")
+        stored_telemetry().save(path)
+        evaluation = self.runs.evaluate(path)
+        self.runs.upload([path, evaluation], "good pair")
+        saved = evaluation.read_bytes()
+        remote = evaluation.relative_to(self.folder / "runs").as_posix()
+        self.hub.files[remote] = b"{}"
+        with self.assertRaisesRegex(LabError, "evaluation"):
+            self.runs.pull()
+        self.assertEqual(evaluation.read_bytes(), saved)
+        evaluation.write_bytes(b"{}")
+        with self.assertRaisesRegex(LabError, "evaluation"):
+            self.runs.upload([evaluation], "bad sidecar")
 
 
 class Commands(Files):
@@ -158,7 +232,7 @@ class Commands(Files):
 
     def test_runs_answer_every_verb(self):
         path = self.runs.telemetry_path("town10.abc123abc123", "20261205T000000Z-1")
-        telemetry(samples=3).save(path)
+        stored_telemetry().save(path)
         self.assertIn("20261205T000000Z-1", self.otter("run", "list", "--here"))
         self.assertIn("Uploaded 1 file", self.otter("run", "push"))
         path.unlink()

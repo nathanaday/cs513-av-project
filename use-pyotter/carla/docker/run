@@ -8,15 +8,15 @@
 # Needs Docker with the NVIDIA container toolkit. Both containers run the toolchain image.
 
 set -euo pipefail
+[[ $# -gt 0 ]] || { echo "usage: $0 MANIFEST [MANIFEST ...]" >&2; exit 2; }
 here="$PWD"
 cd "$(dirname "$0")"
-[[ $# -gt 0 ]] || { sed -n 2,8p "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
-runs="$(cd ../../runs && pwd)"
+runs="$(cd ../../runs && pwd -P)"
 
 scenarios=()
 for path in "$@"; do
   [[ "$path" = /* ]] || path="$here/$path"
-  full="$(cd "$(dirname "$path")" 2>/dev/null && pwd)/$(basename "$path")"
+  full="$(cd "$(dirname "$path")" 2>/dev/null && pwd -P)/$(basename "$path")"
   [[ -f "$full" && "$full" == "$runs"/* ]] || { echo "not stored in use-pyotter/runs/: $path" >&2; exit 2; }
   scenarios+=("/runs/${full#"$runs"/}")
 done

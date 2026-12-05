@@ -8,7 +8,7 @@ One command does the driving in every environment:
 python -m pyotter drive runs/v1/scenarios/NAME.SHORT.json -o runs/
 ```
 
-It connects to a running CARLA server, drives the scenario, writes `NAME-telemetry.json.gz` to the `-o` folder (beside the manifest without it), and prints the safety evaluation. Add `--record` to also save a video from a hood camera, on a server that renders (see [Recording a Hood Camera Video](#recording-a-hood-camera-video)). The scripts here start a server, run that command, and stop the server.
+It connects to a running CARLA server, drives the scenario, writes `NAME-telemetry.json.gz` to the `-o` folder (beside the manifest without it), and prints the safety evaluation. Add `--record` to also save a video from a hood camera, on a server that renders (see [Recording a Hood Camera Video](#recording-a-hood-camera-video)). Docker starts and stops the server. On macOS and CARC, start the server separately.
 
 A scenario is stored as a small manifest that names a forecast file (the road graph with its forecast), a spawns file (the rolled hazards) and a route file by fingerprint, and holds the driver. `drive` finds those files in the same store, `runs/v1/forecasts/`, `runs/v1/spawns/` and `runs/v1/routes/`, and refuses to drive if one is missing or changed. Make scenarios with `uv run otter scenario make`, or download them with `uv run otter scenario pull SCENARIO`. Both put them in `use-pyotter/runs/`. See [guides/scenario.md](../guides/scenario.md).
 
@@ -36,9 +36,11 @@ uv run otter-drive SCENARIO
 
 ## macOS with the Wine Wrapper
 
+From the repository root, use the manifest produced by the heavy-rain example in the scenario guide.
+
 ```bash
 use-pyotter/carla/wine/server start
-use-pyotter/carla/wine/pyotter drive use-pyotter/runs/v1/scenarios/town10-seed1227-naive.*.json -o use-pyotter/runs/
+use-pyotter/carla/wine/pyotter drive use-pyotter/runs/v1/scenarios/town10-heavy-rain-seed1-naive.*.json -o use-pyotter/runs/
 use-pyotter/carla/wine/server stop
 ```
 
@@ -49,7 +51,7 @@ use-pyotter/carla/wine/server stop
 A drive can also be recorded from a camera on the car's hood, as a video that plays in real time:
 
 ```bash
-use-pyotter/carla/wine/pyotter drive use-pyotter/runs/v1/scenarios/town10-seed1227-naive.*.json -o use-pyotter/runs/ --record
+use-pyotter/carla/wine/pyotter drive use-pyotter/runs/v1/scenarios/town10-heavy-rain-seed1-naive.*.json -o use-pyotter/runs/ --record
 ```
 
 Recording needs a CARLA server that renders, such as CARLA started with its window. The server that `server start` runs uses `-nullrhi` and crashes when a client spawns a camera, so recording is off unless `--record` is given.
@@ -67,7 +69,7 @@ The wrapper's Windows Python runs pyotter from this repo, so it needs PyYAML, wh
 On Linux with Docker and the NVIDIA container toolkit:
 
 ```bash
-use-pyotter/carla/docker/run use-pyotter/runs/v1/scenarios/town10-seed1227-naive.*.json
+use-pyotter/carla/docker/run use-pyotter/runs/v1/scenarios/town10-heavy-rain-seed1-naive.*.json
 ```
 
 The scenarios must be stored in `use-pyotter/runs/`, and their telemetry is written there. The script starts the server and the client from the toolchain image, building it first if it is not available, then drives and stops the server.
@@ -80,7 +82,7 @@ Evaluation needs no simulator and no extra packages:
 python -m pyotter evaluate use-pyotter/runs/*-telemetry.json.gz
 ```
 
-It prints each run's verdict per safety requirement, and for several runs the share that kept each requirement. The exit status is 1 if any run breached a requirement. Add `--save` to write each evaluation as JSON.
+For runs in the library mirror, use `use-pyotter/runs/v1/telemetry/*/*-telemetry.json.gz`. The command prints each run's verdict per safety requirement, and for several runs the share that kept each requirement. The exit status is 1 if any run breached a requirement. Add `--save` to write each evaluation as JSON.
 
 ## What a Rolled Hazard Does in the Simulator
 
@@ -89,6 +91,6 @@ It prints each run's verdict per safety requirement, and for several runs the sh
 | `wet_road` | Lowers the car's tire friction in proportion to its severity |
 | `low_visibility` | Shortens how far ahead the driver notices other road users |
 | Sun glare | Shortens that distance further while the car heads toward the sun |
-| `pedestrian` event | Puts a walker at the roadside at the event's time and place, and walks it across the lane |
+| `pedestrian` event | Places a walker at the event’s time and location. Its motion specifies whether it stands, walks along the road or crosses, and when it starts moving |
 
 The weather is also set to match, but that changes only what a camera would see.

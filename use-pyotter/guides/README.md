@@ -4,7 +4,7 @@ These guides show how to make, look at, share and download each file the project
 
 ## The Five File Types
 
-A drive starts from a forecast and ends with a run. Each step writes one file.
+The forecast contains the road graph. Rolling hazards and planning a route are independent steps. The scenario manifest brings all three files together for a drive.
 
 ```
 forecast ──┬──> spawns ──┐
@@ -20,11 +20,9 @@ forecast ──┬──> spawns ──┐
 | scenario | One drive: a forecast, spawns and route, and the driver | [scenario.md](scenario.md) |
 | run | What happened when a scenario was driven, and whether it was safe | [run.md](run.md) |
 
-The planner sees only the forecast. It never sees the spawns, so it plans against the odds and not against what will actually happen.
-
 ## One Command for Everything
 
-Every type uses the same five verbs. Run them from `use-pyotter/`.
+Run these commands from `use-pyotter/`.
 
 ```bash
 uv run otter forecast make heavy-rain     # make a file
@@ -34,9 +32,11 @@ uv run otter forecast push                # upload new files to the library
 uv run otter forecast pull heavy-rain     # download a file from the library
 ```
 
-Swap `forecast` for `spawns`, `route`, `scenario` or `run`. Runs come from driving, so `run` has no `make`. Run `uv run otter` alone for a summary, and add `--help` to any command for its options.
+Use the same five verbs for spawns, routes and scenarios. Driving a scenario creates a run. Use `list`, `show`, `push` and `pull` to work with runs. Run `uv run otter` alone for a summary, and add `--help` to any command for its options.
 
-A file can be named by its full name, by part of its name, or by the first few characters of its fingerprint. `heavy-rain-seed1`, `town10-heavy-rain-seed1` and `ea00` can all mean the same file.
+For forecasts, spawns, routes and scenarios, give a name, a name with its short fingerprint, or at least four characters from the start of its SHA-256 fingerprint. A unique part of a name also works. If several files match, use the fingerprint from the listing. Add `--here` to list local files offline.
+
+For runs, filter the listing by scenario. Use the run ID, or `SCENARIO/RUN`, to show one local run.
 
 ## Where Files Live
 
@@ -46,18 +46,18 @@ Files you make or download go in `use-pyotter/runs/`, which git ignores. The lib
 runs/v1/forecasts/   runs/v1/spawns/   runs/v1/routes/   runs/v1/scenarios/   runs/v1/telemetry/
 ```
 
-Every file name ends in the first 12 characters of its fingerprint, a hash of its contents. The same inputs always give the same file, so making a file twice changes nothing, and a file is stored only once even when many scenarios use it.
+Forecast, spawns, route and scenario filenames include the first 12 characters of the SHA-256 of their stored bytes. A manifest records the full fingerprints of its three inputs. Runs use a scenario folder and a run ID. Each evaluation sits beside its telemetry.
 
 ## Checks
 
-Every file is opened and checked with pyotter before it is uploaded and after it is downloaded. A file is refused if it is damaged, if its contents do not match its fingerprint, or if it was written by a different schema version. A scenario is also refused if any file it names is missing.
+When sharing inputs, the lab checks the file type, schema version and filename fingerprint. For a scenario it also checks the full fingerprint of each input and verifies that the route and spawns belong to its forecast. Run transfers check the telemetry signals, the scenario and input fingerprints, and the verdicts in any accompanying evaluation. A rejected download leaves the previous local copy in place.
 
 ## Setup
 
 ```bash
 cd use-pyotter
 uv sync --extra notebook          # the notebooks need matplotlib
-uv run hf auth login              # only to push or pull; needs write access to otter-usc
+uv run hf auth login              # use a token with write access to share files
 uv run otter-check                # says what is set up and what is missing
 ```
 

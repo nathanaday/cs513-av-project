@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -173,6 +175,15 @@ class DrivingScenarioTelemetry:
         lengths = {len(column) for column in self.signals.values()}
         if set(self.signals) != set(Signal) or len(lengths) != 1:
             raise ValueError("telemetry needs every signal, all of the same length")
+        for column in self.signals.values():
+            if not isinstance(column, list) or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in column):
+                raise ValueError("telemetry signals must be lists of finite numbers")
+        if self.scenario_fingerprint and not re.fullmatch(r"[a-f0-9]{64}", self.scenario_fingerprint):
+            raise ValueError("invalid scenario fingerprint")
+        if self.scenario_inputs and (set(self.scenario_inputs) != {"forecast", "spawns", "route"}
+                                     or not all(re.fullmatch(r"[a-f0-9]{64}", value)
+                                                for value in self.scenario_inputs.values())):
+            raise ValueError("invalid scenario input fingerprints")
         for track in self.road_users:
             track.validate()
 
@@ -195,6 +206,8 @@ class DrivingScenarioTelemetry:
             ValueError: If a signal, outcome or event kind is unknown, or the
                 signals are incomplete.
         """
+        if data.get("schema_version") != CONFIG.schema_version:
+            raise ValueError(f"telemetry has schema version {data.get('schema_version')}, expected {CONFIG.schema_version}")
         fields = dict(data)
         fields["driver"] = DriverModel.from_dict(data["driver"])
         fields["outcome"] = Outcome(data["outcome"])

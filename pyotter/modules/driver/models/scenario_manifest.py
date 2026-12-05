@@ -7,12 +7,12 @@ share its file.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import re
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from ....core.models.world_road_graph import RoadGraphError
 from ....core.utilities.config import CONFIG
-from ....core.utilities.json_file import read_json
 from ....core.utilities.text_enum import TextEnum
 
 SHORT = 12
@@ -33,6 +33,12 @@ class FileReference:
 
     name: str
     fingerprint: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.name, str) or not re.fullmatch(r"[a-z0-9_-][a-z0-9._-]*", self.name):
+            raise RoadGraphError(f"invalid stored file name: {self.name!r}")
+        if not isinstance(self.fingerprint, str) or not re.fullmatch(r"[a-f0-9]{64}", self.fingerprint):
+            raise RoadGraphError(f"invalid SHA-256 fingerprint for {self.name}")
 
     @property
     def short(self) -> str:
@@ -63,23 +69,18 @@ class ScenarioManifest:
     driver: dict
     delta_s: float
     schema_version: int = CONFIG.schema_version
-    references: dict[StoredKind, FileReference] = field(init=False, repr=False, compare=False)
 
-    def __post_init__(self) -> None:
-        references = {StoredKind.FORECAST: self.forecast, StoredKind.SPAWNS: self.spawns,
-                      StoredKind.ROUTE: self.route}
-        object.__setattr__(self, "references", references)
+    @property
+    def references(self) -> dict[StoredKind, FileReference]:
+        return {StoredKind.FORECAST: self.forecast, StoredKind.SPAWNS: self.spawns, StoredKind.ROUTE: self.route}
+
+    @property
+    def inputs(self) -> dict[str, str]:
+        """The provenance recorded in telemetry when this scenario is driven."""
+        return {"forecast": self.forecast.fingerprint, "spawns": self.spawns.fingerprint, "route": self.route.fingerprint}
 
     def to_dict(self) -> dict:
-        return {
-            "schema_version": self.schema_version,
-            "name": self.name,
-            "delta_s": self.delta_s,
-            "driver": self.driver,
-            "forecast": _reference_dict(self.forecast),
-            "spawns": _reference_dict(self.spawns),
-            "route": _reference_dict(self.route),
-        }
+        return asdict(self)
 
     @classmethod
     def from_dict(cls, data: dict) -> ScenarioManifest:
@@ -89,6 +90,10 @@ class ScenarioManifest:
             RoadGraphError: If a field is missing.
         """
         try:
+            if not isinstance(data["driver"], dict) or not isinstance(data["name"], str):
+                raise RoadGraphError("a scenario needs a name and a driver settings object")
+            if not isinstance(data["delta_s"], (int, float)) or not 0 < data["delta_s"] <= CONFIG.driver.longest_tick_s:
+                raise RoadGraphError("invalid scenario tick length")
             return cls(
                 name=data["name"],
                 forecast=FileReference(**data["forecast"]),
@@ -103,8 +108,6 @@ class ScenarioManifest:
 
     @classmethod
     def load(cls, path: str | Path) -> ScenarioManifest:
-        return cls.from_dict(read_json(path))
+        from ..scenario_store import ScenarioStore
 
-
-def _reference_dict(reference: FileReference) -> dict:
-    return {"name": reference.name, "fingerprint": reference.fingerprint}
+        return ScenarioStore.of(path).read_manifest(path)

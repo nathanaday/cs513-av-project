@@ -24,7 +24,7 @@ uv run otter run push my-telemetry.json.gz    # add a run driven outside CARC
 uv run otter run pull heavy-rain-seed1        # download the runs of one roll
 ```
 
-A drive on CARC uploads its own run. Use `push` for runs driven on a Mac or with Docker, or when an upload failed.
+A drive on CARC uploads its own run. Pass the telemetry path to import a Mac or Docker run and generate its evaluation. Its scenario must already be in the library. With no arguments, `push` retries result files in the local telemetry folders.
 
 ## Use It in Python
 
@@ -40,6 +40,6 @@ for run in runs.pull("town10-heavy-rain-seed1"):
 
 ## The Files
 
-`runs/v1/telemetry/SCENARIO/RUN-telemetry.json.gz` holds the signals and events. `RUN-evaluation.json` beside it holds the verdict for each requirement. SCENARIO is the scenario's name and short fingerprint. RUN is when the drive started and which job drove it.
+`runs/v1/telemetry/SCENARIO/RUN-telemetry.json.gz` holds the signals and events. `RUN-evaluation.json` beside it holds the verdict for each requirement. SCENARIO is the scenario's name and short fingerprint. Cluster run IDs contain the UTC start time and job ID. Imported run IDs use the telemetry file’s modification time in UTC followed by `-local`.
 
-Telemetry records the fingerprint of its scenario and of the scenario's forecast, spawns and route files, so every run can be traced to the exact files that made it.
+Driving a stored scenario records its full manifest fingerprint in `scenario_fingerprint` and the forecast, spawns and route fingerprints in `scenario_inputs`.
