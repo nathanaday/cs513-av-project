@@ -4,7 +4,8 @@ What each rolled hazard does in the simulator:
 
 - wet_road lowers the car's tire friction.
 - low_visibility, the dark at night and the sun's glare shorten how far ahead the driver notices other road users.
-- a pedestrian event puts a walker at the roadside at its start time and walks it across the lane.
+- a pedestrian event puts a walker at the roadside at its start time and walks it across the lane, or, when
+  the event sets a motion, stands it there or walks it beside the lane, at once or once the car comes near.
 
 The weather is also set to match, but that changes only what a camera would see.
 """
@@ -31,7 +32,7 @@ from .controller import (
 from .models.driving_scenario import DrivingScenario
 from .models.driving_scenario_telemetry import NO_GAP_M, DrivingScenarioTelemetry, Outcome, TelemetryEventKind
 from .models.road_user_track import RoadUserTrack
-from .road_users import walker_path
+from .road_users import WalkerPath, car_triggers, walker_path
 
 SERVER = CONFIG.carla
 SETTINGS = CONFIG.driver.runner
@@ -129,15 +130,27 @@ class _CarState:
 class _Walker:
     actor: object
     control: object
+    moving_control: object
+    path: WalkerPath
+    trigger_m: float | None
     start_s: float
     end_s: float
     detail: dict
     track: RoadUserTrack
     half_height_m: float
 
+    @property
+    def waiting(self) -> bool:
+        return self.trigger_m is not None
+
 
 class _Walkers:
-    """The pedestrians of a run: each rolled event becomes a walker crossing the lane."""
+    """The pedestrians of a run.
+
+    A rolled event becomes a walker crossing the lane at its start time. An
+    event with a motion may instead stand, or walk beside the lane, and may
+    wait at the roadside until the car comes within its trigger distance.
+    """
 
     def __init__(self, carla, world, graph: WorldRoadGraph, events: tuple[EventSpawn, ...],
                  telemetry: DrivingScenarioTelemetry):
@@ -151,11 +164,13 @@ class _Walkers:
         blueprints = world.get_blueprint_library().filter("walker.pedestrian.*")
         self.blueprints = sorted(blueprints, key=lambda blueprint: blueprint.id)
 
-    def update(self, now_s: float) -> None:
-        """Start the events that are due, keep the walkers walking, and remove those that have crossed."""
+    def update(self, now_s: float, car: _CarState) -> None:
+        """Start the events that are due, set off the walkers the car has reached, and remove those that are done."""
         while self.pending and self.pending[0].start_s <= now_s:
             self._start(self.pending.pop(0), now_s)
         for walker in list(self.walking):
+            if walker.waiting:
+                self._trigger_if_reached(walker, now_s, car)
             if now_s >= walker.end_s:
                 walker.actor.destroy()
                 self.walking.remove(walker)
@@ -166,11 +181,22 @@ class _Walkers:
                 if now_s > walker.start_s:
                     self._record(walker, now_s)
 
+    def _trigger_if_reached(self, walker: _Walker, now_s: float, car: _CarState) -> None:
+        location = walker.actor.get_location()
+        if not car_triggers(walker.trigger_m, location.x, location.y, car.x, car.y, car.yaw_deg):
+            return
+        distance_m = math.hypot(location.x - car.x, location.y - car.y)
+        self.telemetry.add_event(now_s, TelemetryEventKind.HAZARD_TRIGGERED, distance_m=round(distance_m, 2),
+                                 **walker.detail)
+        walker.trigger_m = None
+        walker.control = walker.moving_control
+        walker.end_s = now_s + walker.path.duration_s
+
     def _start(self, event: EventSpawn, now_s: float) -> None:
-        """Place a walker to the right of the lane, facing across it, and set it walking."""
+        """Place a walker to the right of the lane, and set it moving or waiting for the car."""
         carla = self.carla
         segment = self.graph.get_segment(event.position.segment_id)
-        path = walker_path(segment, event.position.offset_m)
+        path = walker_path(segment, event.position.offset_m, event.motion)
         location = carla.Location(path.x, path.y, path.z + SETTINGS.walker.spawn_lift_m)
         place = carla.Transform(location, carla.Rotation(yaw=path.yaw_deg))
         blueprint = self.blueprints[self.attempts % len(self.blueprints)]
@@ -181,15 +207,24 @@ class _Walkers:
             "segment_id": segment.id,
             "offset_m": round(event.position.offset_m, 2),
         }
+        if event.motion is not None:
+            detail["behavior"] = event.motion.behavior.value
         if actor is None:
             self.telemetry.add_event(now_s, TelemetryEventKind.HAZARD_BLOCKED, **detail)
             return
         self.telemetry.add_event(now_s, TelemetryEventKind.HAZARD_STARTED, **detail)
-        control = carla.WalkerControl(direction=carla.Vector3D(path.direction_x, path.direction_y, 0.0),
-                                      speed=path.speed_mps)
+        direction = carla.Vector3D(path.direction_x, path.direction_y, 0.0)
+        moving = carla.WalkerControl(direction=direction, speed=path.speed_mps)
+        trigger_m = event.motion.trigger_m if event.motion is not None else None
+        control = moving
+        end_s = now_s + path.duration_s
+        if trigger_m is not None:
+            control = carla.WalkerControl(direction=direction, speed=0.0)
+            end_s = math.inf
         track = RoadUserTrack(kind=event.hazard_id, detail=dict(detail))
         self.telemetry.road_users.append(track)
-        walker = _Walker(actor, control, now_s, now_s + path.duration_s, detail, track, actor.bounding_box.extent.z)
+        walker = _Walker(actor, control, moving, path, trigger_m, now_s, end_s, detail, track,
+                         actor.bounding_box.extent.z)
         self.walking.append(walker)
 
     @staticmethod
@@ -209,7 +244,7 @@ class _Walkers:
         return circles
 
     def motions(self) -> list[tuple[float, float, float, float, float]]:
-        """Each walker now, as (x, y, radius, vx, vy). A walker keeps walking straight at its set speed."""
+        """Each walker now, as (x, y, radius, vx, vy). A walker keeps to its control: still, or straight at one speed."""
         motions = []
         for walker in self.walking:
             location = walker.actor.get_location()
@@ -366,8 +401,8 @@ class _ScenarioRun:
         """
         driver = self.scenario.driver
         sun = self.scenario.spawns.sun
-        self.walkers.update(now_s)
         car = self._car_state()
+        self.walkers.update(now_s, car)
         self.progress_m = self.follower.locate(car.x, car.y, self.progress_m)
         target_mps, limit_mps, _ = self.follower.plan_at(self.progress_m)
         planned_mps = target_mps

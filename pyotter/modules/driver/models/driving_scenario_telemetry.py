@@ -67,12 +67,14 @@ class TelemetryEventKind(TextEnum):
     Attributes:
         HAZARD_STARTED: A rolled event began in the simulator.
         HAZARD_BLOCKED: A rolled event could not begin, because its place was occupied.
+        HAZARD_TRIGGERED: A started pedestrian that was waiting for the car began to move.
         HAZARD_ENDED: A started event finished.
     """
 
     COLLISION = "collision"
     HAZARD_STARTED = "hazard_started"
     HAZARD_BLOCKED = "hazard_blocked"
+    HAZARD_TRIGGERED = "hazard_triggered"
     HAZARD_ENDED = "hazard_ended"
     ARRIVED = "arrived"
 

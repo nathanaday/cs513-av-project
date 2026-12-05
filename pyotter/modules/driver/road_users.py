@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from ...core.models.world_road_graph import RoadSegment, WorldRoadGraph
 from ...core.utilities.config import CONFIG
+from ..world.models.world_hazard_spawns import PedestrianMotion, WalkerBehavior
 from .models.driving_scenario_telemetry import DrivingScenarioTelemetry, Signal, TelemetryEvent, TelemetryEventKind
 from .models.road_user_track import RoadUserTrack
 
@@ -18,10 +19,7 @@ WALKER = CONFIG.driver.runner.walker
 
 @dataclass(frozen=True)
 class WalkerPath:
-    """Where a pedestrian event's walker starts and which way it walks.
-
-    The walker starts to the right of the lane, faces across it, and walks
-    straight to the left at the configured speed.
+    """Where a pedestrian event's walker starts and which way it walks, in a straight line at one speed.
 
     Attributes:
         x: Start position, on the road surface.
@@ -45,22 +43,54 @@ class WalkerPath:
         return self.x + self.direction_x * walked_m, self.y + self.direction_y * walked_m, self.z
 
 
-def walker_path(segment: RoadSegment, offset_m: float) -> WalkerPath:
-    """The walk of a pedestrian event at `offset_m` along `segment`."""
+def walker_path(segment: RoadSegment, offset_m: float, motion: PedestrianMotion | None = None) -> WalkerPath:
+    """The walk of a pedestrian event at `offset_m` along `segment`.
+
+    Every walker starts to the right of the lane. A crossing walker faces
+    across the lane, one that walks along faces along it, and a standing
+    walker faces the lane with no speed and stays for the rest of the run.
+    """
+    motion = motion or PedestrianMotion()
     x, y, z = segment.point_at(offset_m)
-    heading = math.radians(segment.heading_at(offset_m))
+    heading_deg = segment.heading_at(offset_m)
+    heading = math.radians(heading_deg)
     right_x = -math.sin(heading)
     right_y = math.cos(heading)
+    speed_mps = WALKER.speed_mps if motion.speed_mps is None else motion.speed_mps
+    if motion.behavior == WalkerBehavior.WALK_ALONG:
+        sign = -1.0 if motion.against_traffic else 1.0
+        direction_x = sign * math.cos(heading)
+        direction_y = sign * math.sin(heading)
+        yaw_deg = heading_deg + (180.0 if motion.against_traffic else 0.0)
+        duration_s = WALKER.walk_along_m / speed_mps
+    else:
+        direction_x = -right_x
+        direction_y = -right_y
+        yaw_deg = heading_deg - 90.0
+        duration_s = WALKER.walk_m / speed_mps
+    if motion.behavior == WalkerBehavior.STAND:
+        speed_mps = 0.0
+        duration_s = math.inf
     return WalkerPath(
         x=x + right_x * WALKER.start_off_m,
         y=y + right_y * WALKER.start_off_m,
         z=z,
-        direction_x=-right_x,
-        direction_y=-right_y,
-        yaw_deg=math.degrees(heading) - 90.0,
-        speed_mps=WALKER.speed_mps,
-        duration_s=WALKER.walk_m / WALKER.speed_mps,
+        direction_x=direction_x,
+        direction_y=direction_y,
+        yaw_deg=yaw_deg,
+        speed_mps=speed_mps,
+        duration_s=duration_s,
     )
+
+
+def car_triggers(trigger_m: float, walker_x: float, walker_y: float, car_x: float, car_y: float,
+                 car_yaw_deg: float) -> bool:
+    """Whether a waiting walker is ahead of the car's center and within `trigger_m` of it."""
+    dx = walker_x - car_x
+    dy = walker_y - car_y
+    yaw = math.radians(car_yaw_deg)
+    ahead_m = dx * math.cos(yaw) + dy * math.sin(yaw)
+    return ahead_m > 0.0 and math.hypot(dx, dy) <= trigger_m
 
 
 def road_users_of(telemetry: DrivingScenarioTelemetry, graph: WorldRoadGraph) -> list[RoadUserTrack]:

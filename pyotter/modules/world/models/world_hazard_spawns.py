@@ -13,6 +13,7 @@ from ....core.models.world_hazard_library import Hazard, hazard_id_of
 from ....core.models.world_road_graph import RoadGraphError, SegmentPosition, severity_level
 from ....core.utilities.config import CONFIG
 from ....core.utilities.json_file import read_json, write_json
+from ....core.utilities.text_enum import TextEnum
 
 
 @dataclass(frozen=True)
@@ -44,13 +45,52 @@ class SunGlare:
     night_loss: float = 0.0
 
 
+class WalkerBehavior(TextEnum):
+    """What a pedestrian does once it starts moving.
+
+    Attributes:
+        STAND: Waits at the roadside and never moves.
+        WALK_ALONG: Walks parallel to the lane, beside the road.
+        CROSS: Walks across the lane.
+    """
+
+    STAND = "stand"
+    WALK_ALONG = "walk_along"
+    CROSS = "cross"
+
+
+@dataclass(frozen=True)
+class PedestrianMotion:
+    """How a pedestrian event moves, set by hand so that every run of a world meets the same pedestrian.
+
+    Attributes:
+        behavior: What it does once it moves.
+        trigger_m: The pedestrian waits at the roadside from its start time until the car
+            comes within this distance, then moves. None moves it at its start time.
+        speed_mps: Its walking speed. None uses the configured walker speed.
+        against_traffic: For WALK_ALONG, walk against the lane's direction, toward
+            an oncoming car.
+    """
+
+    behavior: WalkerBehavior = WalkerBehavior.CROSS
+    trigger_m: float | None = None
+    speed_mps: float | None = None
+    against_traffic: bool = False
+
+
 @dataclass(frozen=True)
 class EventSpawn:
-    """One occurrence of an event: where on the map, and when in simulation time, it starts."""
+    """One occurrence of an event: where on the map, and when in simulation time, it starts.
+
+    Attributes:
+        motion: For a pedestrian, how it moves. None, as for a rolled event,
+            crosses the lane at its start time at the configured speed.
+    """
 
     hazard_id: str
     position: SegmentPosition
     start_s: float
+    motion: PedestrianMotion | None = None
 
 
 @dataclass(frozen=True)
@@ -93,7 +133,12 @@ class WorldHazardSpawns:
         return {spawn.hazard_id for spawn in self.conditions + self.events}
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        """The spawns as plain data. An event without a motion is saved without one, as before motions existed."""
+        data = asdict(self)
+        for event in data["events"]:
+            if event["motion"] is None:
+                del event["motion"]
+        return data
 
     @classmethod
     def from_dict(cls, data: dict) -> WorldHazardSpawns:
@@ -120,4 +165,9 @@ class WorldHazardSpawns:
 
 
 def _event_from_dict(raw: dict) -> EventSpawn:
-    return EventSpawn(raw["hazard_id"], SegmentPosition(**raw["position"]), raw["start_s"])
+    motion = None
+    if raw.get("motion"):
+        fields = dict(raw["motion"])
+        fields["behavior"] = WalkerBehavior(fields["behavior"])
+        motion = PedestrianMotion(**fields)
+    return EventSpawn(raw["hazard_id"], SegmentPosition(**raw["position"]), raw["start_s"], motion)

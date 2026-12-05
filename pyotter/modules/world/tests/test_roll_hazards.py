@@ -1,10 +1,12 @@
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from pyotter import World
 from pyotter.core import RoadGraphError, WorldHazardLibrary, WorldRoadGraph
-from pyotter.modules.world import WorldHazardSpawns
+from pyotter.core.models.world_road_graph import SegmentPosition
+from pyotter.modules.world import EventSpawn, PedestrianMotion, WalkerBehavior, WorldHazardSpawns
 
 
 class RollHazards(unittest.TestCase):
@@ -92,6 +94,22 @@ class RollHazards(unittest.TestCase):
             path = Path(folder) / "spawns.json.gz"
             spawns.save(path)
             self.assertEqual(WorldHazardSpawns.load(path), spawns)
+
+    def test_rolled_events_are_saved_without_a_motion(self):
+        events = self.roll().to_dict()["events"]
+        self.assertTrue(events)
+        self.assertTrue(all("motion" not in event for event in events))
+
+    def test_a_placed_pedestrian_keeps_its_motion_through_a_save(self):
+        motion = PedestrianMotion(WalkerBehavior.WALK_ALONG, trigger_m=25.0, speed_mps=1.2, against_traffic=True)
+        placed = EventSpawn("pedestrian", SegmentPosition("r20.s0.l5", 30.0), 0.0, motion)
+        spawns = replace(self.roll(), events=(placed,))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "spawns.json.gz"
+            spawns.save(path)
+            loaded = WorldHazardSpawns.load(path)
+        self.assertEqual(loaded, spawns)
+        self.assertIs(loaded.events[0].motion.behavior, WalkerBehavior.WALK_ALONG)
 
     def test_rejects_an_empty_forecast_and_hazards_of_the_wrong_kind(self):
         with self.assertRaises(RoadGraphError):

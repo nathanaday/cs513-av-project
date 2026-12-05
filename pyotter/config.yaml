@@ -171,6 +171,7 @@ driver:
       # A walker starts off the road, outside the driver's path (path_half_width_m + radius_m),
       # so the driver sees it walk in. It ends 6.25 m left of the lane center.
       walk_m: 12.25
+      walk_along_m: 30.0        # how far a walker that walks beside the lane goes
       start_off_m: 6.0          # to the right of the lane center
       radius_m: 0.4
       spawn_lift_m: 1.0

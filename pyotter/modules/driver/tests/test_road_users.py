@@ -7,7 +7,8 @@ from pyotter import Driver
 from pyotter.core import WorldRoadGraph
 from pyotter.core.utilities.config import CONFIG
 from pyotter.modules.driver import DrivingScenarioTelemetry, RoadUserTrack
-from pyotter.modules.driver.road_users import walker_path
+from pyotter.modules.driver.road_users import car_triggers, walker_path
+from pyotter.modules.world import PedestrianMotion, WalkerBehavior
 from pyotter.modules.driver.tests.test_driver import telemetry
 
 WALKER = CONFIG.driver.runner.walker
@@ -38,6 +39,35 @@ class Tracks(unittest.TestCase):
         self.assertGreater(-math.sin(heading) * (path.x - x) + math.cos(heading) * (path.y - y), 0.0)
         end_x, end_y, _ = path.point_at(path.duration_s + 5.0)
         self.assertAlmostEqual(math.hypot(end_x - path.x, end_y - path.y), WALKER.walk_m)
+
+    def test_a_walker_without_a_motion_crosses_as_a_crossing_motion_does(self):
+        segment = self.graph.get_segments()[0]
+        self.assertEqual(walker_path(segment, 5.0), walker_path(segment, 5.0, PedestrianMotion()))
+
+    def test_a_standing_walker_stays_where_it_starts(self):
+        segment = self.graph.get_segments()[0]
+        path = walker_path(segment, 5.0, PedestrianMotion(WalkerBehavior.STAND))
+        self.assertEqual(path.speed_mps, 0.0)
+        self.assertEqual(path.duration_s, math.inf)
+        self.assertEqual(path.point_at(100.0), (path.x, path.y, path.z))
+
+    def test_a_walker_beside_the_lane_walks_parallel_to_it_at_its_speed(self):
+        segment = self.graph.get_segments()[0]
+        heading = math.radians(segment.heading_at(5.0))
+        for against, sign in ((False, 1.0), (True, -1.0)):
+            motion = PedestrianMotion(WalkerBehavior.WALK_ALONG, speed_mps=2.0, against_traffic=against)
+            path = walker_path(segment, 5.0, motion)
+            self.assertAlmostEqual(path.direction_x, sign * math.cos(heading))
+            self.assertAlmostEqual(path.direction_y, sign * math.sin(heading))
+            self.assertAlmostEqual(path.duration_s, WALKER.walk_along_m / 2.0)
+            self.assertEqual(path.speed_mps, 2.0)
+
+    def test_the_car_triggers_a_walker_ahead_within_reach_only(self):
+        # The car faces +x (yaw 0) from the origin.
+        self.assertTrue(car_triggers(20.0, 15.0, 5.0, 0.0, 0.0, 0.0))
+        self.assertFalse(car_triggers(20.0, 25.0, 0.0, 0.0, 0.0, 0.0))
+        self.assertFalse(car_triggers(20.0, -5.0, 0.0, 0.0, 0.0, 0.0))
+        self.assertTrue(car_triggers(20.0, 0.0, 10.0, 0.0, 0.0, 90.0))
 
     def test_a_run_without_recorded_road_users_has_its_pedestrians_rebuilt(self):
         record, segment = crossing_run(self.graph)

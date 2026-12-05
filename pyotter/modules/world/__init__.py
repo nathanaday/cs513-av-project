@@ -1,6 +1,8 @@
 from .models.forecast_summary import EventForecast, ForecastSummary
 from .models.world_hazard_probability import WorldHazardProbability
-from .models.world_hazard_spawns import ConditionSpawn, EventSpawn, SunGlare, WorldHazardSpawns
+from .models.world_hazard_spawns import (
+    ConditionSpawn, EventSpawn, PedestrianMotion, SunGlare, WalkerBehavior, WorldHazardSpawns,
+)
 from .world import World
 
 __all__ = [
@@ -8,7 +10,9 @@ __all__ = [
     "EventForecast",
     "EventSpawn",
     "ForecastSummary",
+    "PedestrianMotion",
     "SunGlare",
+    "WalkerBehavior",
     "World",
     "WorldHazardProbability",
     "WorldHazardSpawns",
