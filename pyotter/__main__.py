@@ -2,13 +2,14 @@
 
     python -m pyotter drive scenario.json.gz
     python -m pyotter drive scenario.json.gz --record
-    python -m pyotter video scenario.json.gz
+    python -m pyotter video scenario.json.gz --hud
     python -m pyotter evaluate runs/*-telemetry.json.gz
 """
 
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
 from pathlib import Path
 
@@ -52,12 +53,14 @@ def _parser() -> argparse.ArgumentParser:
                        help="also record the hood camera to NAME-hood/ and NAME-hood.mp4 beside the telemetry; "
                             "needs a server that renders")
     _add_keep_frames_option(drive)
+    _add_hud_option(drive)
     _add_server_options(drive, CONFIG.carla.drive_timeout_s)
 
     video = commands.add_parser("video", help="encode the hood camera frames of recorded drives to mp4; "
                                               "takes the scenarios and --output the drive was given")
     _add_scenario_options(video)
     _add_keep_frames_option(video)
+    _add_hud_option(video)
 
     evaluate = commands.add_parser("evaluate", help="check telemetry files against the safety requirements")
     evaluate.add_argument("telemetry", nargs="+", type=Path)
@@ -71,6 +74,12 @@ def _parser() -> argparse.ArgumentParser:
 def _add_keep_frames_option(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--keep-frames", action="store_true",
                         help="keep the hood camera's frames once the video is written")
+
+
+def _add_hud_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--hud", action="store_true",
+                        help="also write NAME-hood-hud.mp4, the video with the run's telemetry drawn over it; "
+                             "needs matplotlib, and works on a video whose frames are gone")
 
 
 def _add_scenario_options(parser: argparse.ArgumentParser) -> None:
@@ -125,8 +134,13 @@ def _drive(args: argparse.Namespace) -> int:
         telemetry.save(output)
         print(f"telemetry: {output}")
         print(Driver.evaluate(telemetry).summary())
-        if frames and not Driver.video(frames, telemetry.delta_s, args.keep_frames):
-            print(f"or, where ffmpeg is installed: python -m pyotter video {_video_arguments(path, args.output)}")
+        if not frames:
+            continue
+        if Driver.video(frames, telemetry.delta_s, args.keep_frames):
+            _hud(telemetry, frames, args.hud)
+        else:
+            hud = " --hud" if args.hud else ""
+            print(f"or, where ffmpeg is installed: python -m pyotter video {_video_arguments(path, args.output)}{hud}")
     return 0
 
 
@@ -137,13 +151,42 @@ def _video_arguments(scenario: Path, output: Path | None) -> str:
 
 
 def _video(args: argparse.Namespace) -> int:
+    """Encode each recording's frames, then draw the display over its video if asked.
+
+    A recording whose frames were already encoded and removed is skipped,
+    unless `--hud` asks for its display, which is drawn over the video it left.
+    """
     status = 0
     for path in args.scenarios:
         output = _telemetry_path(path, args.output)
         telemetry = DrivingScenarioTelemetry.load(output)
-        if not Driver.video(_recording_folder(output), telemetry.delta_s, args.keep_frames):
+        frames = _recording_folder(output)
+        encoded_before = args.hud and Driver.video_of(frames).exists() and not Driver.has_frames(frames)
+        if not encoded_before and not Driver.video(frames, telemetry.delta_s, args.keep_frames):
+            status = 1
+            continue
+        if not _hud(telemetry, frames, args.hud):
             status = 1
     return status
+
+
+def _hud(telemetry: DrivingScenarioTelemetry, frames: Path, asked: bool) -> bool:
+    """Draw the run's display over the video of a frames folder, if asked.
+
+    Returns:
+        False if the display was asked for and could not be drawn.
+    """
+    if not asked:
+        return True
+    from .modules.visualize.visualize import Visualize
+
+    try:
+        output = Visualize.hud(telemetry, Driver.video_of(frames))
+    except (ImportError, FileNotFoundError, subprocess.CalledProcessError) as error:
+        print(f"no display drawn: {error}")
+        return False
+    print(f"video with display: {output}")
+    return True
 
 
 def _evaluate(args: argparse.Namespace) -> int:

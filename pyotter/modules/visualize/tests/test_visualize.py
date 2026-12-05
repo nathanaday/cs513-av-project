@@ -7,6 +7,9 @@ from pyotter import Driver, Planner, Visualize, World
 from pyotter.core import DrivingSafetyReq, RoadGraphError, WorldHazardLibrary, WorldRoadGraph
 from pyotter.core.models.world_road_graph import SegmentPosition
 from pyotter.modules.driver import NO_GAP_M, DriverModel, DrivingScenarioTelemetry, Signal
+from pyotter.modules.driver.models.driving_scenario_telemetry import TelemetryEventKind
+from pyotter.modules.visualize.hud_drawing import acceleration_color, event_text, shown_events, shown_number
+from pyotter.modules.visualize.utilities import THEME
 from pyotter.modules.planner import PlanningError
 from pyotter.modules.world import ParkedVehicle
 
@@ -220,6 +223,66 @@ class Requirements(FigureTest):
         with self.assertRaises(ValueError):
             Visualize.requirements([])
 
+
+def hud_run():
+    run = steady_run("hud", samples=100)
+    run.add_event(1.0, TelemetryEventKind.HAZARD_SEEN, hazard_id="pedestrian", distance_m=41.6)
+    run.add_event(2.0, TelemetryEventKind.HAZARD_TRIGGERED, hazard_id="pedestrian", behavior="walk_along")
+    run.add_event(2.5, TelemetryEventKind.COLLISION, other="walker.pedestrian.0001")
+    return run
+
+
+@unittest.skipIf(matplotlib is None, "needs matplotlib")
+class Hud(unittest.TestCase):
+    def test_a_frame_is_transparent_except_for_its_panels(self):
+        image = Visualize.hud_frame(hud_run(), 10, (640, 360))
+        self.assertEqual(image.size, (640, 360))
+        self.assertEqual(image.mode, "RGBA")
+        self.assertEqual(image.getpixel((320, 200))[3], 0)
+        self.assertGreater(image.getpixel((20, 300))[3], 0)
+
+    def test_a_sample_past_the_end_draws_the_last_one(self):
+        run = hud_run()
+        last = Visualize.hud_frame(run, len(run) - 1, (320, 180))
+        past = Visualize.hud_frame(run, len(run) + 50, (320, 180))
+        self.assertEqual(last.tobytes(), past.tobytes())
+
+    def test_banners_show_recent_events_newest_first(self):
+        run = hud_run()
+        self.assertEqual(shown_events(run, 0.5), [])
+        shown = shown_events(run, 2.6)
+        self.assertEqual([event.kind for event in shown],
+                         [TelemetryEventKind.COLLISION, TelemetryEventKind.HAZARD_TRIGGERED,
+                          TelemetryEventKind.HAZARD_SEEN])
+        self.assertEqual(shown_events(run, 4.5)[0].kind, TelemetryEventKind.COLLISION)
+        self.assertEqual(shown_events(run, 10.0), [])
+
+    def test_banners_say_what_happened(self):
+        texts = [event_text(event) for event in hud_run().events]
+        self.assertEqual(texts, ["pedestrian seen at 42 m", "pedestrian starts to walk along",
+                                 "collision with walker.pedestrian.0001"])
+
+    def test_small_negative_values_read_zero(self):
+        self.assertEqual(f"{shown_number(-0.04, 1):.1f}", "0.0")
+        self.assertEqual(f"{shown_number(-0.3, 0):.0f}", "0")
+
+    def test_braking_is_colored_by_how_hard_it_is(self):
+        self.assertEqual(acceleration_color(1.0, 3.4, 7.5), THEME.hud.accelerating_color)
+        self.assertEqual(acceleration_color(-2.0, 3.4, 7.5), THEME.hud.braking_color)
+        self.assertEqual(acceleration_color(-5.0, 3.4, 7.5), THEME.hud.hard_braking_color)
+        self.assertEqual(acceleration_color(-15.0, 3.4, 7.5), THEME.hud.past_braking_limit_color)
+
+    def test_a_long_name_is_cut_to_fit_its_panel(self):
+        run = hud_run()
+        run.scenario_name = "town10-" + "x" * 200
+        image = Visualize.hud_frame(run, 0, (1280, 720))
+        right_of_panel = [image.getpixel((x, 50))[3] for x in range(330, 380)]
+        self.assertEqual(max(right_of_panel), 0)
+
+    def test_a_run_without_samples_is_refused(self):
+        empty = DrivingScenarioTelemetry("x", "g", "m", 1, "naive", 0.0, DriverModel(), 0.05)
+        with self.assertRaises(ValueError):
+            Visualize.hud_frame(empty, 0)
 
 @unittest.skipIf(rerun is None, "rerun is not installed")
 class Replay(unittest.TestCase):

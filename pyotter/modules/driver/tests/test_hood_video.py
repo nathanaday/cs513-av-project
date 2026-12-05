@@ -10,7 +10,15 @@ from unittest import mock
 
 from pyotter import __main__ as cli
 from pyotter.modules.driver import hood_video
-from pyotter.modules.driver.hood_video import clear_frames, count_frames, ffmpeg_command, frame_path, video_path
+from pyotter.modules.driver.hood_video import (
+    clear_frames,
+    count_frames,
+    ffmpeg_command,
+    frame_path,
+    overlay_command,
+    overlay_video_path,
+    video_path,
+)
 from pyotter.modules.driver.tests.test_driver import telemetry
 
 FFMPEG = shutil.which("ffmpeg")
@@ -108,6 +116,53 @@ class Encoding(unittest.TestCase):
             self.assertEqual([path.name for path in folder.iterdir()], ["notes.txt"])
 
 
+def write_video(path: Path, count: int) -> None:
+    """A 64x48 test-pattern mp4 at 20 fps."""
+    subprocess.run([FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=64x48:rate=20",
+                    "-frames:v", str(count), "-pix_fmt", "yuv420p", str(path)], check=True)
+
+
+def solid_image(size: tuple[int, int], rgba: tuple[int, int, int, int]) -> bytes:
+    return bytes(rgba) * (size[0] * size[1])
+
+
+class Overlay(unittest.TestCase):
+    def test_the_overlaid_video_sits_beside_the_plain_one(self):
+        self.assertEqual(overlay_video_path(Path("runs/town10-hood.mp4")), Path("runs/town10-hood-hud.mp4"))
+
+    def test_the_command_reads_raw_images_at_the_videos_rate(self):
+        command = overlay_command(Path("v.mp4"), Path("o.mp4"), 20.0, (64, 48))
+        self.assertEqual(command[command.index("-video_size") + 1], "64x48")
+        self.assertEqual(command[command.index("-framerate") + 1], "20")
+        self.assertEqual(command[command.index("-pix_fmt") + 1], "rgba")
+        self.assertIn("-", command)
+        self.assertEqual(command[-1], "o.mp4")
+
+    def test_without_ffmpeg_nothing_is_written(self):
+        with mock.patch.object(hood_video.shutil, "which", return_value=None):
+            with self.assertRaises(FileNotFoundError):
+                hood_video.overlay(Path("v.mp4"), Path("o.mp4"), 20.0, (64, 48), [])
+
+    @unittest.skipUnless(FFMPEG and FFPROBE, "needs ffmpeg and ffprobe")
+    def test_every_frame_is_covered_and_extra_images_are_left_unread(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            video = Path(tmp) / "run-hood.mp4"
+            write_video(video, 10)
+            self.assertEqual(hood_video.video_size(video), (64, 48))
+            self.assertEqual(hood_video.video_frames(video), 10)
+            images = (solid_image((64, 48), (255, 0, 0, 255)) for _ in range(40))
+            output = hood_video.overlay(video, overlay_video_path(video), 20.0, (64, 48), images)
+            stream = probe(output)
+            self.assertEqual(stream["nb_read_frames"], "10")
+            self.assertEqual(stream["r_frame_rate"], "20/1")
+            pixel = subprocess.run([FFMPEG, "-loglevel", "error", "-i", str(output), "-frames:v", "1",
+                                    "-vf", "crop=2:2:32:24", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                                   check=True, capture_output=True).stdout
+            red, green, blue = pixel[:3]
+            self.assertGreater(red, 200)
+            self.assertLess(green + blue, 60)
+
+
 class CommandLine(unittest.TestCase):
     def test_recording_is_off_unless_asked_for(self):
         parser = cli._parser()
@@ -135,6 +190,27 @@ class CommandLine(unittest.TestCase):
             stream = probe(Path(tmp) / "town10-hood.mp4")
             self.assertEqual(stream["nb_read_frames"], "12")
             self.assertEqual(stream["r_frame_rate"], "20/1")
+
+    def test_the_display_is_off_unless_asked_for(self):
+        parser = cli._parser()
+        self.assertFalse(parser.parse_args(["video", "a.json.gz"]).hud)
+        self.assertTrue(parser.parse_args(["video", "a.json.gz", "--hud"]).hud)
+        self.assertTrue(parser.parse_args(["drive", "a.json.gz", "--record", "--hud"]).hud)
+
+    @unittest.skipUnless(FFMPEG and FFPROBE, "needs ffmpeg and ffprobe")
+    def test_the_display_is_drawn_over_a_video_whose_frames_are_gone(self):
+        try:
+            import matplotlib  # noqa: F401
+        except ImportError:
+            self.skipTest("needs matplotlib")
+        with tempfile.TemporaryDirectory() as tmp:
+            scenario = Path(tmp) / "town10.json.gz"
+            telemetry(samples=12).save(Path(tmp) / "town10-telemetry.json.gz")
+            write_video(Path(tmp) / "town10-hood.mp4", 12)
+            with contextlib.redirect_stdout(io.StringIO()):
+                status = cli.main(["video", str(scenario), "--hud"])
+            self.assertEqual(status, 0)
+            self.assertEqual(probe(Path(tmp) / "town10-hood-hud.mp4")["nb_read_frames"], "12")
 
 
 if __name__ == "__main__":

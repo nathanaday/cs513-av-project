@@ -51,7 +51,7 @@ Telemetry records the path of each pedestrian while it is in the run, as `road_u
 
 `Driver.catalog(paths)` reads scenario files for viewing and groups them by the forecast they share, then by the roll they share. It reads a file whose driver has fields this version does not know, which `DrivingScenario.load` refuses.
 
-`Driver.run(scenario, record=folder)` also records the drive from a camera on the car's hood, writing one PNG per simulation tick into `folder`. It needs a CARLA server that renders. `Driver.video(folder, delta_s)` encodes those frames with ffmpeg to an mp4 beside the folder, at one frame per tick, so the video plays in real time. On the command line, `python -m pyotter drive SCENARIO --record` does both, and `python -m pyotter video SCENARIO` encodes a recorded drive's frames again, for example on a machine that has ffmpeg.
+`Driver.run(scenario, record=folder)` also records the drive from a camera on the car's hood, writing one PNG per simulation tick into `folder`. It needs a CARLA server that renders. `Driver.video(folder, delta_s)` encodes those frames with ffmpeg to an mp4 beside the folder, at one frame per tick, so the video plays in real time. On the command line, `python -m pyotter drive SCENARIO --record` does both, and `python -m pyotter video SCENARIO` encodes a recorded drive's frames again, for example on a machine that has ffmpeg. Add `--hud` to either command to also write `NAME-hood-hud.mp4`, the video with the run's telemetry drawn over it by `Visualize.hud`. `video --hud` also works on a recording whose frames were already encoded and removed, since it draws over the mp4.
 
 
 ### Visualize module
@@ -70,9 +70,11 @@ Visualize.gap(runs)
 Visualize.acceleration(runs)
 Visualize.requirements(runs)   # one figure per safety requirement
 Visualize.replay(run, scenario, "run.rrd")   # a Rerun recording; open it with `rerun run.rrd`
+Visualize.hud(run, "run-hood.mp4")   # the hood video with telemetry drawn over it, as run-hood-hud.mp4
+Visualize.hud_frame(run, index)      # one frame of that display, to preview it
 ```
 
-Labels, colors, layout, and plotting code belong here and nowhere else. The colors and sizes are the `view` section of `config.yaml`. matplotlib is optional (`pip install 'pyotter[view]'`) and is imported only when a figure is made. rerun is optional in the same way (`pip install 'pyotter[replay]'`, Python 3.11 or later).
+Labels, colors, layout, and plotting code belong here and nowhere else. The colors and sizes are the `view` section of `config.yaml`. matplotlib is optional (`pip install 'pyotter[view]'`) and is imported only when a figure is made. The heads-up display is drawn with Pillow, which comes with matplotlib, and needs ffmpeg and ffprobe on the PATH to lay it over a video. rerun is optional in the same way (`pip install 'pyotter[replay]'`, Python 3.11 or later).
 
 
 ## Concepts

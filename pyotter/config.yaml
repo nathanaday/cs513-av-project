@@ -277,6 +277,48 @@ view:
     route_radius_m: 0.35
     collision_radius_m: 1.2
     route_lift_m: 0.05                  # the route is drawn this far above the lanes, to stay in view
+  # Visualize.hud: telemetry drawn over a recorded drive's video. Sizes are pixels of a
+  # 720-pixel-high frame and scale with the frame's height.
+  hud:
+    panel: "#0b0b0b"
+    panel_alpha: 150
+    track: "#52514e"
+    text: "#fcfcfb"
+    text_muted: "#c3c2b7"
+    margin_px: 24
+    padding_px: 16
+    gap_px: 10
+    small_font_px: 15
+    font_px: 19
+    big_font_px: 54
+    bar_px: 12
+    tick_px: 22
+    speed_panel_px: [430, 196]
+    controls_panel_px: [210, 196]
+    run_panel_px: [300, 146]
+    banner_px: [520, 40]
+    banner_s: 3.0                       # how long an event stays on screen
+    speed_headroom: 1.1                 # the speed bar ends this far past the fastest speed of the run
+    speed_color: "#fcfcfb"
+    plan_color: "#6aa6f0"
+    allowed_color: "#eb6834"
+    limit_color: "#e34948"
+    accelerating_color: "#1baf7a"
+    braking_color: "#6aa6f0"
+    hard_braking_color: "#eda100"       # past the comfort threshold
+    past_braking_limit_color: "#e34948" # past the car's braking limit on a dry road
+    throttle_color: "#1baf7a"
+    brake_color: "#e34948"
+    steer_color: "#fcfcfb"
+    # The banner of each event kind. Kinds left out are not shown.
+    event_colors:
+      collision: "#e34948"
+      hazard_seen: "#eda100"
+      hazard_triggered: "#eda100"
+      hazard_started: "#52514e"
+      hazard_blocked: "#52514e"
+      hazard_ended: "#52514e"
+      arrived: "#1baf7a"
   topology:
     size_in: 10
     dpi: 100

@@ -11,7 +11,7 @@ from ...core.utilities.config import CONFIG
 from ...core.utilities.stl import eventually, signal
 from ..planner.models.planner_computed_waypoints import PlannerComputedWaypoints
 from ..world.models.world_hazard_spawns import WorldHazardSpawns
-from .hood_video import encode, video_path
+from .hood_video import count_frames, encode, video_path
 from .models.driver_model import DriverModel
 from .models.driving_safety_evaluation import DrivingSafetyEvaluation, RequirementResult, SafetyRequirement
 from .models.driving_scenario import DrivingScenario
@@ -88,6 +88,16 @@ class Driver:
             are kept and the ffmpeg command that would encode them is printed.
         """
         return encode(frames, video_path(frames), 1.0 / delta_s, keep_frames=keep_frames)
+
+    @staticmethod
+    def video_of(frames: Path) -> Path:
+        """The mp4 that `Driver.video` writes for a frames folder: `run-hood/` gives `run-hood.mp4`."""
+        return video_path(frames)
+
+    @staticmethod
+    def has_frames(frames: Path) -> bool:
+        """Whether a frames folder still holds a recording to encode."""
+        return count_frames(frames) > 0
 
     @staticmethod
     def road_users(telemetry: DrivingScenarioTelemetry, graph: WorldRoadGraph) -> list[RoadUserTrack]:

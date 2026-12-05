@@ -28,6 +28,8 @@ from .driver_drawing import (
     speeds_kmh,
     time_chart,
 )
+from ..driver.hood_video import overlay, overlay_video_path, video_frames, video_size
+from .hud_drawing import HudPainter
 from .replay_drawing import (
     blueprint,
     log_car,
@@ -57,6 +59,7 @@ from .world_drawing import (
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
+    from PIL.Image import Image
 
 
 class Visualize:
@@ -413,3 +416,57 @@ class Visualize:
         rec.flush()
         rec.disconnect()
         return path
+
+    @staticmethod
+    def hud_frame(telemetry: DrivingScenarioTelemetry, index: int, size: tuple[int, int] = (1280, 720)) -> Image:
+        """Draw the heads-up display of one sample of a run, to preview what `Visualize.hud` lays over a video.
+
+        The display shows the speed against the plan, the driver's chosen speed
+        and the limit; the acceleration against the comfort threshold and the
+        car's braking limit; throttle, brake and steering; the time, progress
+        along the route, the gap ahead and the driver's sight; and a banner for
+        each event of the last few seconds.
+
+        Args:
+            telemetry: The run.
+            index: The sample, from 0. Past the last sample, the last one is drawn.
+            size: The width and height of the frame, in pixels.
+
+        Returns:
+            A transparent RGBA Pillow image.
+
+        Raises:
+            ImportError: If matplotlib or Pillow is not installed.
+            ValueError: If the run has no samples.
+        """
+        width, height = size
+        return HudPainter(telemetry, width, height, "Visualize.hud_frame").frame(index)
+
+    @staticmethod
+    def hud(telemetry: DrivingScenarioTelemetry, video: str | Path, output: str | Path | None = None) -> Path:
+        """Lay the run's heads-up display over its hood camera video, frame by frame.
+
+        Frame k of a recorded drive shows the world at sample k, so frame k
+        gets the display of sample k, as `Visualize.hud_frame` draws it.
+        Frames past the last sample keep its display.
+
+        Args:
+            telemetry: The run.
+            video: The hood camera's video of the run, such as `run-hood.mp4`.
+            output: Where to write the result. Defaults to `run-hood-hud.mp4` beside the video.
+
+        Returns:
+            The path of the result.
+
+        Raises:
+            ImportError: If matplotlib or Pillow is not installed.
+            ValueError: If the run has no samples.
+            FileNotFoundError: If ffmpeg or ffprobe is not on the PATH.
+            subprocess.CalledProcessError: If ffmpeg or ffprobe fails.
+        """
+        video = Path(video)
+        output = Path(output) if output else overlay_video_path(video)
+        size = video_size(video)
+        painter = HudPainter(telemetry, size[0], size[1], "Visualize.hud")
+        images = (painter.frame(index).tobytes() for index in range(video_frames(video)))
+        return overlay(video, output, 1.0 / telemetry.delta_s, size, images)
