@@ -258,3 +258,113 @@ class Evaluation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _FakeCarla:
+    """Just enough of the carla module for the walkers."""
+
+    class Location:
+        def __init__(self, x=0.0, y=0.0, z=0.0):
+            self.x, self.y, self.z = x, y, z
+
+    class Vector3D(Location):
+        pass
+
+    class Rotation:
+        def __init__(self, yaw=0.0):
+            self.yaw = yaw
+
+    class Transform:
+        def __init__(self, location, rotation):
+            self.location, self.rotation = location, rotation
+
+    class WalkerControl:
+        def __init__(self, direction, speed):
+            self.direction, self.speed = direction, speed
+
+
+class _FakeActor:
+    def __init__(self, transform):
+        self.id = id(self)
+        self.location = transform.location
+        self.controls = []
+
+    def get_location(self):
+        return self.location
+
+    def apply_control(self, control):
+        self.controls.append(control)
+
+    def destroy(self):
+        pass
+
+
+class _FakeWorld:
+    def get_blueprint_library(self):
+        return self
+
+    def filter(self, pattern):
+        return [type("Blueprint", (), {"id": "walker.pedestrian.0001"})()]
+
+    def try_spawn_actor(self, blueprint, transform):
+        return _FakeActor(transform)
+
+
+class Walkers(unittest.TestCase):
+    def setUp(self):
+        from pyotter.core.models.world_road_graph import SegmentPosition
+        from pyotter.modules.driver.carla_runner import _CarState, _Walkers
+        from pyotter.modules.world import EventSpawn
+        self.CarState = _CarState
+        self.graph = WorldRoadGraph.from_template("town10")
+        self.segment = self.graph.get_segment("r15.s0.l-1")
+        middle = self.segment.length_m / 2
+        events = (
+            EventSpawn("pedestrian", SegmentPosition(self.segment.id, middle), 1.0),
+            EventSpawn("pedestrian", SegmentPosition(self.segment.id, middle), 1.0, ahead_m=15.0),
+        )
+        self.record = telemetry(samples=1)
+        self.walkers = _Walkers(_FakeCarla, _FakeWorld(), self.graph, events, self.record, {self.segment.id})
+        self.x, self.y, _ = self.segment.point_at(middle)
+        self.yaw = self.segment.heading_at(middle)
+
+    def car_behind(self, meters, route=True):
+        """The car on the lane, this many meters before the walkers, facing them."""
+        yaw = math.radians(self.yaw)
+        return self.CarState(self.x - meters * math.cos(yaw), self.y - meters * math.sin(yaw), 0.0, self.yaw, 8.0)
+
+    def test_a_walker_that_waits_steps_out_only_once_the_car_is_close(self):
+        self.walkers.update(1.0, self.car_behind(60.0))
+        crossing, waiting = self.walkers.walking
+        self.assertEqual(len(crossing.actor.controls), 1)
+        self.assertEqual(waiting.actor.controls, [])
+        self.walkers.update(1.05, self.car_behind(40.0))
+        self.assertEqual(waiting.end_s, math.inf)
+        self.assertEqual(waiting.actor.controls, [])
+        self.walkers.update(1.10, self.car_behind(12.0))
+        self.assertLess(waiting.end_s, math.inf)
+        self.assertEqual(waiting.detail["stepped_out_s"], 1.10)
+        self.assertLess(waiting.detail["car_m"], 15.0)
+
+    def test_a_walker_ignores_a_car_behind_it_or_off_the_route_and_gives_up_in_time(self):
+        self.walkers.route_segments = set()
+        self.walkers.update(1.0, self.car_behind(5.0))
+        waiting = self.walkers.walking[1]
+        self.walkers.update(2.0, self.car_behind(5.0))
+        self.assertEqual(waiting.end_s, math.inf)
+        self.walkers.route_segments = {self.segment.id}
+        self.walkers.update(3.0, self.car_behind(-5.0))
+        self.assertEqual(waiting.end_s, math.inf)
+        from pyotter.core.utilities.config import CONFIG
+        self.walkers.update(1.0 + CONFIG.driver.runner.walker.wait_s, self.car_behind(80.0))
+        self.assertIsNone(waiting.detail["car_m"])
+        self.assertLess(waiting.end_s, math.inf)
+
+    def test_a_waiting_walker_stands_outside_the_cars_path(self):
+        from pyotter.core.utilities.config import CONFIG
+        self.walkers.update(1.0, self.car_behind(60.0))
+        settings = CONFIG.driver.runner.walker
+        waiting = self.walkers.walking[1].actor.get_location()
+        off = math.hypot(waiting.x - self.x, waiting.y - self.y)
+        self.assertAlmostEqual(off, settings.wait_off_m, places=3)
+        self.assertGreater(off, CONFIG.driver.controller.path_half_width_m + settings.radius_m)

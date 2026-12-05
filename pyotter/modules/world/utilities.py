@@ -8,6 +8,7 @@ import random
 
 from ...core.models.world_hazard_library import LOW_VISIBILITY, HazardKind, WorldHazardLibrary
 from ...core.models.world_road_graph import RoadGraphError, SegmentPosition, WorldRoadGraph
+from ...core.utilities.config import CONFIG
 from ...core.utilities.sun import glare_strength, night_loss_at, sun_position
 from .models.world_hazard_spawns import ConditionSpawn, EventSpawn, SunGlare
 
@@ -58,24 +59,31 @@ def roll_events(graph: WorldRoadGraph, seed: int, duration_s: float) -> list[Eve
     """Draw each event once per second on each segment it is assigned to.
 
     Every second takes the same three draws whether or not an event starts, so
-    a longer duration only appends events after the earlier ones.
+    a longer duration only appends events after the earlier ones. Whether an
+    event waits for the car, and for how close, uses a separate stream, so it
+    does not change any times or places.
 
     Returns:
         The event starts, in time order.
     """
+    near_m, far_m = CONFIG.world.pedestrians.ahead_m
     spawns = []
     for sid in sorted(graph.segments):
         segment = graph.segments[sid]
         for item in sorted(segment.hazard_probabilities, key=lambda item: item.hazard_id):
             stream = random_stream(seed, sid, item.hazard_id)
+            ahead_stream = random_stream(seed, sid, f"{item.hazard_id}|ahead")
             for second in range(math.ceil(duration_s)):
                 occurs = stream.random()
                 fraction = stream.random()
                 along = stream.random()
                 start_s = second + fraction
                 if occurs < item.probability and start_s < duration_s:
+                    waits = ahead_stream.random()
+                    distance = ahead_stream.random()
+                    ahead_m = near_m + distance * (far_m - near_m) if waits < item.ahead_probability else None
                     position = SegmentPosition(sid, along * segment.length_m)
-                    spawns.append(EventSpawn(item.hazard_id, position, start_s))
+                    spawns.append(EventSpawn(item.hazard_id, position, start_s, ahead_m))
     spawns.sort(key=lambda spawn: (spawn.start_s, spawn.position.segment_id, spawn.hazard_id))
     return spawns
 

@@ -126,29 +126,40 @@ class _Walker:
     control: object
     end_s: float
     detail: dict
+    waits_for_m: float | None = None   # None once it is walking
+    give_up_s: float = math.inf
+    walk_s: float = 0.0
 
 
 class _Walkers:
-    """The pedestrians of a run: each rolled event becomes a walker crossing the lane."""
+    """The pedestrians of a run: each rolled event becomes a walker crossing the lane.
+
+    If the event has `ahead_m`, the walker waits off the road until the car is that close.
+    """
 
     def __init__(self, carla, world, graph: WorldRoadGraph, events: tuple[EventSpawn, ...],
-                 telemetry: DrivingScenarioTelemetry):
+                 telemetry: DrivingScenarioTelemetry, route_segments: set[str]):
         self.carla = carla
         self.world = world
         self.graph = graph
         self.telemetry = telemetry
+        self.route_segments = route_segments
         self.pending = list(events)
         self.walking: list[_Walker] = []
         self.attempts = 0
         blueprints = world.get_blueprint_library().filter("walker.pedestrian.*")
         self.blueprints = sorted(blueprints, key=lambda blueprint: blueprint.id)
 
-    def update(self, now_s: float) -> None:
-        """Start the events that are due, keep the walkers walking, and remove those that have crossed."""
+    def update(self, now_s: float, car: _CarState) -> None:
+        """Start the events that are due, move the walkers, and remove those that have crossed."""
         while self.pending and self.pending[0].start_s <= now_s:
             self._start(self.pending.pop(0), now_s)
         for walker in list(self.walking):
-            if now_s >= walker.end_s:
+            if walker.waits_for_m is not None:
+                car_m = self._car_coming_within(walker, car)
+                if car_m is not None or now_s >= walker.give_up_s:
+                    self._step_out(walker, now_s, car_m)
+            elif now_s >= walker.end_s:
                 walker.actor.destroy()
                 self.walking.remove(walker)
                 self.telemetry.add_event(now_s, TelemetryEventKind.HAZARD_ENDED, **walker.detail)
@@ -156,7 +167,7 @@ class _Walkers:
                 walker.actor.apply_control(walker.control)
 
     def _start(self, event: EventSpawn, now_s: float) -> None:
-        """Place a walker to the right of the lane, facing across it, and set it walking."""
+        """Place a walker to the right of the lane, facing across it. It starts walking, or waits for the car."""
         carla = self.carla
         settings = SETTINGS.walker
         segment = self.graph.get_segment(event.position.segment_id)
@@ -164,9 +175,11 @@ class _Walkers:
         heading = math.radians(segment.heading_at(event.position.offset_m))
         right_x = -math.sin(heading)
         right_y = math.cos(heading)
+        waits = event.ahead_m is not None
+        off_m = settings.wait_off_m if waits else settings.start_off_m
         location = carla.Location(
-            x + right_x * settings.start_off_m,
-            y + right_y * settings.start_off_m,
+            x + right_x * off_m,
+            y + right_y * off_m,
             z + settings.spawn_lift_m,
         )
         place = carla.Transform(location, carla.Rotation(yaw=math.degrees(heading) - 90.0))
@@ -181,10 +194,36 @@ class _Walkers:
         if actor is None:
             self.telemetry.add_event(now_s, TelemetryEventKind.HAZARD_BLOCKED, **detail)
             return
-        self.telemetry.add_event(now_s, TelemetryEventKind.HAZARD_STARTED, **detail)
         control = carla.WalkerControl(direction=carla.Vector3D(-right_x, -right_y, 0.0), speed=settings.speed_mps)
-        end_s = now_s + settings.walk_m / settings.speed_mps
-        self.walking.append(_Walker(actor, control, end_s, detail))
+        walk_s = (settings.walk_m + off_m - settings.start_off_m) / settings.speed_mps
+        if waits:
+            detail["ahead_m"] = round(event.ahead_m, 2)
+            self.telemetry.add_event(now_s, TelemetryEventKind.HAZARD_STARTED, **detail)
+            self.walking.append(_Walker(actor, control, math.inf, detail, event.ahead_m, now_s + settings.wait_s, walk_s))
+            return
+        self.telemetry.add_event(now_s, TelemetryEventKind.HAZARD_STARTED, **detail)
+        self.walking.append(_Walker(actor, control, now_s + walk_s, detail))
+
+    def _car_coming_within(self, walker: _Walker, car: _CarState) -> float | None:
+        """How far the car is from a waiting walker, if it is coming toward it on its route and close enough.
+        Otherwise None."""
+        if walker.detail["segment_id"] not in self.route_segments:
+            return None
+        location = walker.actor.get_location()
+        dx = location.x - car.x
+        dy = location.y - car.y
+        yaw = math.radians(car.yaw_deg)
+        in_front = dx * math.cos(yaw) + dy * math.sin(yaw) > 0.0
+        distance = math.hypot(dx, dy)
+        return distance if in_front and distance <= walker.waits_for_m else None
+
+    def _step_out(self, walker: _Walker, now_s: float, car_m: float | None) -> None:
+        """Start a waiting walker crossing. `car_m` is None if it gave up waiting."""
+        walker.waits_for_m = None
+        walker.end_s = now_s + walker.walk_s
+        walker.detail["stepped_out_s"] = round(now_s, 2)
+        walker.detail["car_m"] = None if car_m is None else round(car_m, 2)
+        walker.actor.apply_control(walker.control)
 
     def circles(self) -> list[tuple[float, float, float]]:
         """Each walker now, as (x, y, radius)."""
@@ -237,7 +276,8 @@ class _ScenarioRun:
         )
         self.follower = RouteFollower(scenario.graph, scenario.route)
         self.speed_control = SpeedControl(scenario.driver, self.grip)
-        self.walkers = _Walkers(carla, world, scenario.graph, spawns.events, self.telemetry)
+        route_segments = set(scenario.route.segment_ids)
+        self.walkers = _Walkers(carla, world, scenario.graph, spawns.events, self.telemetry, route_segments)
 
     def set_up(self) -> None:
         """Fix the tick, set the weather, and place the car with its collision sensor."""
@@ -343,8 +383,8 @@ class _ScenarioRun:
         """
         driver = self.scenario.driver
         sun = self.scenario.spawns.sun
-        self.walkers.update(now_s)
         car = self._car_state()
+        self.walkers.update(now_s, car)
         self.progress_m = self.follower.locate(car.x, car.y, self.progress_m)
         target_mps, limit_mps, _ = self.follower.plan_at(self.progress_m)
         remaining_m = self.follower.length_m - self.progress_m

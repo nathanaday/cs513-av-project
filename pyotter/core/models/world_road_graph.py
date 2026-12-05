@@ -75,10 +75,17 @@ def severity_of_level(level: str) -> float:
 
 @dataclass(frozen=True)
 class HazardProbability:
-    """An event's probability on one segment: the chance per second that one starts."""
+    """An event's probability on one segment.
+
+    Attributes:
+        probability: The chance per second that one starts.
+        ahead_probability: The chance that it waits for the car before going.
+            0 if it never waits.
+    """
 
     hazard_id: str
     probability: float
+    ahead_probability: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -161,12 +168,13 @@ class RoadSegment:
     def in_junction(self) -> bool:
         return self.junction_id is not None
 
-    def assign_hazard_probability(self, assignments: Iterable[HazardProbability | tuple[Hazard | str, float]]) -> None:
+    def assign_hazard_probability(self, assignments: Iterable[HazardProbability | tuple]) -> None:
         """Set the probability of each given event, replacing an earlier value for the same event.
 
         Args:
             assignments: Each is a `HazardProbability`, or a pair of an event
-                (or its id) and its chance per second, from 0 to 1.
+                (or its id) and its chance per second, from 0 to 1. An optional
+                third value is its `ahead_probability`.
 
         Raises:
             RoadGraphError: If a hazard is a condition, or a probability is not
@@ -179,13 +187,13 @@ class RoadSegment:
             current[item.hazard_id] = item
         self.hazard_probabilities = list(current.values())
 
-    def _as_hazard_probability(self, assignment: HazardProbability | tuple[Hazard | str, float]) -> HazardProbability:
+    def _as_hazard_probability(self, assignment: HazardProbability | tuple) -> HazardProbability:
         if isinstance(assignment, HazardProbability):
             return assignment
-        hazard, probability = assignment
+        hazard, probability, *ahead = assignment
         if isinstance(hazard, Hazard) and hazard.kind is not HazardKind.EVENT:
             raise RoadGraphError(f"{hazard.id} is a condition; set it for the whole world with set_condition")
-        return HazardProbability(hazard_id_of(hazard), float(probability))
+        return HazardProbability(hazard_id_of(hazard), float(probability), float(ahead[0]) if ahead else 0.0)
 
     def hazard_probability(self, hazard: Hazard | str) -> float:
         """The chance per second that the event starts here, or 0 if it is not assigned."""
@@ -193,6 +201,14 @@ class RoadSegment:
         for item in self.hazard_probabilities:
             if item.hazard_id == wanted:
                 return item.probability
+        return 0.0
+
+    def ahead_probability(self, hazard: Hazard | str) -> float:
+        """The chance that the event waits for the car here, or 0 if it is not assigned."""
+        wanted = hazard_id_of(hazard)
+        for item in self.hazard_probabilities:
+            if item.hazard_id == wanted:
+                return item.ahead_probability
         return 0.0
 
     def clear_hazard_probabilities(self) -> None:
@@ -331,7 +347,9 @@ class WorldRoadGraph:
         events = []
         for sid, segment in self.segments.items():
             for item in segment.hazard_probabilities:
-                events.append((sid, item.hazard_id, item.probability))
+                # skip it when 0 so older forecasts keep the same hash
+                ahead = (item.ahead_probability,) if item.ahead_probability else ()
+                events.append((sid, item.hazard_id, item.probability, *ahead))
         conditions = [
             (forecast.hazard_id, forecast.probability, forecast.severity, forecast.variability)
             for forecast in self.conditions.values()
@@ -443,6 +461,10 @@ def _check_probability(sid: str, item: HazardProbability) -> None:
     if not _is_share(item.probability):
         raise RoadGraphError(
             f"{sid}: probability of {item.hazard_id} must be between 0 and 1, got {item.probability!r}"
+        )
+    if not _is_share(item.ahead_probability):
+        raise RoadGraphError(
+            f"{sid}: ahead probability of {item.hazard_id} must be between 0 and 1, got {item.ahead_probability!r}"
         )
 
 
