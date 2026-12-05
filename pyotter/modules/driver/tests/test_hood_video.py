@@ -94,7 +94,18 @@ class Encoding(unittest.TestCase):
             stream = probe(video_path(folder))
             self.assertEqual(stream["nb_read_frames"], "30")
             self.assertEqual(stream["r_frame_rate"], "20/1")
-            self.assertEqual(count_frames(folder), 30)
+            self.assertFalse(folder.exists())
+
+    @unittest.skipUnless(FFMPEG and FFPROBE, "needs ffmpeg and ffprobe")
+    def test_frames_are_kept_when_asked_and_with_other_files_in_their_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "run-hood"
+            write_frames(folder, 5)
+            self.assertTrue(hood_video.encode(folder, video_path(folder), 20.0, lambda line: None, keep_frames=True))
+            self.assertEqual(count_frames(folder), 5)
+            (folder / "notes.txt").write_text("mine")
+            self.assertTrue(hood_video.encode(folder, video_path(folder), 20.0, lambda line: None))
+            self.assertEqual([path.name for path in folder.iterdir()], ["notes.txt"])
 
 
 class CommandLine(unittest.TestCase):

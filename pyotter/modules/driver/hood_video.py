@@ -32,6 +32,13 @@ def clear_frames(folder: Path) -> None:
             path.unlink()
 
 
+def remove_frames(folder: Path) -> None:
+    """Remove a recording's frames, and the folder too once nothing else is in it."""
+    clear_frames(folder)
+    if not any(folder.iterdir()):
+        folder.rmdir()
+
+
 def count_frames(folder: Path) -> int:
     """How many consecutive frames, from the first, the folder holds."""
     count = 0
@@ -56,10 +63,12 @@ def ffmpeg_command(folder: Path, output: Path, fps: float, ffmpeg: str = "ffmpeg
     ]
 
 
-def encode(folder: Path, output: Path, fps: float, log: Callable[[str], None] = print) -> bool:
-    """Encode a frames folder to an mp4 with ffmpeg, keeping the frames.
+def encode(folder: Path, output: Path, fps: float, log: Callable[[str], None] = print,
+           keep_frames: bool = False) -> bool:
+    """Encode a frames folder to an mp4 with ffmpeg, then remove the frames unless asked to keep them.
 
     One frame per tick at `fps = 1 / delta_s` plays the drive back in real time.
+    Frames that could not be encoded are always kept.
 
     Returns:
         Whether the video was written. Without ffmpeg on the PATH it is not,
@@ -79,4 +88,6 @@ def encode(folder: Path, output: Path, fps: float, log: Callable[[str], None] = 
         return False
     subprocess.run(ffmpeg_command(folder, output, fps, ffmpeg), check=True)
     log(f"video: {output} ({frames} frames at {fps:g} fps)")
+    if not keep_frames:
+        remove_frames(folder)
     return True

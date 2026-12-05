@@ -51,11 +51,13 @@ def _parser() -> argparse.ArgumentParser:
     drive.add_argument("--record", action="store_true",
                        help="also record the hood camera to NAME-hood/ and NAME-hood.mp4 beside the telemetry; "
                             "needs a server that renders")
+    _add_keep_frames_option(drive)
     _add_server_options(drive, CONFIG.carla.drive_timeout_s)
 
     video = commands.add_parser("video", help="encode the hood camera frames of recorded drives to mp4; "
                                               "takes the scenarios and --output the drive was given")
     _add_scenario_options(video)
+    _add_keep_frames_option(video)
 
     evaluate = commands.add_parser("evaluate", help="check telemetry files against the safety requirements")
     evaluate.add_argument("telemetry", nargs="+", type=Path)
@@ -64,6 +66,11 @@ def _parser() -> argparse.ArgumentParser:
     wait = commands.add_parser("wait", help="wait until a CARLA server answers")
     _add_server_options(wait, CONFIG.carla.wait_timeout_s)
     return parser
+
+
+def _add_keep_frames_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--keep-frames", action="store_true",
+                        help="keep the hood camera's frames once the video is written")
 
 
 def _add_scenario_options(parser: argparse.ArgumentParser) -> None:
@@ -118,7 +125,7 @@ def _drive(args: argparse.Namespace) -> int:
         telemetry.save(output)
         print(f"telemetry: {output}")
         print(Driver.evaluate(telemetry).summary())
-        if frames and not Driver.video(frames, telemetry.delta_s):
+        if frames and not Driver.video(frames, telemetry.delta_s, args.keep_frames):
             print(f"or, where ffmpeg is installed: python -m pyotter video {_video_arguments(path, args.output)}")
     return 0
 
@@ -134,7 +141,7 @@ def _video(args: argparse.Namespace) -> int:
     for path in args.scenarios:
         output = _telemetry_path(path, args.output)
         telemetry = DrivingScenarioTelemetry.load(output)
-        if not Driver.video(_recording_folder(output), telemetry.delta_s):
+        if not Driver.video(_recording_folder(output), telemetry.delta_s, args.keep_frames):
             status = 1
     return status
 

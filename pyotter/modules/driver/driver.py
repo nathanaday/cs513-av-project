@@ -73,19 +73,21 @@ class Driver:
         return run_scenario(scenario, host=host, port=port, timeout_s=timeout_s, record=record)
 
     @staticmethod
-    def video(frames: Path, delta_s: float) -> bool:
+    def video(frames: Path, delta_s: float, keep_frames: bool = False) -> bool:
         """Encode a recorded drive's frames to an mp4 beside their folder, playing in real time.
 
         Args:
             frames: The folder the hood camera wrote, such as `run-hood/`. The
                 video is `run-hood.mp4`.
             delta_s: The tick the drive ran at; the video shows one frame per tick.
+            keep_frames: Keep the frames once the video is written. They are
+                removed otherwise.
 
         Returns:
             Whether the video was written. Without ffmpeg it is not; the frames
             are kept and the ffmpeg command that would encode them is printed.
         """
-        return encode(frames, video_path(frames), 1.0 / delta_s)
+        return encode(frames, video_path(frames), 1.0 / delta_s, keep_frames=keep_frames)
 
     @staticmethod
     def road_users(telemetry: DrivingScenarioTelemetry, graph: WorldRoadGraph) -> list[RoadUserTrack]:
