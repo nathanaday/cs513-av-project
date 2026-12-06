@@ -43,7 +43,7 @@ from .controller import (
     walker_too_close,
 )
 from .hood_video import clear_frames, frame_path
-from .map_export import export_graph, export_signal_lanes
+from .map_export import export_graph, export_signals
 from .models.driving_scenario import DrivingScenario
 from .models.driving_scenario_telemetry import NO_GAP_M, DrivingScenarioTelemetry, Outcome, TelemetryEventKind
 from .models.road_user_track import RoadUserTrack
@@ -164,7 +164,7 @@ def export_map(map_name: str, *, host: str = SERVER.host, port: int = SERVER.por
     provenance = (f"read from a CARLA {SERVER.version} server by pyotter on {datetime.date.today().isoformat()}; "
                   f"every segment has pyotter's limit of {limit_kmh:g} km/h, and the map's speed signs are not used")
     graph = export_graph(world, provenance, log)
-    return graph, export_signal_lanes(world, graph)
+    return graph, export_signals(world, graph)
 
 
 def _has_traffic(scenario: DrivingScenario) -> bool:

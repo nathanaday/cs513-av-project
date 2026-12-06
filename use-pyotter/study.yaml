@@ -10,6 +10,10 @@ seeds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
 # of a junction with three lights and three of the 60.4 s cycles of one with four.
 signal_lead_s: 181.2
 
+# Seconds of hazards to roll. A run ends when its roll does, and the slowest trip, eight
+# lights on the town05 detour behind a jam, is planned at about 290 s.
+duration_s: 480.0
+
 # The admission check (otterlab/admission.py).
 noon_h: 12.0                    # a sun-on-one-road story must not move the risk-aware driver at this hour
 same_speed_kmh: 0.5             # speeds closer than this are the same speed
@@ -55,10 +59,10 @@ scenarios:
       time_of_day_h: 8.0
       pedestrians_per_km_s: 0.04
       junction_factor: 3.0
-      hotspots: {895: 10.0, 468: 10.0, 719: 10.0}
+      hotspots: {895: 20.0, 468: 20.0, 719: 20.0}
       signals: true
       traffic_per_km: 8.0
-      traffic_hotspots: {841: 4.0, 532: 4.0}
+      traffic_hotspots: {841: 6.0, 532: 6.0}
       traffic_variability: 0.2
   jammed-avenue:
     map: town05
@@ -69,8 +73,8 @@ scenarios:
       pedestrians_per_km_s: 0.02
       junction_factor: 3.0
       signals: true
-      traffic_per_km: 6.0
-      traffic_hotspots: {562: 4.0, 2240: 4.0, 207: 4.0}
+      traffic_per_km: 8.0
+      traffic_hotspots: {562: 8.0, 2240: 8.0, 207: 8.0, 1427: 8.0}
       traffic_variability: 0.2
   night-runners:
     map: town05
@@ -104,7 +108,7 @@ scenarios:
       time_of_day_h: 13.0
       pedestrians_per_km_s: 0.06
       junction_factor: 3.0
-      hotspots: {841: 10.0, 532: 10.0}
+      hotspots: {841: 25.0, 532: 25.0}
       signals: true
       traffic_per_km: 4.0
   market-crowd:
@@ -115,7 +119,7 @@ scenarios:
       time_of_day_h: 13.0
       pedestrians_per_km_s: 0.06
       junction_factor: 3.0
-      hotspots: {1352: 6.0, 1135: 6.0, 498: 6.0, 576: 6.0}
+      hotspots: {1352: 15.0, 1135: 15.0, 498: 15.0, 576: 15.0}
       signals: true
       traffic_per_km: 4.0
   rain-tips:
@@ -127,7 +131,7 @@ scenarios:
       time_of_day_h: 13.0
       pedestrians_per_km_s: 0.06
       junction_factor: 3.0
-      hotspots: {1352: 6.0, 1135: 6.0, 498: 6.0, 576: 6.0}
+      hotspots: {1352: 15.0, 1135: 15.0, 498: 15.0, 576: 15.0}
       signals: true
       traffic_per_km: 4.0
       conditions:
@@ -155,7 +159,7 @@ scenarios:
       time_of_day_h: 6.5
       pedestrians_per_km_s: 0.06
       junction_factor: 3.0
-      hotspots: {841: 7.5, 532: 7.5}
+      hotspots: {841: 12.0, 532: 12.0}
       signals: true
       traffic_per_km: 8.0
   evening-sun:
@@ -167,6 +171,6 @@ scenarios:
       time_of_day_h: 17.5
       pedestrians_per_km_s: 0.06
       junction_factor: 3.0
-      hotspots: {1352: 6.0, 1135: 6.0, 498: 6.0, 576: 6.0}
+      hotspots: {1352: 15.0, 1135: 15.0, 498: 15.0, 576: 15.0}
       signals: true
       traffic_per_km: 4.0

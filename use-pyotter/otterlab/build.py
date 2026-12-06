@@ -117,6 +117,11 @@ def roll(graph: WorldRoadGraph, seed: int, duration_s: float | None = None) -> W
     return World.roll_hazards(graph, WorldHazardLibrary(), seed=seed, duration_s=duration_s)
 
 
+def duration_of(forecast: str) -> float | None:
+    """How long a forecast is rolled for: the study's duration for its scenarios, or None for `roll` to choose."""
+    return study.duration_s() if study.scenario(forecast) is not None else None
+
+
 def plan(graph: WorldRoadGraph, mode: RouteMode | str, trip: Trip | None = None) -> PlannerComputedWaypoints:
     """A trip planned one way on a forecast: the trip of `otter.yaml` unless another is given.
 
@@ -146,7 +151,7 @@ def make_spawns(forecast: str, seed: int, root: Path | None = None, duration_s: 
     """Store one roll of a named forecast, with its card. Returns the file's path."""
     store = ScenarioStore(root or settings.RUNS)
     graph = forecast_graph(forecast)
-    spawns = roll(graph, seed, duration_s)
+    spawns = roll(graph, seed, duration_s or duration_of(forecast))
     path = store.path(StoredKind.SPAWNS, store.save_spawns(spawns, f"{forecast_name(forecast)}-seed{seed}"))
     cards.ensure(path, lambda: cards.draw_spawns(path, graph, spawns))
     return path
@@ -220,7 +225,7 @@ def build(forecasts: list[str], seeds: list[int] | None = None, output: Path | N
         stem = forecast_name(forecast)
         routes = [plan(graph, mode, trip_of(forecast)) for mode in (modes or default_modes(forecast))]
         for seed in (seeds or default_seeds(forecast)):
-            spawns = roll(graph, seed)
+            spawns = roll(graph, seed, duration_of(forecast))
             roll_name = f"{stem}-seed{seed}"
             for route in routes:
                 mode = route.mode

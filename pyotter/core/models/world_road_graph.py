@@ -275,7 +275,12 @@ class WorldRoadGraph:
             level may fall, as a share of it.
         signal_lead_s: When the car starts, the traffic lights of each junction
             have already run for a time drawn evenly from 0 to this. 0 starts
-            every junction of every run at the start of its cycle.
+            every junction of every run at the start of its cycle. See
+            `set_signal_lead`.
+        signal_cycles: (lane id, green seconds, cycle seconds) for each signal
+            lane: how long its light is green in each cycle of its junction.
+            Held only with a signal lead, where a car meets a light at an
+            unknown point of its cycle.
     """
 
     graph_id: str
@@ -292,6 +297,7 @@ class WorldRoadGraph:
     signal_lanes: tuple[str, ...] = ()
     traffic_variability: float = 0.0
     signal_lead_s: float = 0.0
+    signal_cycles: tuple[tuple[str, float, float], ...] = ()
 
     @property
     def signals(self) -> bool:
@@ -382,6 +388,35 @@ class WorldRoadGraph:
         self.signal_lanes = lanes
         self._check_signals()
 
+    def set_signal_lead(self, lead_s: float, cycles: Iterable[tuple[str, float, float]] | None = None) -> None:
+        """Let each junction's lights have run for a time of their own, up to a lead, when the car starts.
+
+        Args:
+            lead_s: The longest such time. 0 starts every junction at the
+                start of its cycle.
+            cycles: (lane id, green seconds, cycle seconds) for each signal
+                lane. Defaults to those of this map, from the `signals.json`
+                file beside its template.
+
+        Raises:
+            RoadGraphError: If the lead is out of range or set without signals,
+                or a signal lane has no known cycle.
+        """
+        self.signal_lead_s = lead_s
+        self.signal_cycles = ()
+        if lead_s:
+            known = tuple(cycles) if cycles is not None else _map_signal_cycles(self.map_hash)
+            lanes = set(self.signal_lanes)
+            self.signal_cycles = tuple(sorted(cycle for cycle in known if cycle[0] in lanes))
+        self._check_signals()
+
+    def signal_cycle(self, sid: str) -> tuple[float, float] | None:
+        """A signal lane's (green seconds, cycle seconds), or None in a world without a signal lead."""
+        for lane, green_s, cycle_s in self.signal_cycles:
+            if lane == sid:
+                return green_s, cycle_s
+        return None
+
     def has_signal(self, sid: str) -> bool:
         """Whether a traffic light in force controls the entry to this junction lane."""
         return sid in self.signal_lanes
@@ -426,7 +461,7 @@ class WorldRoadGraph:
         if traffic or self.signals:
             parts.append([traffic, self.traffic_variability, self.signals])
         if self.signal_lead_s:
-            parts.append(["signal_lead_s", self.signal_lead_s])
+            parts.append(["signal_lead_s", self.signal_lead_s, self.signal_cycles])
         text = json.dumps(parts)
         return hashlib.sha256(text.encode()).hexdigest()
 
@@ -438,6 +473,7 @@ class WorldRoadGraph:
         self.signal_lanes = ()
         self.traffic_variability = 0.0
         self.signal_lead_s = 0.0
+        self.signal_cycles = ()
 
     def validate(self) -> None:
         """Check that the graph is whole and every value is in range.
@@ -486,13 +522,20 @@ class WorldRoadGraph:
         lead = self.signal_lead_s
         if not isinstance(lead, (int, float)) or not math.isfinite(lead) or lead < 0.0 or (lead and not self.signals):
             raise RoadGraphError(f"signal lead must be 0 or more, and 0 without signals, got {lead!r}")
+        timed = [lane for lane, _, _ in self.signal_cycles]
+        if timed != (sorted(self.signal_lanes) if lead else []):
+            raise RoadGraphError("with a signal lead every signal lane needs its light's cycle, and without one none does")
+        for lane, green_s, cycle_s in self.signal_cycles:
+            if not 0.0 < green_s <= cycle_s or not math.isfinite(cycle_s):
+                raise RoadGraphError(f"{lane}: a light is green for part of its cycle, got {green_s!r} of {cycle_s!r}")
 
     def to_dict(self) -> dict:
         """The graph as plain data.
 
         Fields added after the first files were written are left out while unset,
         so that forecasts without them keep their saved form: a segment's traffic
-        density, the traffic variability, the signal lanes, and the signal lead.
+        density, the traffic variability, the signal lanes, the signal lead, and
+        the signal cycles.
         """
         data = asdict(self)
         for segment in data["segments"].values():
@@ -504,6 +547,8 @@ class WorldRoadGraph:
             del data["signal_lanes"]
         if not data["signal_lead_s"]:
             del data["signal_lead_s"]
+        if not data["signal_cycles"]:
+            del data["signal_cycles"]
         return data
 
     @classmethod
@@ -520,6 +565,8 @@ class WorldRoadGraph:
             fields["spawn_points"] = tuple(SegmentPosition(**raw) for raw in data.get("spawn_points", ()))
             fields["conditions"] = {key: ConditionForecast(**raw) for key, raw in data.get("conditions", {}).items()}
             fields["signal_lanes"] = tuple(data.get("signal_lanes", ()))
+            fields["signal_cycles"] = tuple((lane, float(green_s), float(cycle_s))
+                                            for lane, green_s, cycle_s in data.get("signal_cycles", ()))
             graph = cls(**fields)
         except (KeyError, TypeError) as error:
             raise RoadGraphError(f"malformed road graph: {error}") from None
@@ -554,6 +601,16 @@ def _map_signal_lanes(map_hash: str) -> tuple[str, ...]:
         data = read_json(path)
         if data["map_hash"] == map_hash:
             return tuple(data["signal_lanes"])
+    return ()
+
+
+def _map_signal_cycles(map_hash: str) -> tuple[tuple[str, float, float], ...]:
+    """Each signal lane of a map with its light's green and cycle time, or none if no template lists them."""
+    for path in sorted(TEMPLATES.glob("*.signals.json")):
+        data = read_json(path)
+        if data["map_hash"] == map_hash:
+            return tuple((lane, float(green_s), float(cycle_s))
+                         for lane, (green_s, cycle_s) in data.get("signal_cycles", {}).items())
     return ()
 
 

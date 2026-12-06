@@ -78,11 +78,16 @@ class Driver:
 
     @staticmethod
     def export_map(map_name: str, *, host: str = CONFIG.carla.host, port: int = CONFIG.carla.port,
-                   timeout_s: float = CONFIG.carla.load_timeout_s) -> tuple[WorldRoadGraph, tuple[str, ...]]:
+                   timeout_s: float = CONFIG.carla.load_timeout_s,
+                   ) -> tuple[WorldRoadGraph, dict[str, tuple[float, float]]]:
         """Read a map's road graph, and the lanes its traffic lights control, from a running CARLA server.
 
         Args:
             map_name: The map as CARLA names it, such as "Town05_Opt". The server loads it.
+
+        Returns:
+            The graph, and each lane under a traffic light with its light's
+            (green seconds, cycle seconds).
         """
         from .carla_runner import export_map
 

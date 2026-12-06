@@ -101,7 +101,7 @@ A scenario is made only if its planned routes show its story (`otterlab/admissio
 
 Every study scenario has the signal lead of `study.yaml` (181.2 s), so in each roll every junction's traffic lights are in a phase of their own, and the mean over seeds is the mean over phases.
 
-A scenario with `same_crowd_as` must also forecast the same pedestrians as the scenario it names, so that the pair differs only in the weather or the hour. The files of a study scenario are named after its map, such as `town03-rain-tips-seed1-naive`. The planner's weights and the roll's length come from `build` in `otter.yaml`, as for the other forecasts.
+A scenario with `same_crowd_as` must also forecast the same pedestrians as the scenario it names, so that the pair differs only in the weather or the hour. The files of a study scenario are named after its map, such as `town03-rain-tips-seed1-naive`. The planner's weights come from `build` in `otter.yaml`, as for the other forecasts. A study scenario is rolled for the `duration_s` of `study.yaml`, 480 s, because a trip through eight lights is planned at up to 290 s and a run ends when its roll does.
 
 ## Traffic
 
@@ -113,9 +113,11 @@ Two scripts support the traffic model. Both need a running CARLA server and a Py
 python measure_traffic.py          # what Traffic Manager and the lights do: five questions, with numbers
 python calibrate_traffic.py drive  # 22 drives of one route at six traffic densities
 python calibrate_traffic.py fit    # the planner's three traffic constants, fit to those drives
+python calibrate_lights.py drive   # 52 drives on the study's four maps, each junction's lights in a phase of its own
+python calibrate_lights.py fit     # the planner's stop loss at a light, fit to those drives
 ```
 
-`measure_traffic.py` checks that a run with traffic repeats exactly, that traffic cars keep to their rolled paths, what the lights do, and how traffic cars and red-light runners treat the car. `calibrate_traffic.py fit` prints the values for `planner.traffic` in pyotter's `config.yaml`. Run both again after a change to CARLA's version, the map, or the tick.
+`measure_traffic.py` checks that a run with traffic repeats exactly, that traffic cars keep to their rolled paths, what the lights do, and how traffic cars and red-light runners treat the car. `calibrate_traffic.py fit` and `calibrate_lights.py fit` print the values for `planner.traffic` in pyotter's `config.yaml`. The first fits the wait at a light in the one fixed phase of a forecast without a signal lead, and the second the wait in an unknown phase, which the study's forecasts use. Run all three again after a change to CARLA's version, the map, or the tick.
 
 ## How It Works
 

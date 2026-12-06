@@ -96,17 +96,26 @@ def export_graph(world, provenance: str, log: Callable[[str], None] = lambda lin
     return graph
 
 
-def export_signal_lanes(world, graph: WorldRoadGraph) -> tuple[str, ...]:
-    """The junction lanes of a graph that the map's traffic lights control, in road, section and lane order.
+def export_signals(world, graph: WorldRoadGraph) -> dict[str, tuple[float, float]]:
+    """The junction lanes of a graph that the map's traffic lights control, each with its light's timing.
+
+    A group of lights takes turns: each is green, then yellow, then red for a
+    short time before the next one's turn. A light's cycle is the sum of those
+    times over its group.
+
+    Returns:
+        Lane id to (green seconds, cycle seconds), in road, section and lane order.
 
     Raises:
         RoadGraphError: If a light controls a lane the graph does not have.
     """
-    lanes = set()
+    lanes = {}
     for light in world.get_actors().filter("traffic.traffic_light*"):
+        group = light.get_group_traffic_lights()
+        cycle_s = sum(member.get_green_time() + member.get_yellow_time() + member.get_red_time() for member in group)
         for waypoint in light.get_affected_lane_waypoints():
-            lanes.add((waypoint.road_id, waypoint.section_id, waypoint.lane_id))
-    found = tuple(f"r{road}.s{section}.l{lane}" for road, section, lane in sorted(lanes))
+            lanes[(waypoint.road_id, waypoint.section_id, waypoint.lane_id)] = (light.get_green_time(), cycle_s)
+    found = {f"r{road}.s{section}.l{lane}": lanes[(road, section, lane)] for road, section, lane in sorted(lanes)}
     unknown = [sid for sid in found if sid not in graph.segments]
     if unknown:
         raise RoadGraphError(f"a traffic light controls {unknown[0]}, which the road graph does not have")

@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 
 from pyotter.core.models.world_road_graph import RoadGraphError
-from pyotter.modules.driver.map_export import export_graph, export_signal_lanes, map_hash
+from pyotter.modules.driver.map_export import export_graph, export_signals, map_hash
 
 
 class _Location(SimpleNamespace):
@@ -157,21 +157,30 @@ class Export(unittest.TestCase):
 
 
 class SignalLanes(unittest.TestCase):
-    def light(self, *lanes):
-        return SimpleNamespace(get_affected_lane_waypoints=lambda: [
-            SimpleNamespace(road_id=road, section_id=section, lane_id=lane) for road, section, lane in lanes])
+    def light(self, *lanes, green_s=10.0, group=None):
+        light = SimpleNamespace(
+            get_affected_lane_waypoints=lambda: [
+                SimpleNamespace(road_id=road, section_id=section, lane_id=lane) for road, section, lane in lanes],
+            get_green_time=lambda: green_s, get_yellow_time=lambda: 3.0, get_red_time=lambda: 2.0)
+        members = group if group is not None else []
+        members.append(light)
+        light.get_group_traffic_lights = lambda: members
+        return light
 
-    def test_the_lanes_under_lights_come_in_road_section_and_lane_order(self):
+    def test_the_lanes_under_lights_come_in_road_section_and_lane_order_with_their_lights_timing(self):
         lanes = ring()
         graph = export_graph(_World(_Map(lanes)), "a test")
-        world = _World(_Map(lanes), [self.light((3, 0, 1)), self.light((2, 0, -1), (3, 0, 1))])
-        self.assertEqual(export_signal_lanes(world, graph), ("r2.s0.l-1", "r3.s0.l1"))
+        group = []
+        world = _World(_Map(lanes), [self.light((3, 0, 1), green_s=20.0, group=group), self.light((2, 0, -1), group=group)])
+        # The two lights take turns: 20 + 3 + 2 s for one, 10 + 3 + 2 s for the other.
+        self.assertEqual(export_signals(world, graph), {"r2.s0.l-1": (10.0, 40.0), "r3.s0.l1": (20.0, 40.0)})
+        self.assertEqual(list(export_signals(world, graph)), ["r2.s0.l-1", "r3.s0.l1"])
 
     def test_a_light_on_a_lane_the_graph_lacks_is_refused(self):
         lanes = ring()
         graph = export_graph(_World(_Map(lanes)), "a test")
         with self.assertRaisesRegex(RoadGraphError, "r9.s0.l1"):
-            export_signal_lanes(_World(_Map(lanes), [self.light((9, 0, 1))]), graph)
+            export_signals(_World(_Map(lanes), [self.light((9, 0, 1))]), graph)
 
 
 if __name__ == "__main__":

@@ -112,10 +112,12 @@ def _add_server_options(parser: argparse.ArgumentParser, timeout_s: float) -> No
 
 
 def _export_map(args: argparse.Namespace) -> int:
-    graph, signal_lanes = Driver.export_map(args.map, host=args.host, port=args.port, timeout_s=args.timeout)
+    graph, cycles = Driver.export_map(args.map, host=args.host, port=args.port, timeout_s=args.timeout)
+    signal_lanes = list(cycles)
     args.output.mkdir(parents=True, exist_ok=True)
     graph.save(args.output / f"{args.name}.json.gz")
-    signals = {"map_name": graph.map_name, "map_hash": graph.map_hash, "signal_lanes": list(signal_lanes)}
+    signals = {"map_name": graph.map_name, "map_hash": graph.map_hash, "signal_lanes": signal_lanes,
+               "signal_cycles": {lane: list(cycle) for lane, cycle in cycles.items()}}
     (args.output / f"{args.name}.signals.json").write_bytes((json.dumps(signals, indent=1) + "\n").encode())
     in_junctions = sum(1 for segment in graph.get_segments() if segment.in_junction)
     print(f"{graph.map_name}: {len(graph.segments)} segments, {in_junctions} of them in {len(graph.junctions)} junctions, "

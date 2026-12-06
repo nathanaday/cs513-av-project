@@ -23,7 +23,7 @@ Global entities:
 
 ### Maps
 
-A map is a template in `templates/`: `NAME.json.gz`, a WRG with no forecast, and `NAME.signals.json`, the junction lanes its traffic lights control. `WorldRoadGraph.from_template(NAME)` loads one.
+A map is a template in `templates/`: `NAME.json.gz`, a WRG with no forecast, and `NAME.signals.json`, the junction lanes its traffic lights control, each with its light's green time and cycle time. On the four maps every light is green for 10 s, and a junction's cycle is 30, 45 or 60 s for two, three or four lights that take turns. `WorldRoadGraph.from_template(NAME)` loads one.
 
 | Template | CARLA map | Segments | Junctions | Junctions with lights |
 |---|---|---|---|---|
@@ -54,7 +54,7 @@ A forecast places more pedestrians at named places. `hotspots` multiplies the ra
 
 A forecast can also put traffic on the map. `traffic_per_km` on a segment is the density of traffic cars there, and `signal_lanes` on the WRG lists the junction lanes whose traffic lights are in force. The lanes a map's lights control are a fact of the map, kept in `templates/MAP.signals.json`. The roll places each traffic car and draws its blueprint, its speed and every turn it takes, so a run draws nothing. A red-light runner is an event on a light-controlled junction lane that carries the car that runs the light.
 
-A run resets every traffic light, so with nothing else every junction of every run starts at the start of its cycle, and a route's driven time depends on the pattern of phases it happens to meet. On Town01 with that reset alone, one route took 194 s in every undisturbed run and a route 120 m longer took 152 s. A forecast's `signal_lead_s` removes the pattern: for each junction with lights, the roll draws a time from 0 to the lead, and the run lets the lights run in the empty world until each junction's have run for its time, before it places the car. One lead shared by all junctions is not enough, because it moves only the wait at the first light. Traffic Manager is set up before those ticks, because seeding it restarts every light's cycle.
+A run resets every traffic light, so with nothing else every junction of every run starts at the start of its cycle, and a route's driven time depends on the pattern of phases it happens to meet. On Town01 with that reset alone, one route took 194 s in every undisturbed run and a route 120 m longer took 152 s. A forecast's `signal_lead_s` removes the pattern: for each junction with lights, the roll draws a time from 0 to the lead, and the run lets the lights run in the empty world until each junction's have run for its time, before it places the car. One lead shared by all junctions is not enough, because it moves only the wait at the first light. Traffic Manager is set up before those ticks, because seeding it restarts every light's cycle. A forecast with a lead also holds `signal_cycles`, each signal lane's green and cycle time from the map's signals file, because the wait at a light met at an unknown point of its cycle depends on them.
 
 
 ### Planning module
@@ -64,7 +64,7 @@ The planning module creates a risk-optimized waypoint route given the enviornmen
 Planning module entities:
 - Planner computed waypoints (PCW) - a list of navigation segments and their target speeds
 
-Traffic and traffic lights lengthen the planned time, in every route mode, and leave the predicted penalty as it is. On a road the time grows with the chance of being held behind a traffic car, and a junction lane with a light adds a mean wait and a wait for the queue before it. The three constants are `planner.traffic` in `config.yaml`, fit by `use-pyotter/calibrate_traffic.py`. On a forecast with no traffic and no lights the time is the length over the speed, as before.
+Traffic and traffic lights lengthen the planned time, in every route mode, and leave the predicted penalty as it is. On a road the time grows with the chance of being held behind a traffic car, and a junction lane with a light adds a mean wait and a wait for the queue before it. On a forecast with a signal lead the mean wait comes from the light's cycle: the car arrives outside the green for the share (cycle - green) / cycle of the time, then waits half the red time on average and loses `stop_loss_s` to the stop. That is 16 s at a light with a 45 s cycle and 23 s at one with a 60 s cycle. On a forecast without a lead it is the constant `signal_delay_s`, 9.1 s, which is the wait of the one fixed phase its calibration drives met. The constants are `planner.traffic` in `config.yaml`, fit by `use-pyotter/calibrate_traffic.py` and `use-pyotter/calibrate_lights.py`. On a forecast with no traffic and no lights the time is the length over the speed, as before.
 
 
 ### Driving module

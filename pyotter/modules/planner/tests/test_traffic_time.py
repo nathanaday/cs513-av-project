@@ -10,7 +10,7 @@ from pyotter.modules.planner.utilities import TrafficTime, traffic_times
 from pyotter.modules.world import WorldHazardProbability
 
 START, LIGHT, SHORTCUT, DETOUR, FINISH = "r1.s0.l-1", "r5.s0.l-1", "r2.s0.l-1", "r3.s0.l-1", "r4.s0.l-1"
-CONSTANTS = {"k_ref": 20.0, "signal_delay_s": 15.0, "queue_delay_s": 4.0}
+CONSTANTS = {"k_ref": 20.0, "signal_delay_s": 15.0, "queue_delay_s": 4.0, "stop_loss_s": 3.0}
 
 
 def lane(road, length, successors, junction_id=None):
@@ -88,6 +88,15 @@ class TrafficTimeModel(unittest.TestCase):
         after = Planner.route(A, SegmentPosition(START, 90.0), self.graph, mode="naive")
         self.assertGreater(after.estimated_time_s, before.estimated_time_s)
         self.assertEqual(after.predicted_penalty, before.predicted_penalty)
+
+    def test_a_light_with_a_known_cycle_delays_by_the_mean_wait_at_an_unknown_phase(self):
+        self.graph.set_signals(True, lanes=[LIGHT])
+        fixed = traffic_times(self.graph)[LIGHT].entry_delay_s
+        self.graph.set_signal_lead(60.0, cycles=[(LIGHT, 10.0, 40.0)])
+        timed = traffic_times(self.graph)[LIGHT].entry_delay_s
+        self.assertEqual(fixed, 15.0)
+        # Outside the green for 30 of 40 s: three times in four the car waits 15 s on average and loses 3 s to the stop.
+        self.assertAlmostEqual(timed, 0.75 * (15.0 + 3.0))
 
     def test_the_cautious_route_is_timed_with_the_same_terms(self):
         self.graph.get_segment(START).traffic_per_km = 20.0

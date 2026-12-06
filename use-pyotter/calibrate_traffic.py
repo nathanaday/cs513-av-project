@@ -122,7 +122,8 @@ def planned_added_s(route: PlannerComputedWaypoints, graph: WorldRoadGraph, k_re
     Args:
         steps: The indexes of the route's steps to count. None counts them all.
     """
-    constants = SimpleNamespace(k_ref=k_ref, signal_delay_s=signal_delay_s, queue_delay_s=queue_delay_s)
+    constants = SimpleNamespace(k_ref=k_ref, signal_delay_s=signal_delay_s, queue_delay_s=queue_delay_s,
+                                stop_loss_s=CONFIG.planner.traffic.stop_loss_s)
     times = traffic_times(graph, constants)
     added_s = 0.0
     for index, step in enumerate(route.steps):

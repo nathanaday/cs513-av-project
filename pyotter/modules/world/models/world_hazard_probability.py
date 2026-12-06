@@ -37,7 +37,7 @@ class WorldHazardProbability:
             junction have already run for a time drawn evenly from 0 to this,
             so each run meets each junction in a phase of its own. With 0
             every junction of every run starts at the start of its cycle.
-            Needs signals.
+            Needs signals, and a map whose light cycles are known.
         road_hotspots: (road id, factor) pairs for roads outside junctions
             with more pedestrians, as where people cross mid-block. The road
             id is the OpenDRIVE road, the number after "r" in a segment id,
@@ -160,7 +160,7 @@ class WorldHazardProbability:
                 raise RoadGraphError(f"{self.name}: road {road_id} is not a road outside the junctions")
         graph.clear_hazard_probabilities()
         graph.set_signals(self.signals)
-        graph.signal_lead_s = self.signal_lead_s
+        graph.set_signal_lead(self.signal_lead_s)
         densities = self.traffic_densities(graph) if self.traffic_per_km > 0.0 else {}
         graph.traffic_variability = self.traffic_variability if densities else 0.0
         for segment in graph.get_segments():

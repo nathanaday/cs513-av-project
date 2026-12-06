@@ -195,6 +195,14 @@ Where the build departs from the draft, and what it added.
 - **Planner constants:** named `k_ref`, `signal_delay_s`, and `queue_delay_s` under `planner.traffic`. `use-pyotter/calibrate_traffic.py` drives the calibration and fits them. See Calibration below.
 - **Roll length:** `otter.yaml` rolls a forecast with signals for 300 s, twice the 150 s of the others, because the trip takes longer and a run ends when its roll does.
 - **Light phase:** a run resets the lights, so every junction of every run started at the start of its cycle, and a route's driven time depended on the pattern of phases it happened to meet. On Town01 one route took 194 s in every undisturbed run, and a route 120 m longer took 152 s. A forecast's `signal_lead_s` now lets the roll draw, for each junction with lights, how long its lights have run when the car starts, from 0 to that lead. The run ticks the empty world for the longest of those times before it places anything, and restarts each junction's cycle when its own time remains. One lead shared by all junctions moved only the wait at the first light: with leads of 55 s and 92 s the same route took 184 s and 193 s. Traffic Manager is set up before those ticks: seeding it (`set_random_device_seed`) restarts every light's cycle at the next tick, which undid the lead when the seed was set after it. A forecast without a lead keeps its bytes, and a pilot scenario driven after the change matched its earlier run sample for sample.
+- **Wait at a light in an unknown phase:** `signal_delay_s`, 9.1 s, was fit on drives that all met the lights in one fixed phase, so it is the wait of that phase. With a phase per junction the mean wait is set by the light's cycle, and it is larger. Every light on the four maps is green for 10 s of a cycle of 30, 45 or 60 s (two, three or four lights that take turns), which `export-map` now writes to the signals file. A forecast with a lead holds each signal lane's green and cycle time, and the planner plans the wait as (cycle - green) / cycle times half the red time plus `stop_loss_s`: 16 s for a 45 s cycle and 23 s for a 60 s cycle. `use-pyotter/calibrate_lights.py` fit `stop_loss_s` to 3.0 s from 48 drives with no traffic and no pedestrians, 12 seeds on one road of each map. The plan then matches the mean time the lights added on each map within 13 s (see the table below), where the constant 9.1 s was 22 to 117 s short. A forecast without a lead keeps the constant and its bytes.
+
+  | Map | Lights on the road | Mean added time (s) | Planned added time (s) |
+  |---|---|---|---|
+  | Town10 | 3 | 49.9 | 55.1 |
+  | Town05 | 8 | 189.3 | 179.0 |
+  | Town03 | 4 | 61.3 | 63.7 |
+  | Town01 | 5 | 67.4 | 79.6 |
 - **Planner weights:** `otter.yaml` gives the planner a hazard's weight only on a forecast that has the hazard, so the runner's weight leaves the earlier route files unchanged.
 
 ### Calibration

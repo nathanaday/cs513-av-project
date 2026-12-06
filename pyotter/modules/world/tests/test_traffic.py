@@ -294,6 +294,20 @@ class SignalLead(unittest.TestCase):
         self.assertEqual(WorldHazardProbability.from_dict(led.to_dict()), led)
         self.assertEqual(WorldRoadGraph.from_dict(forecast(led).to_dict()).signal_lead_s, 90.0)
 
+    def test_a_forecast_with_a_lead_holds_the_cycle_of_every_signal_lane(self):
+        plain, led = forecast(commute()), forecast(commute(signal_lead_s=90.0))
+        self.assertEqual(plain.signal_cycles, ())
+        self.assertNotIn("signal_cycles", plain.to_dict())
+        self.assertIsNone(plain.signal_cycle(plain.signal_lanes[0]))
+        self.assertEqual([lane for lane, _, _ in led.signal_cycles], sorted(led.signal_lanes))
+        for sid in led.signal_lanes:
+            green_s, cycle_s = led.signal_cycle(sid)
+            self.assertTrue(0.0 < green_s < cycle_s)
+        self.assertEqual(WorldRoadGraph.from_dict(json.loads(json.dumps(led.to_dict()))).signal_cycles, led.signal_cycles)
+        led.signal_cycles = led.signal_cycles[1:]
+        with self.assertRaises(RoadGraphError):
+            led.validate()
+
     def test_a_lead_needs_signals_and_cannot_be_negative(self):
         with self.assertRaises(RoadGraphError):
             WorldHazardProbability("x", pedestrians_per_km_s=0.1, signal_lead_s=60.0)

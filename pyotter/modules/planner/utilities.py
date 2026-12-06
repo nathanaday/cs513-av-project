@@ -61,6 +61,7 @@ def check_config(config: PlannerConfig) -> None:
     check_number(CONFIG.planner.traffic.k_ref, "traffic k_ref", positive=True)
     check_number(CONFIG.planner.traffic.signal_delay_s, "signal delay")
     check_number(CONFIG.planner.traffic.queue_delay_s, "queue delay")
+    check_number(CONFIG.planner.traffic.stop_loss_s, "stop loss")
     for hazard_id, value in config.weights.items():
         check_number(value, f"weight of {hazard_id}")
 
@@ -108,11 +109,17 @@ def traffic_times(graph: WorldRoadGraph, constants=None) -> dict[str, TrafficTim
     into it. With no traffic and no signals every segment has no effect, and
     the time is the length over the speed.
 
+    The mean wait is `signal_delay_s` where the forecast does not give the
+    light's cycle. Where it does, the car meets the light at an unknown point
+    of the cycle: it arrives outside the green for a share (cycle - green) /
+    cycle of the time, then waits half of that red time on average and loses
+    `stop_loss_s` to stopping and starting.
+
     Args:
         graph: The world, with its forecast.
-        constants: Anything with `k_ref`, `signal_delay_s` and `queue_delay_s`.
-            Defaults to `planner.traffic` in `config.yaml`; the calibration
-            passes the values it tries.
+        constants: Anything with `k_ref`, `signal_delay_s`, `queue_delay_s` and
+            `stop_loss_s`. Defaults to `planner.traffic` in `config.yaml`; the
+            calibration passes the values it tries.
     """
     settings = constants or CONFIG.planner.traffic
     low, high = CONFIG.world.traffic.speed_factor
@@ -122,9 +129,19 @@ def traffic_times(graph: WorldRoadGraph, constants=None) -> dict[str, TrafficTim
         follow = 0.0 if segment.in_junction else 1.0 - math.exp(-segment.traffic_per_km / settings.k_ref)
         delay_s = 0.0
         if graph.has_signal(sid):
-            delay_s = settings.signal_delay_s + settings.queue_delay_s * _cars_on_approach(graph, predecessors, sid)
+            delay_s = _signal_wait_s(graph, sid, settings) + settings.queue_delay_s * _cars_on_approach(graph, predecessors, sid)
         times[sid] = TrafficTime(follow, 0.5 * (low + high) * segment.speed_limit_kmh, delay_s)
     return times
+
+
+def _signal_wait_s(graph: WorldRoadGraph, sid: str, settings) -> float:
+    """The mean wait at a signal lane's light."""
+    cycle = graph.signal_cycle(sid)
+    if cycle is None:
+        return settings.signal_delay_s
+    green_s, cycle_s = cycle
+    stopped = (cycle_s - green_s) / cycle_s
+    return stopped * (0.5 * (cycle_s - green_s) + settings.stop_loss_s)
 
 
 def _cars_on_approach(graph: WorldRoadGraph, predecessors: dict[str, tuple[str, ...]], sid: str) -> float:
