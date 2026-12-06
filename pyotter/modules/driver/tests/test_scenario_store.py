@@ -2,17 +2,19 @@ from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from pyotter import Driver, Planner, World
-from pyotter.core import DrivingSafetyReq, RoadGraphError
+from pyotter.core import DrivingSafetyReq, RoadGraphError, WorldHazardLibrary
 from pyotter.core.utilities.config import CONFIG
 from pyotter.core import WorldRoadGraph
 from pyotter.core.utilities.json_file import file_fingerprint, read_json, write_json
 from pyotter.modules.driver import DriverModel, DrivingScenarioTelemetry, ScenarioFile, ScenarioManifest, ScenarioStore, StoredKind
+from pyotter.modules.driver import carla_runner
 from pyotter.modules.driver.carla_runner import _ScenarioRun
+from pyotter.modules.driver.traffic_actors import TrafficLights
 from pyotter.modules.planner import PlannerComputedWaypoints
-from pyotter.modules.world import WorldHazardSpawns
+from pyotter.modules.world import WorldHazardProbability, WorldHazardSpawns
 from pyotter.modules.driver.tests.test_driver import world
 from pyotter.modules.planner import RouteMode
 
@@ -134,6 +136,35 @@ class ReadFile(Store):
         self.assertEqual(telemetry.scenario_inputs, {
             "forecast": file_fingerprint(forecast), "spawns": file_fingerprint(spawns), "route": file_fingerprint(route),
         })
+
+    def test_the_lights_run_for_the_rolls_lead_before_anything_is_placed(self):
+        graph = WorldRoadGraph.from_template("town10")
+        World.forecast(graph, WorldHazardProbability("led", time_of_day_h=12.0, pedestrians_per_km_s=0.02, signals=True,
+                                                     traffic_per_km=4.0, signal_lead_s=120.0))
+        spawns = World.roll_hazards(graph, WorldHazardLibrary(), seed=4, duration_s=200.0)
+        route = Planner.route(graph.spawn_points[18], graph.spawn_points[127], graph)
+        scenario = Driver.scenario(graph, spawns, route, name="led")
+        server = MagicMock()
+        ticks_before_the_car = []
+        server.try_spawn_actor.side_effect = lambda *args: ticks_before_the_car.append(server.tick.call_count) or MagicMock()
+        run = _ScenarioRun(MagicMock(), MagicMock(), server, scenario, {}, print)
+        ticks_before_traffic_manager = []
+        lights = MagicMock()
+        lights.by_lane = {sid: MagicMock() for sid in graph.signal_lanes}
+        lights.run_leads = lambda *args: TrafficLights.run_leads(lights, *args)
+        with patch.object(carla_runner, "TrafficLights", return_value=lights), patch.object(
+                carla_runner, "TrafficActors",
+                side_effect=lambda *args: ticks_before_traffic_manager.append(server.tick.call_count) or MagicMock()):
+            run.set_up()
+        leads = dict(spawns.signal_leads)
+        self.assertEqual(set(leads), {graph.get_segment(sid).junction_id for sid in graph.signal_lanes})
+        # Seeding Traffic Manager restarts the lights, so it must come before the leads.
+        self.assertEqual(ticks_before_traffic_manager, [0])
+        longest = max(round(lead / scenario.delta_s) for lead in leads.values())
+        self.assertEqual(ticks_before_the_car[0], 1 + longest)
+        for junction, lead in leads.items():
+            light = lights.by_lane[graph.signal_lanes_in(junction)[0].id]
+            light.reset_group.assert_called_once()
 
     def test_concurrent_saves_under_different_names_keep_one_copy(self):
         with ThreadPoolExecutor(max_workers=4) as pool:

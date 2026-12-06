@@ -24,12 +24,17 @@ def shown_hazards(graph: WorldRoadGraph, library: WorldHazardLibrary) -> list[tu
 
 def forecast_map(graph: WorldRoadGraph, hazard: Hazard) -> ForecastMap:
     """The forecast of one hazard, as values to draw on the map."""
+    if hazard.kind is HazardKind.DENSITY:
+        values = {segment.id: segment.traffic_per_km for segment in graph.get_segments()}
+        return ForecastMap(values, max(values.values()), traffic_lines(graph), "traffic cars per km of lane")
     forecast = graph.get_condition(hazard)
     if hazard.kind is HazardKind.EVENT:
         values = {segment.id: segment.hazard_probability(hazard) for segment in graph.get_segments()}
         assigned = sum(value > 0 for value in values.values())
         lines = [f"event · assigned on {assigned} of {len(values)} segments"]
-        return ForecastMap(values, max(values.values()), lines, "chance per second that one starts")
+        top = max(values.values())
+        return ForecastMap(values, top, lines, "chance per second that one starts",
+                           min(THEME.shaded_above, THEME.shaded_above_top_share * top))
     if hazard.id == LOW_VISIBILITY:
         fog = forecast.expected_severity() if forecast else 0.0
         values = visibility_loss_by_segment(graph, fog, low_sun_factor_at(graph.time_of_day_h))
@@ -37,6 +42,16 @@ def forecast_map(graph: WorldRoadGraph, hazard: Hazard) -> ForecastMap:
         return ForecastMap(values, 1.0, lines, "expected visibility loss (0 none, 1 total)")
     values = dict.fromkeys(graph.segments, forecast.expected_severity())
     return ForecastMap(values, 1.0, [forecast_text(forecast)], "expected severity (chance x severity)")
+
+
+def traffic_lines(graph: WorldRoadGraph) -> list[str]:
+    """The subtitle of the traffic forecast: how many cars, how dense, and how much a run may differ."""
+    traffic = World.summarize(graph).traffic
+    density = f"{traffic.per_km:.0f} per km"
+    if traffic.peak_per_km > traffic.per_km:
+        density += f", up to {traffic.peak_per_km:.0f}"
+    spread = f"within {traffic.variability:.0%} of that in a run" if traffic.variability else "the same in every run"
+    return [f"density · about {traffic.cars:.0f} cars on the map · {density}", spread]
 
 
 def rolled_visibility_loss(graph: WorldRoadGraph, spawns: WorldHazardSpawns) -> dict[str, float]:
@@ -166,6 +181,31 @@ def draw_event_starts(axes, key_axes, graph: WorldRoadGraph, spawns: WorldHazard
     key_axes.legend(handles=keys, loc="center", ncols=2, frameon=False, fontsize=9, labelcolor=THEME.ink_secondary)
     return [f"event · started {len(starts)} times in {spawns.duration_s:g} s, "
             f"on {len(possible)} segments that could have it"]
+
+
+def draw_traffic_starts(figure, axes, key_axes, graph: WorldRoadGraph, spawns: WorldHazardSpawns, index: int,
+                        show_junctions: bool, tools) -> list[str]:
+    """Shade the map by the forecast density and draw a dot where each traffic car starts. Returns the subtitle."""
+    ramp = tools.LinearSegmentedColormap.from_list("traffic", hue_ramp(index))
+    values = {segment.id: segment.traffic_per_km for segment in graph.get_segments()}
+    scale = tools.Normalize(vmin=0.0, vmax=max(values.values()))
+    draw_lanes(axes, graph, values, ramp, scale, show_junctions, tools)
+    points = traffic_points(graph, spawns)
+    axes.scatter([x for x, _ in points], [y for _, y in points], s=16, color=THEME.ink,
+                 edgecolors=THEME.surface, linewidths=0.6, zorder=4)
+    scale_bar(figure, key_axes, scale, ramp, "forecast traffic cars per km of lane · one dot per car", tools,
+              own_axes=True)
+    return [f"density · {len(points)} cars at the start of the run",
+            f"traffic level this run: {spawns.traffic_level:.2f} of the forecast"]
+
+
+def traffic_points(graph: WorldRoadGraph, spawns: WorldHazardSpawns) -> list[tuple[float, float]]:
+    """Where each traffic car of a roll starts, on the map."""
+    points = []
+    for car in spawns.traffic:
+        x, y, _ = graph.get_segment(car.position.segment_id).point_at(car.position.offset_m)
+        points.append((x, y))
+    return points
 
 
 def draw_condition(figure, axes, key_axes, graph: WorldRoadGraph, spawns: WorldHazardSpawns, hazard: Hazard,

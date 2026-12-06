@@ -21,6 +21,26 @@ Global entities:
 - driving safety requirements (DSR) - the driving safety requirement spec (stopping distance, aceeleration)
 
 
+### Maps
+
+A map is a template in `templates/`: `NAME.json.gz`, a WRG with no forecast, and `NAME.signals.json`, the junction lanes its traffic lights control, each with its light's green time and cycle time. On the four maps every light is green for 10 s, and a junction's cycle is 30, 45 or 60 s for two, three or four lights that take turns. `WorldRoadGraph.from_template(NAME)` loads one.
+
+| Template | CARLA map | Segments | Junctions | Junctions with lights |
+|---|---|---|---|---|
+| `town01` | Town01_Opt | 124 | 12 | 12 |
+| `town03` | Town03_Opt | 417 | 31 | 11 |
+| `town05` | Town05_Opt | 486 | 21 | 15 |
+| `town10` | Town10HD_Opt | 168 | 9 | 5 |
+
+`python -m pyotter export-map MAP NAME` reads a template from a running CARLA server, which loads the map first. The export of Town10HD_Opt gives the `town10` template segment for segment. `driver/map_export.py` holds the export and takes the server's world, so it imports no `carla`.
+
+Three facts of an exported map differ from the map in CARLA:
+
+- Every segment has a limit of 50 km/h (`driver.map_export.speed_limit_kmh`), the usual limit of a city street. Town01, Town03 and Town05 have speed signs of 30 to 90 km/h, which change a car's limit by the route it has driven. A limit per segment cannot hold that, so the signs are not used. The limit says nothing about bends: the driver slows for those by itself, and the planner counts the time they cost (`bends` in `config.yaml`).
+- The car obeys traffic lights and no stop sign. Town03 has 20 stop signs and Town05 has 33, so a junction without lights is uncontrolled for the car.
+- A successor that starts more than 1 m to the side of its lane's end is left out, because the car follows centerlines. Town03 has one, a lane merge from `r1608.s0.l-2` to `r1608.s1.l-1`. The export prints each one it leaves out.
+
+
 ### World module
 
 The world module handles risk modelling and world generation.
@@ -30,6 +50,12 @@ World module entities:
 
 The forecast is stored on the WRG, not in a separate entity. Event probabilities are per segment. Condition forecasts (chance, severity, variability) and the time of day are per world. `World.summarize(graph)` gives a forecast in a few numbers, and `World.identify_forecast(graph)` names the forecast in `config.yaml` that a graph carries, if any.
 
+A forecast places more pedestrians at named places. `hotspots` multiplies the rate in a junction, and `road_hotspots` multiplies it on every lane of a road outside the junctions, for people who cross mid-block. `ahead_on_road` sets the share of those who wait at the curb and step out in front of the car.
+
+A forecast can also put traffic on the map. `traffic_per_km` on a segment is the density of traffic cars there, and `signal_lanes` on the WRG lists the junction lanes whose traffic lights are in force. The lanes a map's lights control are a fact of the map, kept in `templates/MAP.signals.json`. The roll places each traffic car and draws its blueprint, its speed and every turn it takes, so a run draws nothing. A red-light runner is an event on a light-controlled junction lane that carries the car that runs the light.
+
+A run resets every traffic light, so with nothing else every junction of every run starts at the start of its cycle, and a route's driven time depends on the pattern of phases it happens to meet. On Town01 with that reset alone, one route took 194 s in every undisturbed run and a route 120 m longer took 152 s. A forecast's `signal_lead_s` removes the pattern: for each junction with lights, the roll draws a time from 0 to the lead, and the run lets the lights run in the empty world until each junction's have run for its time, before it places the car. One lead shared by all junctions is not enough, because it moves only the wait at the first light. Traffic Manager is set up before those ticks, because seeding it restarts every light's cycle. A forecast with a lead also holds `signal_cycles`, each signal lane's green and cycle time from the map's signals file, because the wait at a light met at an unknown point of its cycle depends on them.
+
 
 ### Planning module
 
@@ -37,6 +63,10 @@ The planning module creates a risk-optimized waypoint route given the enviornmen
 
 Planning module entities:
 - Planner computed waypoints (PCW) - a list of navigation segments and their target speeds
+
+Traffic and traffic lights lengthen the planned time, in every route mode, and leave the predicted penalty as it is. On a road the time grows with the chance of being held behind a traffic car, and a junction lane with a light adds a mean wait and a wait for the queue before it. On a forecast with a signal lead the mean wait comes from the light's cycle: the car arrives outside the green for the share (cycle - green) / cycle of the time, then waits half the red time on average and loses `stop_loss_s` to the stop. That is 16 s at a light with a 45 s cycle and 23 s at one with a 60 s cycle. On a forecast without a lead it is the constant `signal_delay_s`, 9.1 s, which is the wait of the one fixed phase its calibration drives met. The constants are `planner.traffic` in `config.yaml`, fit by `use-pyotter/calibrate_traffic.py` and `use-pyotter/calibrate_lights.py`. With the present `stop_loss_s` of 1.0 s, fit at 50 km/h, the two waits are 14 s and 22 s.
+
+A bend lengthens the planned time too. The planner reads each segment's bends from its centerline: a piece whose radius allows less than the chosen speed, at the lateral acceleration `bends.lateral_mps2`, is driven at the speed it allows, and a segment with such a piece loses the time of slowing from its limit to its tightest bend and speeding up again (`planner.speed_changes`). The predicted penalty of a bend is priced at the speed the car drives in it. A route's first and last steps count the start from rest and the stop. On a straight road with no traffic and no lights the time is the length over the speed, plus those two.
 
 
 ### Driving module
@@ -47,7 +77,9 @@ Driving module entities:
 - Driving scenario telemetry (DST) - the telemetry (speed, acceleration, bounds) of a scenario run
 - Driving safety evaluation (DSE) - evaluated score based on the safety critera 
 
-Telemetry records the path of each pedestrian while it is in the run, as `road_users`. `Driver.road_users(telemetry, graph)` returns those paths. For a run recorded before pedestrians were tracked, it rebuilds them from the run's start and end events and marks them `rebuilt`. A rebuilt walker walks the straight line it was sent on, with this version's walker settings.
+In a run, CARLA's Traffic Manager drives the traffic cars along their rolled itineraries, and pyotter's controller drives the car. The car follows a vehicle ahead in its lane, stops for a vehicle about to cross its route, and stops at a red light. On yellow it stops if it can at its planned braking, or if it cannot reach the line within the yellow time at its speed. It takes each bend of its route at a lateral acceleration of 3 m/s2 or less and brakes ahead of the bend, with the gentler braking it uses for traffic, and it speeds up at 2 m/s2 at most. `driver/traffic.py` holds those rules with no simulator in them, and `driver/traffic_actors.py` holds the Traffic Manager and the lights. A run with traffic first reloads the map, which makes a run with traffic alone repeat exactly. With traffic and many pedestrians together, 7 of 45 runs differed from their repeats by up to 1.6 m in some vehicle's track, with every requirement's verdict unchanged (`docs/traffic-design.md`, Scenario Drives). The target is a run that repeats within a few meters in every track, with the same verdicts: the simulator's physics does not repeat to the last digit, and pyotter does not try to make it.
+
+Telemetry records the path of each pedestrian while it is in the run, as `road_users`. Traffic cars and red-light runners are recorded the same way, sampled every half second. `Driver.road_users(telemetry, graph)` returns those paths. For a run recorded before pedestrians were tracked, it rebuilds them from the run's start and end events and marks them `rebuilt`. A rebuilt walker walks the straight line it was sent on, with this version's walker settings.
 
 `ScenarioStore(root)` keeps scenarios on disk. `store.save(scenario)` writes the forecast, the spawns and the route each to a file of its own, then a small manifest that names them by fingerprint and holds the driver, and returns the manifest's path. `store.load(path)` reads a manifest and its files back into a `DrivingScenario`, and refuses one whose files are missing or changed. `ScenarioStore.of(path)` finds the store a manifest is kept in.
 
@@ -92,6 +124,8 @@ Labels, colors, layout, and plotting code belong here and nowhere else. The colo
 - Sun is a time-of-day setting whose glare is computed per lane from the lane's heading, and scaled down by rain/fog.
 - Night uses the same time-of-day setting: once the sun is below the horizon, visibility drops everywhere
 - Some pedestrians wait at the curb and step out when the car gets close. The chance is in the forecast so the planner can use it, and the distance is part of the roll
+- Traffic is a density: cars per km of lane on each segment, with a level that varies from run to run. It costs time and carries no penalty
+- A red-light runner is an event on a junction lane with a traffic light: a car that enters against a red light. It needs the traffic lights in force, and its weight in the planner is set like any event's
 - Named forecasts in config.yaml make the scenario set, from clear-noon to storm-crowds, and `otter scenario make` in use-pyotter rolls seeds of each for all three route modes
 
 ## Guidelines

@@ -43,8 +43,9 @@ class StepOut(unittest.TestCase):
         waiting = [event for event in spawns.events if trigger_m(event) is not None]
         self.assertGreater(len(spawns.events), 500)
         self.assertAlmostEqual(len(waiting) / len(spawns.events), 0.6, delta=0.05)
-        near_m, far_m = CONFIG.world.pedestrians.ahead_m
-        self.assertTrue(all(near_m <= trigger_m(event) <= far_m for event in waiting))
+        # The distance a car at the limit of 50 km/h covers in the configured time.
+        near_s, far_s = CONFIG.world.pedestrians.ahead_s
+        self.assertTrue(all(near_s * 50 / 3.6 <= trigger_m(event) <= far_s * 50 / 3.6 for event in waiting))
         give_up_s = CONFIG.world.pedestrians.give_up_s
         self.assertTrue(all(event.motion.give_up_s == give_up_s for event in waiting))
 

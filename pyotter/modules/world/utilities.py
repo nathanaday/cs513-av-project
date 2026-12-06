@@ -1,4 +1,7 @@
-"""Private helpers of the world module: the forecast check, and the random draws of a roll."""
+"""Private helpers of the world module: the forecast check, and the random draws of a roll.
+
+The traffic draws are in `traffic.py`.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +9,9 @@ import hashlib
 import math
 import random
 
-from ...core.models.world_hazard_library import LOW_VISIBILITY, HazardKind, WorldHazardLibrary
+from ...core.models.world_hazard_library import (
+    LOW_VISIBILITY, RED_LIGHT_RUNNER, TRAFFIC, HazardKind, WorldHazardLibrary,
+)
 from ...core.models.world_road_graph import RoadGraphError, SegmentPosition, WorldRoadGraph
 from ...core.utilities.config import CONFIG
 from ...core.utilities.sun import glare_strength, night_loss_at, sun_position
@@ -20,7 +25,9 @@ def check_forecast(graph: WorldRoadGraph, library: WorldHazardLibrary) -> None:
 
     Raises:
         RoadGraphError: If nothing is forecast, a hazard is not in the library,
-            or an event and a condition are forecast as each other.
+            a hazard is forecast as another kind, traffic or a red-light runner
+            is forecast without signals, or a red-light runner is forecast on a
+            lane without a traffic light.
     """
     if not graph.hazard_ids() and graph.time_of_day_h is None:
         raise RoadGraphError("no events are assigned, no conditions are set, and there is no time of day")
@@ -30,10 +37,23 @@ def check_forecast(graph: WorldRoadGraph, library: WorldHazardLibrary) -> None:
         raise RoadGraphError(f"hazards not in the library: {', '.join(unknown)}")
     for hazard_id in sorted(graph.event_ids()):
         if library.get(hazard_id).kind is not HazardKind.EVENT:
-            raise RoadGraphError(f"{hazard_id} is a condition; set it for the whole world with set_condition")
+            raise RoadGraphError(f"{hazard_id} is not an event, so it has no chance per second on a segment")
     for hazard_id in sorted(graph.conditions):
         if library.get(hazard_id).kind is not HazardKind.CONDITION:
-            raise RoadGraphError(f"{hazard_id} is an event; assign it to segments")
+            raise RoadGraphError(f"{hazard_id} is not a condition, so it cannot be set for the whole world")
+    if graph.has_traffic() and library.get(TRAFFIC).kind is not HazardKind.DENSITY:
+        raise RoadGraphError(f"{TRAFFIC} is not a density in the library")
+    _check_signals(graph)
+
+
+def _check_signals(graph: WorldRoadGraph) -> None:
+    runner_lanes = [sid for sid in sorted(graph.segments)
+                    if graph.segments[sid].hazard_probability(RED_LIGHT_RUNNER) > 0.0]
+    if (graph.has_traffic() or runner_lanes) and not graph.signals:
+        raise RoadGraphError("traffic and red-light runners need a forecast with signals")
+    for sid in runner_lanes:
+        if not graph.has_signal(sid):
+            raise RoadGraphError(f"{sid}: a red-light runner needs a lane with a traffic light")
 
 
 def random_stream(seed: int, scope: str, hazard_id: str) -> random.Random:
@@ -61,14 +81,18 @@ def roll_events(graph: WorldRoadGraph, seed: int, duration_s: float) -> list[Eve
     Every second takes the same three draws whether or not an event starts, so
     a longer duration only appends events after the earlier ones. Whether an
     event waits for the car, and for how close, uses a separate stream, so it
-    does not change any times or places. An event that waits gets a motion
-    with that trigger distance and the configured give-up time.
+    does not change any times or places. A pedestrian that waits gets a
+    motion with the configured give-up time and a trigger distance: what a
+    car at the segment's limit covers in the time drawn. A red-light runner
+    that waits gets a trigger time and a give-up time of its own.
 
     Returns:
         The event starts, in time order.
     """
     pedestrians = CONFIG.world.pedestrians
-    near_m, far_m = pedestrians.ahead_m
+    near_s, far_s = pedestrians.ahead_s
+    runners = CONFIG.world.red_light_runners
+    runner_near_s, runner_far_s = runners.ahead_s
     spawns = []
     for sid in sorted(graph.segments):
         segment = graph.segments[sid]
@@ -84,11 +108,16 @@ def roll_events(graph: WorldRoadGraph, seed: int, duration_s: float) -> list[Eve
                     waits = ahead_stream.random()
                     distance = ahead_stream.random()
                     motion = None
-                    if waits < item.ahead_probability:
-                        trigger_m = near_m + distance * (far_m - near_m)
+                    trigger_s = give_up_s = None
+                    if waits < item.ahead_probability and item.hazard_id == RED_LIGHT_RUNNER:
+                        trigger_s = runner_near_s + distance * (runner_far_s - runner_near_s)
+                        give_up_s = runners.give_up_s
+                    elif waits < item.ahead_probability:
+                        trigger_m = (near_s + distance * (far_s - near_s)) * segment.speed_limit_kmh / 3.6
                         motion = PedestrianMotion(trigger_m=trigger_m, give_up_s=pedestrians.give_up_s)
                     position = SegmentPosition(sid, along * segment.length_m)
-                    spawns.append(EventSpawn(item.hazard_id, position, start_s, motion))
+                    spawns.append(EventSpawn(item.hazard_id, position, start_s, motion, trigger_s=trigger_s,
+                                             give_up_s=give_up_s))
     spawns.sort(key=lambda spawn: (spawn.start_s, spawn.position.segment_id, spawn.hazard_id))
     return spawns
 

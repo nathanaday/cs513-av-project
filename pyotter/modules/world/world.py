@@ -8,6 +8,7 @@ from ...core.utilities.config import CONFIG
 from .models.forecast_summary import ForecastSummary
 from .models.world_hazard_probability import WorldHazardProbability
 from .models.world_hazard_spawns import WorldHazardSpawns
+from .traffic import roll_signal_leads, roll_traffic, roll_traffic_level, with_runner_vehicles
 from .utilities import check_forecast, roll_conditions, roll_events, sun_glare
 
 
@@ -66,8 +67,9 @@ class World:
         """Check that the graph has a forecast, and that it agrees with the library.
 
         Raises:
-            RoadGraphError: If nothing is forecast, a hazard is not in the library,
-                or an event and a condition are forecast as each other.
+            RoadGraphError: If nothing is forecast, a hazard is not in the library
+                or is forecast as another kind, or traffic or a red-light runner
+                is forecast where there is no traffic light in force.
         """
         check_forecast(graph, library)
 
@@ -83,9 +85,17 @@ class World:
         point along the segment. The sun's glare follows from the time of day
         and the rolled visibility.
 
-        Each condition, and each segment and event pair, has its own random
-        stream, so changing one forecast leaves every other outcome unchanged,
-        and a longer duration only appends events after the earlier ones.
+        Traffic is drawn once for the run: a level for the whole world, then
+        the cars that start on each segment outside a junction, and for each
+        car its blueprint, its speed, and every turn it takes. A red-light
+        runner is an event on a junction lane that carries the car that runs
+        the light. With a signal lead in the forecast, each junction draws
+        the time its lights have already run when the car starts.
+
+        Each condition, each segment and event pair, each segment's traffic,
+        and each traffic car has its own random stream, so changing one
+        forecast leaves every other outcome unchanged, and a longer duration
+        only appends events, and turns to each car's itinerary.
 
         Args:
             graph: The world, with its forecast.
@@ -94,7 +104,7 @@ class World:
             duration_s: The length of simulation time to roll events for.
 
         Returns:
-            The conditions, event starts and sun of the run.
+            The conditions, event starts, traffic cars and sun of the run.
 
         Raises:
             RoadGraphError: If the duration is not positive, or the forecast is
@@ -104,7 +114,9 @@ class World:
             raise RoadGraphError("duration must be positive")
         check_forecast(graph, library)
         conditions = roll_conditions(graph, seed)
-        events = roll_events(graph, seed, duration_s)
+        events = with_runner_vehicles(graph, seed, duration_s, roll_events(graph, seed, duration_s))
+        traffic_level = roll_traffic_level(graph, seed) if graph.has_traffic() else 1.0
+        traffic = roll_traffic(graph, seed, duration_s, traffic_level)
         return WorldHazardSpawns(
             graph_id=graph.graph_id,
             probabilities_hash=graph.forecast_hash(),
@@ -113,4 +125,7 @@ class World:
             conditions=tuple(conditions),
             events=tuple(events),
             sun=sun_glare(graph, conditions),
+            traffic_level=traffic_level,
+            traffic=tuple(traffic),
+            signal_leads=roll_signal_leads(graph, seed),
         )

@@ -21,8 +21,9 @@ from .models.scenario_catalog import ScenarioCatalog
 from .road_users import road_users_of
 
 KMH_PER_MPS = 3.6
-# A collision signal is 0 or 1, so the midpoint separates the two with equal margin.
+# A collision or red-entry signal is 0 or 1, so the midpoint separates the two with equal margin.
 COLLISION_THRESHOLD = 0.5
+RED_ENTRY_THRESHOLD = 0.5
 
 
 class Driver:
@@ -74,6 +75,23 @@ class Driver:
         from .carla_runner import run_scenario
 
         return run_scenario(scenario, host=host, port=port, timeout_s=timeout_s, record=record)
+
+    @staticmethod
+    def export_map(map_name: str, *, host: str = CONFIG.carla.host, port: int = CONFIG.carla.port,
+                   timeout_s: float = CONFIG.carla.load_timeout_s,
+                   ) -> tuple[WorldRoadGraph, dict[str, tuple[float, float]]]:
+        """Read a map's road graph, and the lanes its traffic lights control, from a running CARLA server.
+
+        Args:
+            map_name: The map as CARLA names it, such as "Town05_Opt". The server loads it.
+
+        Returns:
+            The graph, and each lane under a traffic light with its light's
+            (green seconds, cycle seconds).
+        """
+        from .carla_runner import export_map
+
+        return export_map(map_name, host=host, port=port, timeout_s=timeout_s)
 
     @staticmethod
     def video(frames: Path, delta_s: float, keep_frames: bool = False) -> bool:
@@ -187,6 +205,15 @@ class Driver:
                 threshold=tolerance_mps,
                 stay_above=False,
             ),
+            SafetyRequirement(
+                name="no_red_entry",
+                unit="",
+                limit=RED_ENTRY_THRESHOLD,
+                watched=Signal.RED_ENTRY,
+                condition=signal(Signal.RED_ENTRY) <= RED_ENTRY_THRESHOLD,
+                threshold=RED_ENTRY_THRESHOLD,
+                stay_above=False,
+            ),
         ]
 
     @staticmethod
@@ -224,7 +251,9 @@ class Driver:
     def trace(telemetry: DrivingScenarioTelemetry) -> dict:
         """The run's signals as the requirements see them.
 
-        The two gap signals change in two ways, and every other signal is as recorded:
+        The two gap signals change in two ways, and every other signal is as recorded.
+        The gap ahead counts pedestrians and vehicles in the car's path, so its
+        requirement also checks the distance the car keeps when it follows.
 
         - A gap is capped at `gap_cap_m`, so that no road user at all reads as
           "at least that far" instead of the recorded placeholder `NO_GAP_M`.

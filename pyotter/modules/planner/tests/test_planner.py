@@ -31,13 +31,22 @@ def tiny(detour=True, hazard=True):
 A, B = SegmentPosition(START, 0.0), SegmentPosition(FINISH, 10.0)
 
 
+def rest_s(speed_kmh):
+    """The time a route loses speeding up from rest to a speed and stopping from it."""
+    changes = CONFIG.planner.speed_changes
+    return speed_kmh / 3.6 / 2.0 * (1.0 / changes.speeding_up_mps2 + 1.0 / changes.slowing_mps2)
+
+
 class HandCheckedExample(unittest.TestCase):
-    """The shortcut's chance of 1.0 per second counts per 30 m of its 100 m, so its score is 0.3."""
+    """The shortcut's chance of 1.0 per second counts per 30 m of its 100 m, so its score is 0.3.
+
+    Each time is the length over the speed, plus the start from rest and the stop at the end.
+    """
 
     def check(self, route, segments, speeds, time_s, penalty):
         self.assertEqual(route.segment_ids, segments)
         self.assertEqual([step.target_speed_kmh for step in route.steps], speeds)
-        self.assertAlmostEqual(route.estimated_time_s, time_s, places=2)
+        self.assertAlmostEqual(route.estimated_time_s, time_s + rest_s(40.0), places=2)
         self.assertAlmostEqual(route.predicted_penalty, penalty, places=2)
 
     def test_clear_road_takes_the_shortcut_at_the_limit(self):
@@ -58,7 +67,7 @@ class HandCheckedExample(unittest.TestCase):
         route = Planner.route(A, B, tiny(), mode="cautious")
         self.assertEqual(route.segment_ids, [START, SHORTCUT, FINISH])
         self.assertEqual({step.target_speed_kmh for step in route.steps}, {20.0})
-        self.assertAlmostEqual(route.estimated_time_s, 21.6)
+        self.assertAlmostEqual(route.estimated_time_s, 21.6 + rest_s(20.0))
 
     def test_objective_is_time_plus_scaled_penalty(self):
         route = Planner.route(A, B, tiny(detour=False), risk_scale=2)
@@ -176,12 +185,13 @@ class Town10(unittest.TestCase):
 
     def test_a_weighted_event_moves_the_route_off_its_junction(self):
         config = PlannerConfig(weights={"pedestrian": 20.0})
-        naive = Planner.route(self.a, self.b, self.graph, mode="naive", config=config)
-        aware = Planner.route(self.a, self.b, self.graph, risk_scale=2, config=config)
+        start, end = self.graph.spawn_points[42], self.graph.spawn_points[8]
+        naive = Planner.route(start, end, self.graph, mode="naive", config=config)
+        aware = Planner.route(start, end, self.graph, risk_scale=2, config=config)
         through = lambda route: {self.graph.get_segment(sid).junction_id for sid in route.segment_ids}
         self.assertIn(189, through(naive))
         self.assertNotIn(189, through(aware))
-        self.assertTrue(all(step.target_speed_kmh == 30.0 for step in aware.steps))   # no event on it: full speed
+        self.assertTrue(all(step.target_speed_kmh == 50.0 for step in aware.steps))   # no event on it: full speed
 
     def test_a_pedestrian_that_may_wait_for_the_car_scores_more(self):
         lane = self.graph.get_segment("r255.s0.l-1")

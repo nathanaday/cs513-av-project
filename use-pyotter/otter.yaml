@@ -45,6 +45,9 @@ build:
   start_spawn: 18               # spawn point indexes of the trip
   end_spawn: 127
   risk_scale: 2.0
-  hazard_weights: {pedestrian: 20.0}
+  # The planner's weight for each hazard, used on the forecasts that have the hazard.
+  hazard_weights: {pedestrian: 20.0, red_light_runner: 1000.0}
   duration_s: 150.0             # seconds of hazards to roll
+  # On a forecast with traffic lights the trip takes longer, and a run ends when its roll does.
+  signals_duration_s: 300.0
   seeds: [1, 2, 3, 4, 5]

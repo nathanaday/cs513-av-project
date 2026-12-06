@@ -1,0 +1,211 @@
+# The study: its drivers, seeds, trips and scenarios. Read through STUDY in otterlab/study.py.
+# `uv run otter study check` plans every scenario and says whether its routes show its story.
+
+modes: [naive, risk-aware]      # the drivers compared on every roll
+seeds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+
+# Every scenario: when the car starts, each junction's traffic lights have already run for a
+# time drawn evenly from 0 to this. Without it every junction of every run starts at the start
+# of its cycle, and one road is always the lucky one. 181.2 s is four of the 45.3 s cycles
+# of a junction with three lights and three of the 60.4 s cycles of one with four.
+signal_lead_s: 181.2
+
+# Seconds of hazards to roll. A run ends when its roll does. The slowest trip is planned at
+# about 215 s, and a drive that meets every light at red takes about 100 s more.
+duration_s: 480.0
+
+# The planner on the study's scenarios: how many seconds of trip time the risk-aware driver
+# gives up for one unit of predicted penalty is the risk scale times the hazard's weight.
+planner:
+  risk_scale: 2.0
+  hazard_weights: {pedestrian: 50.0, red_light_runner: 1000.0}
+
+# The admission check (otterlab/admission.py).
+noon_h: 12.0                    # a sun-on-one-road story must not move the risk-aware driver at this hour
+same_speed_kmh: 0.5             # speeds closer than this are the same speed
+
+# One trip per map: a quick road and a detour between the same two spawn points.
+# `quick` and `detour` are the junctions that only that road passes. On town01 the
+# detour leaves the quick road for one block, around the street of `jaywalk-street`.
+# The town05 detour passes eight lights with a 60 s cycle and jams under any traffic,
+# so town05 has only the clear run, which keeps both drivers on its quick road.
+trips:
+  town10: {start_spawn: 135, end_spawn: 12, quick: [841, 532], detour: [895, 468, 719]}
+  town05: {start_spawn: 10, end_spawn: 60, quick: [1930, 562, 2240, 207, 1427], detour: [1882, 53, 979, 838, 1126, 1292]}
+  town03: {start_spawn: 163, end_spawn: 5, quick: [1352, 1135, 498, 576], detour: [103, 238, 861, 730, 1221]}
+  town01: {start_spawn: 73, end_spawn: 10, quick: [222], detour: [171, 306]}
+
+# Each scenario's forecast is written as the named forecasts of pyotter's config.yaml are.
+# Traffic lights are in force in every one.
+scenarios:
+  quiet-noon:
+    map: town05
+    condition: easy
+    story: clear-run
+    forecast:
+      time_of_day_h: 12.0
+      pedestrians_per_km_s: 0.01
+      junction_factor: 3.0
+      signals: true
+      traffic_per_km: 2.0
+  jam-or-crowd:
+    map: town10
+    condition: high-traffic
+    story: time-against-risk
+    forecast:
+      time_of_day_h: 8.0
+      pedestrians_per_km_s: 0.04
+      junction_factor: 3.0
+      hotspots: {895: 4.0, 468: 4.0, 719: 4.0}
+      signals: true
+      traffic_per_km: 8.0
+      traffic_hotspots: {841: 6.0, 532: 6.0}
+      traffic_variability: 0.2
+  # The three dangerous-junction scenarios: a night with no traffic and few pedestrians, where a
+  # few junctions of the quick road are far more dangerous than the rest of the town. One has
+  # red-light runners, one has jaywalkers, and one has both.
+  night-runners:
+    map: town01
+    condition: dangerous-junction
+    story: dangerous-junction
+    forecast:
+      time_of_day_h: 1.0
+      pedestrians_per_km_s: 0.005
+      junction_factor: 3.0
+      signals: true
+      red_light_runs_per_junction_s: 0.001
+      runner_hotspots: {222: 300.0}   # a runner about every 3 s, at the one junction only the quick road passes
+      runners_ahead: 0.5              # half of them run the light as the car comes to the junction
+  night-jaywalkers:
+    map: town10
+    condition: dangerous-junction
+    story: dangerous-junction
+    forecast:
+      time_of_day_h: 1.0
+      pedestrians_per_km_s: 0.01
+      junction_factor: 3.0
+      hotspots: {841: 30.0, 532: 30.0}
+      ahead_in_junction: 0.8          # eight in ten wait at the curb and step out in front of the car
+      signals: true
+  bad-junctions:
+    map: town03
+    condition: dangerous-junction
+    story: dangerous-junction
+    forecast:
+      time_of_day_h: 1.0
+      pedestrians_per_km_s: 0.01
+      junction_factor: 3.0
+      hotspots: {498: 100.0, 576: 100.0}   # two junctions 43 m apart
+      ahead_in_junction: 0.8
+      signals: true
+      red_light_runs_per_junction_s: 0.001
+      runner_hotspots: {498: 200.0, 576: 200.0}
+      runners_ahead: 0.5
+  # The first two nights again in rain and fog, with the same hazards. With the dark, the driver
+  # sees 9 to 12 m where a clear night gives 30 m. The level high leaves 5 m, and the car then
+  # crawls too slowly to finish its trip within the roll.
+  night-runners-low-vis:
+    map: town01
+    condition: dangerous-junction-low-vis
+    story: dangerous-junction
+    same_crowd_as: night-runners
+    forecast:
+      time_of_day_h: 1.0
+      pedestrians_per_km_s: 0.005
+      junction_factor: 3.0
+      signals: true
+      red_light_runs_per_junction_s: 0.001
+      runner_hotspots: {222: 300.0}
+      runners_ahead: 0.5
+      conditions:
+        wet_road: {probability: 1.0, severity: mid, variability: 0.1}
+        low_visibility: {probability: 1.0, severity: 0.65, variability: 0.05}
+  night-jaywalkers-low-vis:
+    map: town10
+    condition: dangerous-junction-low-vis
+    story: dangerous-junction
+    same_crowd_as: night-jaywalkers
+    forecast:
+      time_of_day_h: 1.0
+      pedestrians_per_km_s: 0.01
+      junction_factor: 3.0
+      hotspots: {841: 30.0, 532: 30.0}
+      ahead_in_junction: 0.8
+      signals: true
+      conditions:
+        wet_road: {probability: 1.0, severity: mid, variability: 0.1}
+        low_visibility: {probability: 1.0, severity: 0.65, variability: 0.05}
+  jaywalk-street:
+    map: town01
+    condition: edge-case
+    story: worth-the-detour
+    forecast:
+      time_of_day_h: 15.0
+      pedestrians_per_km_s: 0.04
+      junction_factor: 3.0
+      road_hotspots: {10: 12.0}       # the street between junctions 332 and 222
+      ahead_on_road: 0.6              # six in ten wait at the curb and step out in front of the car
+      signals: true
+      traffic_per_km: 4.0
+  event-crowd:
+    map: town10
+    condition: crowds
+    story: worth-the-detour
+    forecast:
+      time_of_day_h: 13.0
+      pedestrians_per_km_s: 0.06
+      junction_factor: 3.0
+      hotspots: {841: 8.0, 532: 8.0}
+      signals: true
+      # light traffic, as in morning-sun: a traffic car that stands in the crowd holds the car behind it
+      traffic_per_km: 2.0
+  market-crowd:
+    map: town03
+    condition: crowds
+    story: not-worth-it
+    forecast:
+      time_of_day_h: 13.0
+      pedestrians_per_km_s: 0.06
+      junction_factor: 3.0
+      hotspots: {1352: 8.0, 1135: 8.0, 498: 8.0, 576: 8.0}
+      signals: true
+      traffic_per_km: 4.0
+  rain-tips:
+    map: town03
+    condition: bad-weather
+    story: rain-tips-the-balance
+    same_crowd_as: market-crowd
+    forecast:
+      time_of_day_h: 13.0
+      pedestrians_per_km_s: 0.06
+      junction_factor: 3.0
+      hotspots: {1352: 8.0, 1135: 8.0, 498: 8.0, 576: 8.0}
+      signals: true
+      traffic_per_km: 4.0
+      conditions:
+        wet_road: {probability: 1.0, severity: high, variability: 0.1}
+        low_visibility: {probability: 0.9, severity: mid, variability: 0.2}
+  morning-sun:
+    map: town10
+    condition: low-sun
+    story: sun-on-one-road
+    forecast:
+      time_of_day_h: 6.5
+      pedestrians_per_km_s: 0.06
+      junction_factor: 3.0
+      hotspots: {841: 5.0, 532: 5.0}
+      signals: true
+      # light traffic: Traffic Manager's cars stand in a crowd and block the junction behind them
+      traffic_per_km: 2.0
+  evening-sun:
+    map: town03
+    condition: low-sun
+    story: sun-on-one-road
+    same_crowd_as: market-crowd
+    forecast:
+      time_of_day_h: 17.5
+      pedestrians_per_km_s: 0.06
+      junction_factor: 3.0
+      hotspots: {1352: 8.0, 1135: 8.0, 498: 8.0, 576: 8.0}
+      signals: true
+      traffic_per_km: 4.0

@@ -46,6 +46,12 @@ use-pyotter/carla/wine/server stop
 
 `server start` returns once the server answers, which takes a few minutes. The server runs without rendering, so the weather has no visible effect, and camera sensors are not available. `server stop` ends every Wine process of the wrapper. Set `CARLA_APP` if the wrapper is not at `~/Applications/Sikarugir/CARLA.app`.
 
+The same wrapper exports a map as a pyotter template. The server loads the map, and the template and its signals file go to `pyotter/templates/`:
+
+```bash
+use-pyotter/carla/wine/pyotter export-map Town05_Opt town05
+```
+
 ### Recording a Hood Camera Video
 
 A drive can also be recorded from a camera on the car's hood, as a video that plays in real time:

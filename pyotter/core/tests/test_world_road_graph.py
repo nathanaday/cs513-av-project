@@ -93,7 +93,8 @@ class Town10Template(unittest.TestCase):
             self.graph.set_time_of_day(24.0)
 
     def test_library_separates_conditions_from_events(self):
-        self.assertEqual([h.id for h in self.hazards.of_kind(HazardKind.EVENT)], ["pedestrian"])
+        self.assertEqual([h.id for h in self.hazards.of_kind(HazardKind.EVENT)], ["pedestrian", "red_light_runner"])
+        self.assertEqual([h.id for h in self.hazards.of_kind(HazardKind.DENSITY)], ["traffic"])
         self.assertEqual([h.id for h in self.hazards.of_kind(HazardKind.CONDITION)], ["low_visibility", "wet_road"])
 
     def test_probability_outside_zero_to_one_is_rejected(self):

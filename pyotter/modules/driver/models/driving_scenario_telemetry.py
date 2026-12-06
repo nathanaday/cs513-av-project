@@ -26,12 +26,15 @@ class Signal(TextEnum):
         TARGET_SPEED_MPS: The route's planned speed here.
         ALLOWED_SPEED_MPS: The speed the driver chose, at or below the target.
         PROGRESS_M: Distance driven along the route.
-        GAP_M: Distance from the car's body to the nearest other road user, or
-            `NO_GAP_M` when there is none.
-        GAP_AHEAD_M: Distance along the route to the nearest road user the
-            driver has noticed in its path, or `NO_GAP_M`.
+        GAP_M: Distance from the car's body to the nearest pedestrian, or
+            `NO_GAP_M` when there is none. Vehicles do not count: two cars in
+            adjacent lanes pass closer than any useful limit.
+        GAP_AHEAD_M: Distance along the route to the nearest road user in the
+            car's path, pedestrian or vehicle, or `NO_GAP_M`.
         DETECTION_RANGE_M: How far ahead the driver could see.
         COLLISION: 1 on a tick with a contact and 0 otherwise.
+        RED_ENTRY: 1 on the tick the car's front crosses a stop line whose
+            light is red, and 0 otherwise.
     """
 
     TIME_S = "time_s"
@@ -53,6 +56,7 @@ class Signal(TextEnum):
     GAP_AHEAD_M = "gap_ahead_m"
     DETECTION_RANGE_M = "detection_range_m"
     COLLISION = "collision"
+    RED_ENTRY = "red_entry"
 
 
 class Outcome(TextEnum):
@@ -68,12 +72,14 @@ class TelemetryEventKind(TextEnum):
 
     Attributes:
         HAZARD_STARTED: A rolled event began in the simulator.
-        HAZARD_BLOCKED: A rolled event could not begin, because its place was occupied.
+        HAZARD_BLOCKED: A rolled event or traffic car could not begin, because its place was
+            occupied or, for a red-light runner, in the driver's sight.
         HAZARD_TRIGGERED: A started pedestrian that was waiting for the car began to move,
             with the car's distance. `gave_up` is set if it moved because it waited too long.
         HAZARD_SEEN: A started pedestrian came into the driver's sight after being out of it:
             within its sight radius, with nothing solid between the driver's eye and it.
-        HAZARD_ENDED: A started event finished.
+        HAZARD_ENDED: A started event finished. With the `reason` "removed", the simulator
+            destroyed a traffic car or a red-light runner during the run.
     """
 
     COLLISION = "collision"
@@ -200,7 +206,8 @@ class DrivingScenarioTelemetry:
         """Build and validate telemetry from the output of `to_dict`.
 
         Data without `road_users`, written before road users were tracked,
-        reads as a run with none.
+        reads as a run with none. Data without `red_entry`, written before
+        the car stopped at red lights, reads as a run that entered on none.
 
         Raises:
             ValueError: If a signal, outcome or event kind is unknown, or the
@@ -212,6 +219,8 @@ class DrivingScenarioTelemetry:
         fields["driver"] = DriverModel.from_dict(data["driver"])
         fields["outcome"] = Outcome(data["outcome"])
         fields["signals"] = {Signal(name): column for name, column in data["signals"].items()}
+        if Signal.RED_ENTRY not in fields["signals"]:
+            fields["signals"][Signal.RED_ENTRY] = [0.0] * len(fields["signals"].get(Signal.TIME_S, ()))
         fields["events"] = [
             TelemetryEvent(raw["time_s"], TelemetryEventKind(raw["kind"]), raw["detail"]) for raw in data["events"]
         ]

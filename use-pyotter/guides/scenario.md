@@ -21,7 +21,7 @@ uv run otter scenario list
 uv run otter scenario show heavy-rain-seed1-risk-aware
 ```
 
-`show` names the three files the scenario uses and what each holds, and gives the path of the card. The card draws the route over the roll on one map: the route shaded by target speed, a dot where each pedestrian starts, and the rolled weather in the subtitle. Below the map, a timeline marks when each pedestrian starts, with a dashed line at the planned arrival, so the starts that fall during the drive stand out. The notebook draws the roll and the three routes.
+`show` names the three files the scenario uses and what each holds, and gives the path of the card. The card draws the route over the roll on one map: the route shaded by target speed, a dot where each pedestrian starts or a red-light runner enters its junction, a small gray dot where each traffic car starts, and the rolled weather in the subtitle. Below the map, a timeline marks when each event starts, with a dashed line at the planned arrival, so the starts that fall during the drive stand out. The notebook draws the roll and the three routes.
 
 ## Share It
 

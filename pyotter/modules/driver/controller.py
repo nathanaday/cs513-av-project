@@ -10,6 +10,7 @@ import math
 from dataclasses import dataclass
 
 from ...core.models.world_road_graph import WorldRoadGraph
+from ...core.utilities.bends import bend_radii, bend_speed_mps
 from ...core.utilities.config import CONFIG
 from ..planner.models.planner_computed_waypoints import PlannerComputedWaypoints
 from .models.driver_model import DriverModel
@@ -62,6 +63,8 @@ class RouteFollower:
         if len(self.points) < 2:
             raise ValueError("the route is too short to follow")
         self.length_m = self.points[-1].along_m
+        self.slowing_mps2: float | None = None
+        self.ceilings_mps: list[float] = []
 
     def _add_point(self, x: float, y: float, z: float) -> None:
         """Append a point, unless it repeats the last one."""
@@ -132,7 +135,53 @@ class RouteFollower:
                 break
         return chosen.target_mps, chosen.limit_mps, chosen.segment_id
 
-    def gap_ahead(self, progress_m: float, others: list[tuple[float, float, float]], reach_m: float) -> float | None:
+    def slow_ahead(self, slowing_mps2: float, lateral_mps2: float) -> None:
+        """Plan the speed along the line so that the car is slow enough for every bend and every slower stretch.
+
+        Each point's speed is the planned speed there or the speed its bend
+        allows, whichever is lower, and no more than the car can shed by the
+        next point. `speed_at` reads the result.
+
+        Args:
+            slowing_mps2: The braking the car slows with ahead of a slower part.
+            lateral_mps2: The lateral acceleration it takes a bend at.
+        """
+        radii = bend_radii([(point.x, point.y, point.along_m) for point in self.points])
+        ceilings = [min(self.plan_at(point.along_m)[0], bend_speed_mps(radius, lateral_mps2))
+                    for point, radius in zip(self.points, radii)]
+        for index in range(len(ceilings) - 2, -1, -1):
+            room_m = self.points[index + 1].along_m - self.points[index].along_m
+            ceilings[index] = min(ceilings[index], math.sqrt(ceilings[index + 1] ** 2 + 2.0 * slowing_mps2 * room_m))
+        self.slowing_mps2 = slowing_mps2
+        self.ceilings_mps = ceilings
+
+    def speed_at(self, along_m: float) -> float:
+        """The speed to drive at a distance along the route, in m/s.
+
+        The planned speed of the stretch, until `slow_ahead` has been called.
+        After it, the speed from which the car still reaches the next point
+        of the line at that point's speed.
+        """
+        if self.slowing_mps2 is None:
+            return self.plan_at(along_m)[0]
+        along_m = min(max(along_m, 0.0), self.length_m)
+        for index in range(1, len(self.points)):
+            if along_m <= self.points[index].along_m:
+                room_m = self.points[index].along_m - along_m
+                reachable = math.sqrt(self.ceilings_mps[index] ** 2 + 2.0 * self.slowing_mps2 * room_m)
+                return min(self.ceilings_mps[index - 1], reachable)
+        return self.ceilings_mps[-1]
+
+    def window(self, progress_m: float, reach_m: float) -> RouteWindow:
+        """The part of the line from the car to as far ahead as the driver can see."""
+        pieces = [
+            (start, end) for start, end in self._pieces()
+            if end.along_m >= progress_m and start.along_m <= progress_m + reach_m
+        ]
+        return RouteWindow(progress_m, reach_m, pieces)
+
+    def gap_ahead(self, progress_m: float, others: list[tuple[float, float, float]], reach_m: float,
+                  half_width_m: float = SETTINGS.path_half_width_m) -> float | None:
         """Find the nearest other road user in the car's path.
 
         One is in the path when it lies within the path's half width of the
@@ -142,30 +191,50 @@ class RouteFollower:
             progress_m: The car's distance along the route.
             others: Each other road user, as (x, y, radius).
             reach_m: How far ahead the driver can see.
+            half_width_m: Half the width of the path.
 
         Returns:
             Meters along the route to the nearest one, or None if the path is clear.
         """
-        pieces = [
-            (start, end) for start, end in self._pieces()
-            if end.along_m >= progress_m and start.along_m <= progress_m + reach_m
-        ]
+        window = self.window(progress_m, reach_m)
         nearest = None
         for x, y, radius in others:
-            off = math.inf
-            along = 0.0
-            for start, end in pieces:
-                piece_along, piece_off = _project(start, end, x, y)
-                if (piece_off, piece_along) < (off, along):
-                    off = piece_off
-                    along = piece_along
-            ahead = along - progress_m
-            in_path = off <= SETTINGS.path_half_width_m + radius
-            if in_path and 0.0 <= ahead <= reach_m:
-                gap = ahead - radius
-                if nearest is None or gap < nearest:
-                    nearest = gap
+            placed = window.place(x, y, radius, half_width_m)
+            if placed is not None and (nearest is None or placed[0] - radius < nearest):
+                nearest = placed[0] - radius
         return nearest
+
+
+class RouteWindow:
+    """The route line from the car to the edge of its sight, for placing other road users on it."""
+
+    def __init__(self, progress_m: float, reach_m: float, pieces: list[tuple[RoutePoint, RoutePoint]]):
+        self.progress_m = progress_m
+        self.reach_m = reach_m
+        self.pieces = pieces
+        self.headings_deg = [math.degrees(math.atan2(end.y - start.y, end.x - start.x)) for start, end in pieces]
+
+    def place(self, x: float, y: float, radius: float, half_width_m: float) -> tuple[float, float] | None:
+        """Where a circle is in the car's path.
+
+        Returns:
+            Meters ahead of the car along the route to the circle's center,
+            and the route's heading there, or None if the circle is outside
+            the path or the window.
+        """
+        off = math.inf
+        along = 0.0
+        index = 0
+        for number, (start, end) in enumerate(self.pieces):
+            piece_along, piece_off = _project(start, end, x, y)
+            if (piece_off, piece_along) < (off, along):
+                off = piece_off
+                along = piece_along
+                index = number
+        ahead = along - self.progress_m
+        if off > half_width_m + radius or not 0.0 <= ahead <= self.reach_m:
+            return None
+        return ahead, self.headings_deg[index]
 
 
 def anticipated(movers: list[tuple[float, float, float, float, float]], horizon_s: float,
@@ -324,7 +393,8 @@ class SpeedControl:
 
         safety = self.driver.safety
         acceleration = SETTINGS.speed_gain * error + SETTINGS.speed_memory_gain * self.memory
-        acceleration = max(-safety.comfort_deceleration_mps2, min(safety.max_acceleration_mps2, acceleration))
+        speeding_up_mps2 = min(safety.max_acceleration_mps2, SETTINGS.speeding_up_mps2)
+        acceleration = max(-safety.comfort_deceleration_mps2, min(speeding_up_mps2, acceleration))
         if stop_within_m is not None and speed_mps > wanted_mps:
             room = max(stop_within_m, SETTINGS.least_stopping_room_m)
             acceleration = min(acceleration, -speed_mps ** 2 / (2.0 * room))

@@ -8,6 +8,8 @@ from ..utilities.text_enum import TextEnum
 PEDESTRIAN = "pedestrian"
 LOW_VISIBILITY = "low_visibility"
 WET_ROAD = "wet_road"
+TRAFFIC = "traffic"
+RED_LIGHT_RUNNER = "red_light_runner"
 
 
 class HazardKind(TextEnum):
@@ -18,10 +20,13 @@ class HazardKind(TextEnum):
             forecast as the chance that it is present, and its severity.
         EVENT: Something that happens at a moment on a segment. It is forecast
             as the chance, per second, that one occurrence starts there.
+        DENSITY: Something present on each segment for a whole run, in an
+            amount that differs by segment. It is forecast as that amount.
     """
 
     CONDITION = "condition"
     EVENT = "event"
+    DENSITY = "density"
 
 
 @dataclass(frozen=True)
@@ -37,6 +42,8 @@ DEFAULT_HAZARDS = (
     Hazard(PEDESTRIAN, HazardKind.EVENT, "A pedestrian is on or entering the roadway"),
     Hazard(LOW_VISIBILITY, HazardKind.CONDITION, "Detection range is reduced"),
     Hazard(WET_ROAD, HazardKind.CONDITION, "Tire friction is reduced"),
+    Hazard(TRAFFIC, HazardKind.DENSITY, "Other vehicles share the road, in cars per km of lane"),
+    Hazard(RED_LIGHT_RUNNER, HazardKind.EVENT, "A vehicle enters a junction against a red light"),
 )
 
 
