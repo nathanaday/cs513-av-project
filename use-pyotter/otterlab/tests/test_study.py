@@ -2,7 +2,6 @@
 
 import tempfile
 import unittest
-from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
@@ -22,13 +21,11 @@ def checked(scenario):
 
 
 class Study(unittest.TestCase):
-    def test_the_study_is_twelve_scenarios_two_drivers_and_twelve_seeds(self):
+    def test_the_study_is_two_drivers_twelve_seeds_and_scenarios_on_four_maps(self):
         scenarios = [study.scenario(name) for name in study.names()]
-        self.assertEqual(len(scenarios), 12)
         self.assertEqual(study.modes(), [RouteMode.NAIVE, RouteMode.RISK_AWARE])
         self.assertEqual(study.seeds(), list(range(1, 13)))
-        self.assertEqual(set(Counter(scenario.condition for scenario in scenarios).values()), {2})
-        self.assertEqual(set(Counter(scenario.trip.template for scenario in scenarios).values()), {3})
+        self.assertEqual({scenario.trip.template for scenario in scenarios}, {"town01", "town03", "town05", "town10"})
         self.assertTrue(all(scenario.recipe.signals for scenario in scenarios))
         self.assertEqual({scenario.recipe.signal_lead_s for scenario in scenarios}, {181.2})
         self.assertEqual(set(study.names()) & set(World.forecast_names()), set())
@@ -57,6 +54,19 @@ class Admission(unittest.TestCase):
         self.assertEqual(found.roads, (QUICK, DETOUR))
         self.assertGreater(found.aware.estimated_time_s, found.naive.estimated_time_s)
         self.assertLess(found.aware.predicted_penalty, found.naive.predicted_penalty)
+
+    def test_a_dangerous_junction_is_on_the_quick_road_of_empty_roads(self):
+        dangerous = [scenario for scenario in map(study.scenario, study.names())
+                     if scenario.story is Story.DANGEROUS_JUNCTION]
+        self.assertEqual(sorted(scenario.trip.template for scenario in dangerous), ["town01", "town03", "town10"])
+        night = dangerous[0]
+        self.assertEqual(checked(night).roads, (QUICK, DETOUR))
+        busy = replace(night, recipe=replace(night.recipe, traffic_per_km=4.0))
+        self.assertIn("its roads have traffic, and the story needs empty roads", checked(busy).problems)
+        elsewhere = replace(night, recipe=replace(night.recipe, runner_hotspots=((night.trip.detour[0], 300.0),)))
+        self.assertIn("it has a hotspot that is not on a junction only the quick road passes", checked(elsewhere).problems)
+        unmarked = replace(night, recipe=replace(night.recipe, hotspots=(), runner_hotspots=()))
+        self.assertIn("it names no dangerous junction", checked(unmarked).problems)
 
     def test_a_scenario_told_as_another_story_is_refused(self):
         scenario = replace(study.scenario("event-crowd"), story=Story.DECOY)

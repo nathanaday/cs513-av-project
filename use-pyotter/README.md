@@ -79,11 +79,11 @@ A drive job uploads its own run. If that upload fails, the job ends with status 
 
 ## The Study
 
-`study.yaml` holds the study: 12 scenarios, each a forecast on one of four maps, driven by two drivers (naive and risk-aware) on 12 seeds, which is 288 runs. Each map has one trip with two roads, a quick road and a detour. Each scenario declares a story, which says where its hazard sits relative to those roads and what the two drivers should do about it.
+`study.yaml` holds the study: 14 scenarios, each a forecast on one of four maps, driven by two drivers (naive and risk-aware) on 12 seeds, which is 336 runs. Each map has one trip with two roads, a quick road and a detour. Each scenario declares a story, which says where its hazard sits relative to those roads and what the two drivers should do about it.
 
 ```bash
 uv run otter study check                # plan every scenario; say whether its routes show its story
-uv run otter scenario make --study      # the 288 scenarios, in runs/
+uv run otter scenario make --study      # the 336 scenarios, in runs/
 uv run otter scenario make event-crowd --seed 1
 ```
 
@@ -93,11 +93,14 @@ A scenario is made only if its planned routes show its story (`otterlab/admissio
 |---|---|
 | `clear-run`, `decoy` | Both drivers on the quick road, at the same speeds |
 | `worth-the-detour` | Naive on the quick road, risk-aware on the detour |
+| `dangerous-junction` | The same, with no traffic in the forecast and every hotspot on a junction that only the quick road passes |
 | `rain-tips-the-balance` | The same, and risk-aware on the quick road once the weather is removed |
 | `sun-on-one-road` | The same, and risk-aware on the quick road at noon |
 | `not-worth-it`, `no-escape` | Both on the quick road, risk-aware slower on some lane |
 | `time-against-risk` | Naive on the detour, risk-aware on the quick road |
 | `jam-check` | Both on the detour |
+
+The study is built around the `dangerous-junction` story: a night with no traffic, where red-light runners or jaywalkers are far more likely at a few junctions of the quick road than anywhere else, and the detour is quiet and costs time. `night-runners` has the runners, `night-jaywalkers` has the jaywalkers, and `bad-junctions` has both.
 
 Every study scenario has the signal lead of `study.yaml` (181.2 s), so in each roll every junction's traffic lights are in a phase of their own, and the mean over seeds is the mean over phases.
 

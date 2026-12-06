@@ -2,6 +2,7 @@
 
     clear-run, decoy                  both drivers drive the quick road at the same speeds
     worth-the-detour                  naive on the quick road, risk-aware on the detour
+    dangerous-junction                the same, on roads with no traffic, with every hotspot on the quick road
     rain-tips-the-balance             the same, and risk-aware stays on the quick road without the weather
     sun-on-one-road                   the same, and risk-aware stays on the quick road at noon
     not-worth-it, no-escape           both on the quick road, risk-aware slower on some lane
@@ -28,6 +29,7 @@ ROADS = {
     Story.CLEAR_RUN: (QUICK, QUICK),
     Story.DECOY: (QUICK, QUICK),
     Story.WORTH_THE_DETOUR: (QUICK, DETOUR),
+    Story.DANGEROUS_JUNCTION: (QUICK, DETOUR),
     Story.RAIN_TIPS_THE_BALANCE: (QUICK, DETOUR),
     Story.SUN_ON_ONE_ROAD: (QUICK, DETOUR),
     Story.NOT_WORTH_IT: (QUICK, QUICK),
@@ -81,6 +83,8 @@ def check(scenario: StudyScenario, plan: Plan) -> Admission:
         problems.append("the two drivers do not drive the same lanes at the same speeds")
     if story in SLOWER and not slowed:
         problems.append("the risk-aware driver is no slower than the naive driver on any lane")
+    if story is Story.DANGEROUS_JUNCTION:
+        problems += _not_a_dangerous_junction(scenario)
     calm = _without_the_tipping_condition(scenario)
     if calm is not None:
         calm_graph = scenario.graph(calm)
@@ -116,6 +120,20 @@ def _slowed(naive: PlannerComputedWaypoints, aware: PlannerComputedWaypoints) ->
     top = max(speeds.values())
     return sum(1 for step in aware.steps
                if step.target_speed_kmh < speeds.get(step.segment_id, top) - STUDY.same_speed_kmh)
+
+
+def _not_a_dangerous_junction(scenario: StudyScenario) -> list[str]:
+    """Where a forecast is not empty roads with its hotspots on junctions that only the quick road passes."""
+    recipe = scenario.recipe
+    problems = []
+    if recipe.traffic_per_km > 0.0:
+        problems.append("its roads have traffic, and the story needs empty roads")
+    marked = {junction for junction, _ in recipe.hotspots + recipe.runner_hotspots}
+    if not marked:
+        problems.append("it names no dangerous junction")
+    elif not marked.issubset(scenario.trip.quick) or recipe.road_hotspots or recipe.traffic_hotspots:
+        problems.append("it has a hotspot that is not on a junction only the quick road passes")
+    return problems
 
 
 def _without_the_tipping_condition(scenario: StudyScenario):

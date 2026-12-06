@@ -27,6 +27,7 @@ class Story(str, Enum):
     CLEAR_RUN = "clear-run"
     DECOY = "decoy"
     WORTH_THE_DETOUR = "worth-the-detour"
+    DANGEROUS_JUNCTION = "dangerous-junction"
     NOT_WORTH_IT = "not-worth-it"
     TIME_AGAINST_RISK = "time-against-risk"
     JAM_CHECK = "jam-check"

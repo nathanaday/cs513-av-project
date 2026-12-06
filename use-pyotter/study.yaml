@@ -84,18 +84,44 @@ scenarios:
       traffic_per_km: 6.0
       traffic_hotspots: {332: 6.0, 222: 6.0}   # the two ends of the street the detour goes around
       traffic_variability: 0.2
+  # The three dangerous-junction scenarios: a night with no traffic and few pedestrians, where a
+  # few junctions of the quick road are far more dangerous than the rest of the town. One has
+  # red-light runners, one has jaywalkers, and one has both.
   night-runners:
     map: town01
-    condition: edge-case
-    story: worth-the-detour
+    condition: dangerous-junction
+    story: dangerous-junction
     forecast:
-      time_of_day_h: 23.0
-      pedestrians_per_km_s: 0.02
+      time_of_day_h: 1.0
+      pedestrians_per_km_s: 0.005
       junction_factor: 3.0
       signals: true
-      traffic_per_km: 4.0
-      red_light_runs_per_junction_s: 0.002
-      runner_hotspots: {222: 20.0}    # the one junction only the quick road passes
+      red_light_runs_per_junction_s: 0.001
+      runner_hotspots: {222: 300.0}   # a runner about every 3 s, at the one junction only the quick road passes
+  night-jaywalkers:
+    map: town10
+    condition: dangerous-junction
+    story: dangerous-junction
+    forecast:
+      time_of_day_h: 1.0
+      pedestrians_per_km_s: 0.01
+      junction_factor: 3.0
+      hotspots: {841: 30.0, 532: 30.0}
+      ahead_in_junction: 0.8          # eight in ten wait at the curb and step out in front of the car
+      signals: true
+  bad-junctions:
+    map: town03
+    condition: dangerous-junction
+    story: dangerous-junction
+    forecast:
+      time_of_day_h: 1.0
+      pedestrians_per_km_s: 0.01
+      junction_factor: 3.0
+      hotspots: {498: 100.0, 576: 100.0}   # two junctions 43 m apart
+      ahead_in_junction: 0.8
+      signals: true
+      red_light_runs_per_junction_s: 0.001
+      runner_hotspots: {498: 200.0, 576: 200.0}
   jaywalk-street:
     map: town01
     condition: edge-case
