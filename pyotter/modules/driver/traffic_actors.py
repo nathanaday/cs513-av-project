@@ -79,6 +79,7 @@ class _TrafficActor:
     limit_kmh: float
     runner_lane: str | None = None
     seen: bool = False
+    handed_over: bool = True
 
 
 class TrafficActors:
@@ -142,9 +143,15 @@ class TrafficActors:
         resend = self.tick % self.resend_ticks == 0
         record = self.tick % self.track_ticks == 0
         self.tick += 1
-        for car in self.cars:
+        for car in list(self.cars):
             if now_s <= car.born_s:
                 continue
+            if not car.actor.is_alive:
+                self._removed(car, now_s)
+                continue
+            if not car.handed_over:
+                self._hand_over(car, ignore_lights=True)
+                car.handed_over = True
             transform = car.actor.get_transform()
             location = transform.location
             while car.progress.advance(location.x, location.y):
@@ -167,11 +174,19 @@ class TrafficActors:
             self.manager.ignore_lights_percentage(car.actor, 0.0)
             self.telemetry.add_event(now_s, TelemetryEventKind.HAZARD_ENDED, **car.detail)
 
+    def _removed(self, car: _TrafficActor, now_s: float) -> None:
+        """Forget a car the simulator destroyed during the run, and log it."""
+        self.cars.remove(car)
+        self.telemetry.add_event(now_s, TelemetryEventKind.HAZARD_ENDED, reason="removed", **car.detail)
+        self.log(f"{now_s:7.2f} s  the simulator removed a {car.detail['hazard_id']} car")
+
     def _bear(self, event: EventSpawn, now_s: float, eye: tuple[float, float, float], reach_m: float,
               in_sight: Callable[[float, float, float], bool]) -> None:
-        """Start a red-light runner upstream of its junction lane, at its cruise speed with lights ignored.
+        """Start a red-light runner upstream of its junction lane, at its cruise speed.
 
         The birth is dropped if another vehicle is close to the birth point, or the point is in the driver's sight.
+        The runner is handed to Traffic Manager, with lights ignored, on the next tick: one handed over on the
+        tick of its birth is sometimes never taken up, and then coasts in a straight line.
         """
         car = event.vehicle
         detail = dict(_detail(RED_LIGHT_RUNNER, event.position, car), start_s=round(event.start_s, 2))
@@ -192,7 +207,7 @@ class TrafficActors:
         heading = math.radians(place.rotation.yaw)
         speed_mps = car.speed_factor * enlisted.limit_kmh / KMH_PER_MPS
         actor.set_target_velocity(self.carla.Vector3D(speed_mps * math.cos(heading), speed_mps * math.sin(heading), 0.0))
-        self._hand_over(enlisted, ignore_lights=True)
+        enlisted.handed_over = False
 
     def _place(self, position: SegmentPosition):
         """The CARLA transform of a point on a lane, facing along it, lifted clear of the road."""
@@ -263,7 +278,8 @@ class TrafficActors:
     def release(self) -> None:
         """Take the cars back from Traffic Manager and return it to its own clock."""
         for car in self.cars:
-            car.actor.set_autopilot(False, PORT)
+            if car.actor.is_alive:
+                car.actor.set_autopilot(False, PORT)
         self.manager.set_synchronous_mode(False)
 
 

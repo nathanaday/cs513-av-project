@@ -265,6 +265,7 @@ class _FakeVehicle:
         self.transform = transform
         self.bounding_box = SimpleNamespace(extent=SimpleNamespace(x=HALF_LENGTH_M, y=HALF_WIDTH_M, z=0.75))
         self.autopilot = None
+        self.is_alive = True
         self.velocity = _FakeCarla.Vector3D()
 
     def get_transform(self):
@@ -438,6 +439,8 @@ class Actors(unittest.TestCase):
             light.state = "Red"
         traffic.update(3.0, self.far, 60.0, lambda x, y, z: True)   # in the open, but out of the driver's reach
         runner = traffic.cars[0]
+        self.assertIsNone(runner.actor.autopilot)   # handed to Traffic Manager a tick after its birth
+        traffic.update(3.05, self.far, 60.0, lambda x, y, z: True)
         self.assertEqual(self.world.manager.ignored[runner.actor.id], 100.0)
         self.assertTrue(runner.actor.autopilot)
         self.assertAlmostEqual(math.hypot(runner.actor.velocity.x, runner.actor.velocity.y), 0.95 * 30.0 / 3.6)
@@ -451,6 +454,19 @@ class Actors(unittest.TestCase):
             traffic.update(4.0, self.far, 60.0, lambda x, y, z: True)
         self.assertEqual(self.world.manager.ignored[runner.actor.id], 0.0)
         self.assertEqual(len(self.record.events_of(TelemetryEventKind.HAZARD_ENDED)), 1)
+
+    def test_a_car_the_simulator_destroyed_is_forgotten_and_logged(self):
+        traffic = self.actors()
+        traffic.spawn_all()
+        traffic.start()
+        placed = len(traffic.cars)
+        gone = traffic.cars[0]
+        gone.actor.is_alive = False
+        traffic.update(1.0, self.far, 60.0, lambda x, y, z: True)
+        self.assertEqual(len(traffic.cars), placed - 1)
+        self.assertNotIn(gone.actor.id, traffic.actor_ids())
+        [ended] = self.record.events_of(TelemetryEventKind.HAZARD_ENDED)
+        self.assertEqual((ended.detail["hazard_id"], ended.detail["reason"]), ("traffic", "removed"))
 
     def test_a_runner_is_not_born_in_the_drivers_sight_or_on_top_of_a_vehicle(self):
         birth = self.graph.get_segment("r18.s0.l-1").point_at(2.0)

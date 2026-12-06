@@ -78,7 +78,8 @@ class TelemetryEventKind(TextEnum):
             with the car's distance. `gave_up` is set if it moved because it waited too long.
         HAZARD_SEEN: A started pedestrian came into the driver's sight after being out of it:
             within its sight radius, with nothing solid between the driver's eye and it.
-        HAZARD_ENDED: A started event finished.
+        HAZARD_ENDED: A started event finished. With the `reason` "removed", the simulator
+            destroyed a traffic car or a red-light runner during the run.
     """
 
     COLLISION = "collision"
