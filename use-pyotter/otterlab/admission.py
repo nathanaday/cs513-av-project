@@ -95,7 +95,7 @@ def check(scenario: StudyScenario, plan: Plan) -> Admission:
     if scenario.same_crowd_as:
         other = study.scenario(scenario.same_crowd_as)
         if other is None or _crowd(other) != _crowd(scenario):
-            problems.append(f"its pedestrians are not those of {scenario.same_crowd_as}")
+            problems.append(f"its pedestrians and red-light runners are not those of {scenario.same_crowd_as}")
     return Admission(scenario, naive, aware, roads, slowed, tuple(problems))
 
 
@@ -148,7 +148,8 @@ def _without_the_tipping_condition(scenario: StudyScenario):
 def _crowd(scenario: StudyScenario) -> tuple:
     recipe = scenario.recipe
     return (scenario.trip, recipe.pedestrians_per_km_s, recipe.junction_factor, recipe.hotspots, recipe.road_hotspots,
-            recipe.ahead_on_road, recipe.ahead_in_junction)
+            recipe.ahead_on_road, recipe.ahead_in_junction, recipe.red_light_runs_per_junction_s,
+            recipe.runner_hotspots, recipe.runners_ahead)
 
 
 def _road(road: str) -> str:

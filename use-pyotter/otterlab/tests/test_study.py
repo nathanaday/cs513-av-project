@@ -58,7 +58,7 @@ class Admission(unittest.TestCase):
     def test_a_dangerous_junction_is_on_the_quick_road_of_empty_roads(self):
         dangerous = [scenario for scenario in map(study.scenario, study.names())
                      if scenario.story is Story.DANGEROUS_JUNCTION]
-        self.assertEqual(sorted(scenario.trip.template for scenario in dangerous), ["town01", "town03", "town10"])
+        self.assertEqual(sorted(scenario.trip.template for scenario in dangerous), ["town01", "town01", "town03", "town10", "town10"])
         night = dangerous[0]
         self.assertEqual(checked(night).roads, (QUICK, DETOUR))
         busy = replace(night, recipe=replace(night.recipe, traffic_per_km=4.0))
@@ -89,9 +89,13 @@ class Admission(unittest.TestCase):
             self.assertEqual(len(problems), 1)
             self.assertTrue(problems[0].startswith(f"{what} the risk-aware driver takes the detour"))
 
-    def test_a_paired_scenario_must_forecast_the_same_pedestrians(self):
+    def test_a_paired_scenario_must_forecast_the_same_pedestrians_and_runners(self):
         quiet = replace(study.scenario("quiet-noon"), same_crowd_as="event-crowd")
-        self.assertEqual(checked(quiet).problems, ("its pedestrians are not those of event-crowd",))
+        self.assertEqual(checked(quiet).problems, ("its pedestrians and red-light runners are not those of event-crowd",))
+        foggy = study.scenario("night-runners-low-vis")
+        self.assertEqual(checked(foggy).problems, ())
+        fewer = replace(foggy, recipe=replace(foggy.recipe, runners_ahead=0.25))
+        self.assertEqual(checked(fewer).problems, ("its pedestrians and red-light runners are not those of night-runners",))
 
 
 class Build(unittest.TestCase):

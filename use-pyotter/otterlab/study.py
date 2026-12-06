@@ -74,7 +74,7 @@ class StudyScenario:
         story: What its planned routes must show.
         trip: Its map's trip.
         recipe: Its forecast, with the study's signal lead.
-        same_crowd_as: Another scenario that must forecast the same pedestrians, or "".
+        same_crowd_as: Another scenario that must forecast the same pedestrians and red-light runners, or "".
     """
 
     name: str

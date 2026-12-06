@@ -101,6 +101,40 @@ scenarios:
       red_light_runs_per_junction_s: 0.001
       runner_hotspots: {498: 200.0, 576: 200.0}
       runners_ahead: 0.5
+  # The first two nights again in rain and fog, with the same hazards. With the dark, the driver
+  # sees 9 to 12 m where a clear night gives 30 m. The level high leaves 5 m, and the car then
+  # crawls too slowly to finish its trip within the roll.
+  night-runners-low-vis:
+    map: town01
+    condition: dangerous-junction-low-vis
+    story: dangerous-junction
+    same_crowd_as: night-runners
+    forecast:
+      time_of_day_h: 1.0
+      pedestrians_per_km_s: 0.005
+      junction_factor: 3.0
+      signals: true
+      red_light_runs_per_junction_s: 0.001
+      runner_hotspots: {222: 300.0}
+      runners_ahead: 0.5
+      conditions:
+        wet_road: {probability: 1.0, severity: mid, variability: 0.1}
+        low_visibility: {probability: 1.0, severity: 0.65, variability: 0.05}
+  night-jaywalkers-low-vis:
+    map: town10
+    condition: dangerous-junction-low-vis
+    story: dangerous-junction
+    same_crowd_as: night-jaywalkers
+    forecast:
+      time_of_day_h: 1.0
+      pedestrians_per_km_s: 0.01
+      junction_factor: 3.0
+      hotspots: {841: 30.0, 532: 30.0}
+      ahead_in_junction: 0.8
+      signals: true
+      conditions:
+        wet_road: {probability: 1.0, severity: mid, variability: 0.1}
+        low_visibility: {probability: 1.0, severity: 0.65, variability: 0.05}
   jaywalk-street:
     map: town01
     condition: edge-case

@@ -79,11 +79,11 @@ A drive job uploads its own run. If that upload fails, the job ends with status 
 
 ## The Study
 
-`study.yaml` holds the study: 11 scenarios, each a forecast on one of four maps, driven by two drivers (naive and risk-aware) on 12 seeds, which is 264 runs. Each map has one trip with two roads, a quick road and a detour. Each scenario declares a story, which says where its hazard sits relative to those roads and what the two drivers should do about it.
+`study.yaml` holds the study: 13 scenarios, each a forecast on one of four maps, driven by two drivers (naive and risk-aware) on 12 seeds, which is 312 runs. Each map has one trip with two roads, a quick road and a detour. Each scenario declares a story, which says where its hazard sits relative to those roads and what the two drivers should do about it.
 
 ```bash
 uv run otter study check                # plan every scenario; say whether its routes show its story
-uv run otter scenario make --study      # the 264 scenarios, in runs/
+uv run otter scenario make --study      # the 312 scenarios, in runs/
 uv run otter scenario make event-crowd --seed 1
 ```
 
@@ -100,11 +100,11 @@ A scenario is made only if its planned routes show its story (`otterlab/admissio
 | `time-against-risk` | Naive on the detour, risk-aware on the quick road |
 | `jam-check` | Both on the detour |
 
-The study is built around the `dangerous-junction` story: a night with no traffic, where red-light runners or jaywalkers are far more likely at a few junctions of the quick road than anywhere else, and the detour is quiet and costs time. `night-runners` has the runners, `night-jaywalkers` has the jaywalkers, and `bad-junctions` has both. Half of the runners in those forecasts wait for the car (`runners_ahead: 0.5`): such a runner runs its light when the car is 2 to 4 s from the junction with a light that lets it in, as a waiting pedestrian steps out in front of the car.
+The study is built around the `dangerous-junction` story: a night with no traffic, where red-light runners or jaywalkers are far more likely at a few junctions of the quick road than anywhere else, and the detour is quiet and costs time. `night-runners` has the runners, `night-jaywalkers` has the jaywalkers, and `bad-junctions` has both. Half of the runners in those forecasts wait for the car (`runners_ahead: 0.5`): such a runner runs its light when the car is 2 to 4 s from the junction with a light that lets it in, as a waiting pedestrian steps out in front of the car. `night-runners-low-vis` and `night-jaywalkers-low-vis` are the first two again in rain and fog: the hazards of a seed are the same in both scenarios of a pair, and the driver sees about 10 m where a clear night gives 30 m.
 
 Every study scenario has the signal lead of `study.yaml` (181.2 s), so in each roll every junction's traffic lights are in a phase of their own, and the mean over seeds is the mean over phases.
 
-A scenario with `same_crowd_as` must also forecast the same pedestrians as the scenario it names, so that the pair differs only in the weather or the hour. The files of a study scenario are named after its map, such as `town03-rain-tips-seed1-naive`. The study has its own planner settings, `planner` in `study.yaml`: a pedestrian weight of 50, where `otter.yaml` has 20 for the other forecasts. The weight is higher so that a moderate crowd is worth a detour at the detour's true cost in lights: a crowd strong enough to move the risk-aware driver at a weight of 20 blocked its junction for minutes. The car yields to every walker, and traffic cars stand in such a crowd, so `morning-sun` and `event-crowd` have light traffic. A study scenario is rolled for the `duration_s` of `study.yaml`, 480 s, because a run ends when its roll does, and a trip planned at 215 s takes about 100 s more when it meets every light at red.
+A scenario with `same_crowd_as` must also forecast the same pedestrians and red-light runners as the scenario it names, so that the pair differs only in the weather or the hour. The files of a study scenario are named after its map, such as `town03-rain-tips-seed1-naive`. The study has its own planner settings, `planner` in `study.yaml`: a pedestrian weight of 50, where `otter.yaml` has 20 for the other forecasts. The weight is higher so that a moderate crowd is worth a detour at the detour's true cost in lights: a crowd strong enough to move the risk-aware driver at a weight of 20 blocked its junction for minutes. The car yields to every walker, and traffic cars stand in such a crowd, so `morning-sun` and `event-crowd` have light traffic. A study scenario is rolled for the `duration_s` of `study.yaml`, 480 s, because a run ends when its roll does, and a trip planned at 215 s takes about 100 s more when it meets every light at red.
 
 ## Traffic
 
