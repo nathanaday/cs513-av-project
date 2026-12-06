@@ -33,6 +33,10 @@ class WorldHazardProbability:
             The crosswalks are at the junctions.
         hotspots: (junction id, factor) pairs for junctions busier still. The
             factor multiplies the junction factor.
+        signal_lead_s: A run's traffic lights have already run for a time
+            drawn evenly from 0 to this when the car starts, so each run meets
+            them in a phase of its own. With 0 every run starts at the start
+            of the lights' cycles. Needs signals.
         road_hotspots: (road id, factor) pairs for roads outside junctions
             with more pedestrians, as where people cross mid-block. The road
             id is the OpenDRIVE road, the number after "r" in a segment id,
@@ -72,6 +76,7 @@ class WorldHazardProbability:
     red_light_runs_per_junction_s: float = 0.0
     runner_hotspots: tuple[tuple[int, float], ...] = ()
     road_hotspots: tuple[tuple[int, float], ...] = ()
+    signal_lead_s: float = 0.0
 
     def __post_init__(self) -> None:
         factors = [self.pedestrians_per_km_s, self.junction_factor]
@@ -88,6 +93,8 @@ class WorldHazardProbability:
             raise RoadGraphError(f"{self.name}: traffic variability must be between 0 and 1")
         if (self.traffic_per_km > 0.0 or self.red_light_runs_per_junction_s > 0.0) and not self.signals:
             raise RoadGraphError(f"{self.name}: traffic and red-light runners need signals")
+        if not math.isfinite(self.signal_lead_s) or self.signal_lead_s < 0.0 or (self.signal_lead_s and not self.signals):
+            raise RoadGraphError(f"{self.name}: the signal lead must be 0 or more, and needs signals")
 
     def pedestrian_probability(self, segment: RoadSegment) -> float:
         """The chance per second that a pedestrian starts on a segment.
@@ -152,6 +159,7 @@ class WorldHazardProbability:
                 raise RoadGraphError(f"{self.name}: road {road_id} is not a road outside the junctions")
         graph.clear_hazard_probabilities()
         graph.set_signals(self.signals)
+        graph.signal_lead_s = self.signal_lead_s
         densities = self.traffic_densities(graph) if self.traffic_per_km > 0.0 else {}
         graph.traffic_variability = self.traffic_variability if densities else 0.0
         for segment in graph.get_segments():
@@ -171,7 +179,7 @@ class WorldHazardProbability:
         """The recipe as plain data. The traffic, signal and road hotspot fields are left out while unset."""
         data = asdict(self)
         for key in ("signals", "traffic_per_km", "traffic_hotspots", "traffic_variability",
-                    "red_light_runs_per_junction_s", "runner_hotspots", "road_hotspots"):
+                    "red_light_runs_per_junction_s", "runner_hotspots", "road_hotspots", "signal_lead_s"):
             if not data[key]:
                 del data[key]
         return data
@@ -265,6 +273,7 @@ class WorldHazardProbability:
             red_light_runs_per_junction_s=float(settings.get("red_light_runs_per_junction_s", 0.0)),
             runner_hotspots=_factors(runner_hotspots),
             road_hotspots=_factors(settings.get("road_hotspots")),
+            signal_lead_s=float(settings.get("signal_lead_s", 0.0)),
         )
 
 

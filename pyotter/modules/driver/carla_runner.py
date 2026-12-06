@@ -452,7 +452,11 @@ class _ScenarioRun:
         self.stops = [RedLightStop(line) for line in stop_lines(scenario.graph, scenario.route, self.follower)]
 
     def set_up(self) -> None:
-        """Fix the tick, set the weather, reset the lights, and place the car, the parked vehicles and the traffic."""
+        """Fix the tick, set the weather, reset the lights, and place the car, the parked vehicles and the traffic.
+
+        The lights then run for the roll's signal lead in the empty world,
+        before anything is placed.
+        """
         settings = self.world.get_settings()
         settings.synchronous_mode = True
         settings.fixed_delta_seconds = self.scenario.delta_s
@@ -462,6 +466,8 @@ class _ScenarioRun:
         if self.scenario.graph.signals:
             self.lights = TrafficLights(self.carla, self.world, self.scenario.graph)
             self.lights.reset()
+            for _ in range(round(spawns.signal_lead_s / self.scenario.delta_s)):
+                self.world.tick()
         self._spawn_car()
         self._spawn_parked()
         if _has_traffic(self.scenario):

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 
 from pyotter import World
@@ -72,7 +72,7 @@ class StudyScenario:
         condition: The condition it stands for, such as "crowds".
         story: What its planned routes must show.
         trip: Its map's trip.
-        recipe: Its forecast.
+        recipe: Its forecast, with the study's signal lead.
         same_crowd_as: Another scenario that must forecast the same pedestrians, or "".
     """
 
@@ -131,5 +131,6 @@ def scenario(name: str) -> StudyScenario | None:
     except ValueError:
         raise LabError(f"{name}: unknown story {values.story}.",
                        f"Use any of {', '.join(story.value for story in Story)}.") from None
-    recipe = WorldHazardProbability.from_settings(name, values.forecast)
+    recipe = replace(WorldHazardProbability.from_settings(name, values.forecast),
+                     signal_lead_s=float(STUDY.signal_lead_s))
     return StudyScenario(name, str(values.condition), story, trip(values.map), recipe, settings.get("same_crowd_as", ""))

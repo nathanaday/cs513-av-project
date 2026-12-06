@@ -18,6 +18,7 @@ from .models.world_hazard_spawns import EventSpawn, TrafficCar
 from .utilities import WORLD_SCOPE, random_stream
 
 SETTINGS = CONFIG.world.traffic
+SIGNAL_LEAD = "signal_lead"
 RUNNERS = CONFIG.world.red_light_runners
 
 
@@ -25,6 +26,13 @@ def roll_traffic_level(graph: WorldRoadGraph, seed: int) -> float:
     """The share of the forecast density that a run has, drawn evenly from 1 plus or minus the variability."""
     draw = random_stream(seed, WORLD_SCOPE, TRAFFIC).random()
     return 1.0 + (2.0 * draw - 1.0) * graph.traffic_variability
+
+
+def roll_signal_lead(graph: WorldRoadGraph, seed: int) -> float:
+    """How long a run's traffic lights have run when the car starts, drawn evenly from 0 to the forecast's lead."""
+    if not graph.signal_lead_s:
+        return 0.0
+    return random_stream(seed, WORLD_SCOPE, SIGNAL_LEAD).random() * graph.signal_lead_s
 
 
 def roll_traffic(graph: WorldRoadGraph, seed: int, duration_s: float, level: float) -> list[TrafficCar]:

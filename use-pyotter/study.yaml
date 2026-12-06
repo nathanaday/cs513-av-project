@@ -4,6 +4,11 @@
 modes: [naive, risk-aware]      # the drivers compared on every roll
 seeds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
 
+# Every scenario: a run's traffic lights have already run for a time drawn evenly from 0 to
+# this when the car starts. Without it every run on a map meets the lights in the same phase,
+# and one road is always the lucky one. 180 s is a whole number of the 45 s and 60 s cycles.
+signal_lead_s: 180.0
+
 # The admission check (otterlab/admission.py).
 noon_h: 12.0                    # a sun-on-one-road story must not move the risk-aware driver at this hour
 same_speed_kmh: 0.5             # speeds closer than this are the same speed
@@ -139,7 +144,8 @@ scenarios:
       traffic_per_km: 4.0
       conditions:
         wet_road: {probability: 1.0, severity: high, variability: 0.1}
-        low_visibility: {probability: 1.0, severity: high, variability: 0.1}
+        # mid, because the driver sees 5 m in a high fog at night and cannot finish the trip
+        low_visibility: {probability: 1.0, severity: mid, variability: 0.1}
   morning-sun:
     map: town10
     condition: low-sun

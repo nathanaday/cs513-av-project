@@ -273,6 +273,9 @@ class WorldRoadGraph:
             without signals. See `set_signals`.
         traffic_variability: How far either side of the forecast a run's traffic
             level may fall, as a share of it.
+        signal_lead_s: A run's traffic lights have already run for a time drawn
+            evenly from 0 to this when the car starts. 0 starts every run at
+            the start of the lights' cycles.
     """
 
     graph_id: str
@@ -288,6 +291,7 @@ class WorldRoadGraph:
     schema_version: int = CONFIG.schema_version
     signal_lanes: tuple[str, ...] = ()
     traffic_variability: float = 0.0
+    signal_lead_s: float = 0.0
 
     @property
     def signals(self) -> bool:
@@ -421,6 +425,8 @@ class WorldRoadGraph:
         # added only when used, so forecasts without traffic or signals keep the same hash
         if traffic or self.signals:
             parts.append([traffic, self.traffic_variability, self.signals])
+        if self.signal_lead_s:
+            parts.append(["signal_lead_s", self.signal_lead_s])
         text = json.dumps(parts)
         return hashlib.sha256(text.encode()).hexdigest()
 
@@ -431,6 +437,7 @@ class WorldRoadGraph:
         self.conditions = {}
         self.signal_lanes = ()
         self.traffic_variability = 0.0
+        self.signal_lead_s = 0.0
 
     def validate(self) -> None:
         """Check that the graph is whole and every value is in range.
@@ -476,13 +483,16 @@ class WorldRoadGraph:
                 raise RoadGraphError(f"{sid}: a signal lane must be inside a junction")
         if not _is_share(self.traffic_variability):
             raise RoadGraphError(f"traffic variability must be between 0 and 1, got {self.traffic_variability!r}")
+        lead = self.signal_lead_s
+        if not isinstance(lead, (int, float)) or not math.isfinite(lead) or lead < 0.0 or (lead and not self.signals):
+            raise RoadGraphError(f"signal lead must be 0 or more, and 0 without signals, got {lead!r}")
 
     def to_dict(self) -> dict:
         """The graph as plain data.
 
         Fields added after the first files were written are left out while unset,
         so that forecasts without them keep their saved form: a segment's traffic
-        density, the traffic variability, and the signal lanes.
+        density, the traffic variability, the signal lanes, and the signal lead.
         """
         data = asdict(self)
         for segment in data["segments"].values():
@@ -492,6 +502,8 @@ class WorldRoadGraph:
             del data["traffic_variability"]
         if not data["signal_lanes"]:
             del data["signal_lanes"]
+        if not data["signal_lead_s"]:
+            del data["signal_lead_s"]
         return data
 
     @classmethod

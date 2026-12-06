@@ -156,6 +156,7 @@ class WorldHazardSpawns:
         parked: Vehicles placed by hand that stand still for the whole run.
         traffic_level: The share of the forecast traffic density that this run has.
         traffic: The traffic cars, which all exist when the run starts.
+        signal_lead_s: How long the traffic lights have run when the car starts.
     """
 
     graph_id: str
@@ -169,6 +170,7 @@ class WorldHazardSpawns:
     schema_version: int = CONFIG.schema_version
     traffic_level: float = 1.0
     traffic: tuple[TrafficCar, ...] = ()
+    signal_lead_s: float = 0.0
 
     def condition_severity(self, hazard: Hazard | str) -> float:
         """The condition's severity this run, or 0 if it is not present."""
@@ -195,9 +197,11 @@ class WorldHazardSpawns:
         Fields added after the first files were written are left out while unset,
         so that files written before them keep their saved form: an event's
         motion and vehicle, a motion's start offset and give-up time, the parked
-        vehicles, and the traffic with its level.
+        vehicles, the traffic with its level, and the signal lead.
         """
         data = asdict(self)
+        if not data["signal_lead_s"]:
+            del data["signal_lead_s"]
         if not data["traffic"]:
             del data["traffic"]
             del data["traffic_level"]
