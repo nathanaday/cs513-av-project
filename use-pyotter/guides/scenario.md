@@ -21,7 +21,7 @@ uv run otter scenario list
 uv run otter scenario show heavy-rain-seed1-risk-aware
 ```
 
-`show` names the three files the scenario uses and what each holds. The notebook draws the roll and the routes together.
+`show` names the three files the scenario uses and what each holds, and gives the path of the card. The card draws the route over the roll on one map: the route shaded by target speed, a dot where each pedestrian starts, and the rolled weather in the subtitle. Below the map, a timeline marks when each pedestrian starts, with a dashed line at the planned arrival, so the starts that fall during the drive stand out. The notebook draws the roll and the three routes.
 
 ## Share It
 
@@ -59,4 +59,4 @@ Library().push(made.path)
 
 ## The File
 
-`runs/v1/scenarios/town10-FORECAST-seedN-MODE.SHORT.json` is plain JSON of about 1 KB. It holds the scenario's name, the driver, the tick length, and the name and fingerprint of its forecast, spawns and route files. A scenario cannot be read or driven if any of those files is missing or changed.
+`runs/v1/scenarios/town10-FORECAST-seedN-MODE.SHORT.json` is plain JSON of about 1 KB. It holds the scenario's name, the driver, the tick length, and the name and fingerprint of its forecast, spawns and route files. Its card is `town10-FORECAST-seedN-MODE.SHORT.png`. A scenario cannot be read or driven if any of those files is missing or changed.

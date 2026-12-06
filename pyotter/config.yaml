@@ -259,6 +259,16 @@ view:
     height_in: 4.8
     dpi: 130
     value_margin: 0.06          # room left above and below the values, as a share of their range
+  # Cards: one PNG per stored file, for looking up what the file holds at a glance.
+  card:
+    scenario_size_in: [10.0, 12.6]      # Visualize.scenario: one map, its key, and the timeline of starts
+    width_in: 13                        # Visualize.telemetry and .evaluation: one panel per signal or requirement
+    panel_height_in: 2.5
+    header_in: 1.2                      # the title and the facts under it
+    dpi: 110
+    throttle_color: "#1baf7a"
+    brake_color: "#e34948"
+    caption_size: 7.5                   # the line along the bottom that says how the card was drawn
   requirements:
     # A value axis whose range is more than this many times the limit is drawn on a
     # scale that is linear near the limit and logarithmic beyond it.

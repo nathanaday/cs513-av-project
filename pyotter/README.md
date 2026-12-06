@@ -67,10 +67,14 @@ Visualize.topology(graph)
 Visualize.hazards(graph, library)
 Visualize.spawns(graph, library, spawns)
 Visualize.routes(graph, routes)
+Visualize.scenario(graph, library, spawns, route)   # one route over one roll, on one map
 Visualize.speed(runs)
 Visualize.gap(runs)
 Visualize.acceleration(runs)
 Visualize.requirements(runs)   # one figure per safety requirement
+Visualize.telemetry(run)       # one run's signals, one panel above the other
+Visualize.evaluation(run)      # one run against each safety requirement, one panel above the other
+Visualize.save_card(figure, "card.png", caption)   # a PNG with a caption along its bottom; closes the figure
 Visualize.replay(run, scenario, "run.rrd")   # a Rerun recording; open it with `rerun run.rrd`
 Visualize.hud(run, "run-hood.mp4")   # the hood video with telemetry drawn over it, as run-hood-hud.mp4
 Visualize.hud_frame(run, index)      # one frame of that display, to preview it

@@ -9,8 +9,10 @@ The dataset is laid out as a pyotter `ScenarioStore`, with runs beside it:
     vN/telemetry/SCENARIO/RUN-telemetry.json.gz   one run, with RUN-evaluation.json beside it
 
 N is pyotter's schema version and SHORT the first 12 characters of a file's
-fingerprint. The lab's `runs/` folder mirrors the dataset. Every file is read
-and checked with pyotter before it is uploaded and after it is downloaded.
+fingerprint. Each file has its card beside it: `NAME.SHORT.png`, and for a
+run `RUN-telemetry.png` and `RUN-evaluation.png` (see `cards`). The lab's `runs/` folder mirrors the
+dataset. Every file is read and checked with pyotter before it is uploaded and
+after it is downloaded, and every card is checked to be a PNG.
 """
 
 from __future__ import annotations
@@ -28,8 +30,8 @@ from typing import Iterator
 from huggingface_hub import HfApi, hf_hub_download, snapshot_download
 from huggingface_hub.errors import EntryNotFoundError, HfHubHTTPError, RepositoryNotFoundError
 
-from pyotter import Driver
-from pyotter.core import RoadGraphError
+from pyotter import Driver, World
+from pyotter.core import RoadGraphError, WorldRoadGraph
 from pyotter.core.utilities.json_file import bytes_fingerprint, file_fingerprint, write_bytes
 from pyotter.modules.driver import (
     DrivingSafetyEvaluation, DrivingScenarioTelemetry, FileReference, ScenarioCatalog, ScenarioFile, ScenarioStore, StoredKind,
@@ -37,7 +39,10 @@ from pyotter.modules.driver import (
 from pyotter.modules.driver.models.driving_scenario import validate_parts
 from pyotter.modules.driver.models.scenario_manifest import SHORT
 from pyotter.modules.driver.scenario_store import PARTITION, clean_name, stored_path, suffix_of
+from pyotter.modules.planner import PlannerComputedWaypoints
+from pyotter.modules.world import WorldHazardSpawns
 
+from . import build, cards
 from .console import LabError
 from .settings import RUNS, SETTINGS
 
@@ -212,6 +217,59 @@ def read(path: str | Path, kind: StoredKind | None = None):
         raise LabError(str(error)) from error
 
 
+def card_for(path: str | Path, *, redraw: bool = False) -> Path | None:
+    """The card of a file under `runs/`, drawn from the file when it has none or `redraw` is set.
+
+    A spawns or route file is drawn on the forecast it came from: a forecast
+    file in the same store, or else a named forecast in pyotter's `config.yaml`.
+
+    Returns:
+        The card's path, or None for a spawns or route file whose forecast is in neither place.
+
+    Raises:
+        LabError: If pyotter refuses the file.
+    """
+    path = Path(path)
+    card = cards.card_path(path)
+    if card.is_file() and not redraw:
+        return card
+    if path.name.endswith(TELEMETRY_SUFFIX):
+        telemetry = RunLibrary.read_result(path)
+        sidecar = RunLibrary.evaluation_path(path)
+        evaluation = RunLibrary.read_result(sidecar) if sidecar.is_file() else None
+        return cards.draw_telemetry(path, path.name.removesuffix(TELEMETRY_SUFFIX), telemetry, evaluation)
+    if path.name.endswith(EVALUATION_SUFFIX):
+        evaluation = RunLibrary.read_result(path)
+        telemetry = RunLibrary.read_result(RunLibrary.telemetry_of(path))
+        return cards.draw_evaluation(path, path.name.removesuffix(EVALUATION_SUFFIX), telemetry, evaluation)
+    content = read(path)
+    if isinstance(content, ScenarioFile):
+        return cards.draw_scenario(path, content.graph, content.spawns, content.route)
+    if isinstance(content, WorldRoadGraph):
+        return cards.draw_forecast(path, content)
+    if isinstance(content, WorldHazardSpawns):
+        graph = forecast_for(path, content.probabilities_hash, content.graph_id)
+        return cards.draw_spawns(path, graph, content) if graph else None
+    if isinstance(content, PlannerComputedWaypoints):
+        graph = forecast_for(path, content.forecast_hash, content.graph_id)
+        return cards.draw_route(path, graph, content) if graph else None
+    raise LabError(f"{path} is not a file that has a card.")
+
+
+def forecast_for(path: Path, forecast_hash: str, graph_id: str) -> WorldRoadGraph | None:
+    """The forecast with this hash on this map: from the store `path` is kept in, or else from `config.yaml`."""
+    store = ScenarioStore.of(path)
+    for candidate in store.files(StoredKind.FORECAST):
+        graph = check_file(candidate, StoredKind.FORECAST)
+        if graph.forecast_hash() == forecast_hash and graph.graph_id == graph_id:
+            return graph
+    for name in World.forecast_names():
+        graph = build.forecast_graph(name)
+        if graph.forecast_hash() == forecast_hash and graph.graph_id == graph_id:
+            return graph
+    return None
+
+
 class Library:
     """The forecasts, spawns, routes and scenarios in the library, and their copies under `runs/`."""
 
@@ -296,16 +354,18 @@ class Library:
             return file_fingerprint(Path(folder) / entry.path)
 
     def push(self, path: str | Path, kind: StoredKind | None = None) -> tuple[Entry, bool]:
-        """Add a stored file to the library. A scenario brings the files it names that the library lacks.
+        """Add a stored file and its card to the library. A scenario brings the files it names that the library lacks.
 
-        The file is read and checked with pyotter first, and a scenario's files with it.
+        The file is read and checked with pyotter first, and a scenario's files
+        with it. A file without a card has one drawn first. A card goes up when
+        the library lacks it, beside a file kept under the same name.
 
         Args:
             path: A file kept in a scenario store, such as one under `runs/`.
             kind: The kind the file must be. Defaults to the kind of the folder it is in.
 
         Returns:
-            The entry, and whether it was added now.
+            The entry, and whether anything was uploaded now: a file or a card.
 
         Raises:
             LabError: If pyotter refuses the file, it is not of `kind`, or the upload fails.
@@ -330,6 +390,8 @@ class Library:
             if existing is None:
                 missing.append(local.path)
             destinations.append(existing or local)
+            if existing is None or existing.label == local.label:
+                missing += self._missing_card(source, local)
         entry = destinations[0]
         if missing:
             with _hub(self.repo):
@@ -344,6 +406,19 @@ class Library:
                 write_bytes(destination.local, source.read_bytes())
         return entry, bool(missing)
 
+    def _missing_card(self, source: Path, local: Entry) -> list[str]:
+        """The card of a file to upload, as a path in the dataset, when the library lacks it and one can be drawn."""
+        card = card_for(source)
+        remote = cards.card_path(Path(local.path)).as_posix()
+        if card is None or remote in self._paths(local.kind):
+            return []
+        cards.check_card(card)
+        return [remote]
+
+    def _paths(self, kind: StoredKind) -> set[str]:
+        """Every path in the library's folder of a kind: its files and their cards."""
+        return {file.path for file in self._tree(f"{PARTITION}/{kind.value}")}
+
     def _existing(self, local: Entry) -> Entry | None:
         """Find these bytes in the dataset, including under an earlier name."""
         for remote in self.entries(local.kind):
@@ -355,13 +430,21 @@ class Library:
         return None
 
     def unpushed(self, kind: StoredKind | str) -> list[Entry]:
-        """The files of a kind under `runs/` that the library does not have."""
-        return [listed.entry for listed in self.listing(kind) if listed.here and not listed.in_library]
+        """The files of a kind under `runs/` that the library does not have, or whose card it does not have."""
+        kind = kind_of(kind)
+        remote = self._paths(kind)
+        waiting = []
+        for listed in self.listing(kind):
+            card = cards.card_path(Path(listed.entry.path)).as_posix()
+            if listed.here and (not listed.in_library or card not in remote):
+                waiting.append(listed.entry)
+        return waiting
 
     def pull(self, what: Entry | str | StoredKind, reference: str = "") -> Path:
         """A file under `runs/`, downloaded unless a copy with its fingerprint is there, then checked.
 
-        A scenario's forecast, spawns and route files come with it.
+        A scenario's forecast, spawns and route files come with it. Each file's
+        card comes with it too, or is drawn here when the library has none.
 
         Args:
             what: A library entry, or a type such as `forecast` with `reference`.
@@ -399,9 +482,34 @@ class Library:
                 for child in children:
                     _install(child, stage)
             else:
+                children = []
                 check_file(path, entry.kind)
             _install(path, stage)
+            listed: dict[StoredKind, set[str]] = {}
+            for local in [_installed(child, stage) for child in children] + [entry.local]:
+                self._pull_card(local, stage, listed)
         return entry.local
+
+    def _pull_card(self, local: Path, stage: Path, listed: dict[StoredKind, set[str]]) -> None:
+        """Give a file under `runs/` its card: the library's, checked, or else one drawn here.
+
+        Args:
+            listed: The library's paths by kind, filled in as kinds are first needed.
+        """
+        card = cards.card_path(local)
+        if card.is_file():
+            return
+        kind = ScenarioStore.kind_of(local)
+        if kind not in listed:
+            listed[kind] = self._paths(kind)
+        remote = card.relative_to(RUNS).as_posix()
+        if remote not in listed[kind]:
+            card_for(local)
+            return
+        with _hub(self.repo):
+            hf_hub_download(self.repo, remote, repo_type=DATASET, local_dir=stage)
+        cards.check_card(stage / remote)
+        _install(stage / remote, stage)
 
     def catalog(self) -> ScenarioCatalog:
         """Every scenario in the library, pulled and grouped by forecast and roll."""
@@ -454,6 +562,17 @@ class RunLibrary:
     def evaluation_path(telemetry_file: Path) -> Path:
         """Where a run's evaluation is kept: beside its telemetry."""
         return telemetry_file.with_name(telemetry_file.name.removesuffix(TELEMETRY_SUFFIX) + EVALUATION_SUFFIX)
+
+    @staticmethod
+    def telemetry_of(evaluation_file: Path) -> Path:
+        """The telemetry an evaluation was made from: beside it."""
+        return evaluation_file.with_name(evaluation_file.name.removesuffix(EVALUATION_SUFFIX) + TELEMETRY_SUFFIX)
+
+    @classmethod
+    def run_files(cls, telemetry_file: Path) -> list[Path]:
+        """A run's telemetry, and its evaluation when there is one: the files that have cards."""
+        sidecar = cls.evaluation_path(telemetry_file)
+        return [telemetry_file, sidecar] if sidecar.is_file() else [telemetry_file]
 
     @staticmethod
     def check(path: Path) -> DrivingScenarioTelemetry:
@@ -512,16 +631,18 @@ class RunLibrary:
         remote = {file.path for file in self._tree()}
         local = sorted((RUNS / TELEMETRY).glob(f"*/*{TELEMETRY_SUFFIX}"))
         local += sorted((RUNS / TELEMETRY).glob(f"*/*{EVALUATION_SUFFIX}"))
+        local += sorted((RUNS / TELEMETRY).glob(f"*/*{cards.CARD_SUFFIX}"))
         return [path for path in local if path.relative_to(RUNS).as_posix() not in remote]
 
     def upload(self, files: list[Path], message: str) -> str:
         """Check result files and add them to the library in one commit. Returns the commit's address.
 
         Args:
-            files: Files under the telemetry folder of `runs/`.
+            files: Files under the telemetry folder of `runs/`: telemetry, evaluations and their cards.
 
         Raises:
-            LabError: If pyotter refuses a telemetry file, or the upload fails. The files stay where they are.
+            LabError: If pyotter refuses a telemetry file, a card is not a PNG, or the upload fails.
+                The files stay where they are.
         """
         if not files:
             raise LabError("No run files to upload.")
@@ -529,7 +650,10 @@ class RunLibrary:
         for path in files:
             if path.parent.parent != (RUNS / TELEMETRY).resolve():
                 raise LabError(f"{path} is outside {RUNS / TELEMETRY}")
-            self.read_result(path)
+            if path.name.endswith(cards.CARD_SUFFIX):
+                cards.check_card(path)
+            else:
+                self.read_result(path)
         patterns = [escape(path.relative_to(RUNS.resolve()).as_posix()) for path in files]
         with _hub(self.repo):
             commit = self.api.upload_folder(
@@ -542,7 +666,7 @@ class RunLibrary:
         """File telemetry driven outside the cluster under its scenario, and evaluate it.
 
         Returns:
-            The telemetry and evaluation files under `runs/`, ready to upload.
+            The telemetry, evaluation and card files under `runs/`, ready to upload.
 
         Raises:
             LabError: If pyotter refuses the file, or its scenario is not in the library.
@@ -573,10 +697,12 @@ class RunLibrary:
                                "Give the second run a distinct run ID in the scenario's telemetry folder.") from None
         sidecar = self.evaluation_path(target)
         evaluation.save(sidecar)
-        return [target, sidecar]
+        return [target, sidecar, card_for(target), card_for(sidecar)]
 
     def pull(self, scenario: str = "") -> list[RunEntry]:
         """Download every run, or those of the scenarios whose label contains `scenario`, and check each.
+
+        Each run's two cards come with it, or are drawn here when the library has none.
 
         Raises:
             LabError: If a download fails, or pyotter refuses a downloaded telemetry file.
@@ -586,7 +712,8 @@ class RunLibrary:
             return []
         patterns = []
         for run in runs:
-            for path in (run.local, self.evaluation_path(run.local)):
+            evaluation = self.evaluation_path(run.local)
+            for path in (run.local, evaluation, cards.card_path(run.local), cards.card_path(evaluation)):
                 patterns.append(escape(path.relative_to(RUNS).as_posix()))
         RUNS.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=RUNS) as folder:
@@ -594,16 +721,25 @@ class RunLibrary:
             with _hub(self.repo):
                 snapshot_download(self.repo, repo_type=DATASET, local_dir=stage, allow_patterns=patterns)
             files = []
+            pictures = []
             for run in runs:
                 path = stage / run.local.relative_to(RUNS)
                 files.append(path)
                 evaluation = self.evaluation_path(path)
                 if evaluation.exists():
                     files.append(evaluation)
+                for card in (cards.card_path(path), cards.card_path(evaluation)):
+                    if card.exists():
+                        pictures.append(card)
             for path in files:
                 self.read_result(path)
-            for path in files:
+            for path in pictures:
+                cards.check_card(path)
+            for path in files + pictures:
                 _install(path, stage)
+        for run in runs:
+            for path in self.run_files(run.local):
+                card_for(path)
         return runs
 
     @staticmethod
@@ -660,6 +796,13 @@ def _install(path: Path, stage: Path) -> None:
         target = RUNS / path.relative_to(stage)
         target.parent.mkdir(parents=True, exist_ok=True)
         path.replace(target)
+
+
+def _installed(path: Path, stage: Path) -> Path:
+    """Where a file is under `runs/` once installed: moved out of the stage, or there already."""
+    if path.is_relative_to(stage):
+        return RUNS / path.relative_to(stage)
+    return path
 
 
 def _has_fingerprint(path: Path, fingerprint: str, short: str) -> bool:

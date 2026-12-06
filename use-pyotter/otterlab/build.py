@@ -11,7 +11,7 @@ unless another root is given, named after its forecast:
 
 The same forecast, seed and mode always give the same bytes, so making a file
 again changes nothing, and the scenarios of one forecast and seed share their
-forecast and spawns files.
+forecast and spawns files. Each file gets its card (see `cards`) when it has none.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from pyotter.modules.driver import ScenarioStore, StoredKind
 from pyotter.modules.planner import PlannerComputedWaypoints, PlannerConfig, RouteMode
 from pyotter.modules.world import WorldHazardSpawns
 
-from . import settings
+from . import cards, settings
 from .console import LabError
 from .settings import SETTINGS
 
@@ -93,31 +93,47 @@ def plan(graph: WorldRoadGraph, mode: RouteMode | str) -> PlannerComputedWaypoin
 
 
 def make_forecast(forecast: str, root: Path | None = None) -> Path:
-    """Store a named forecast on the map. Returns the file's path."""
+    """Store a named forecast on the map, with its card. Returns the file's path."""
     store = ScenarioStore(root or settings.RUNS)
-    reference = store.save_forecast(forecast_graph(forecast), forecast_name(forecast))
-    return store.path(StoredKind.FORECAST, reference)
+    graph = forecast_graph(forecast)
+    path = store.path(StoredKind.FORECAST, store.save_forecast(graph, forecast_name(forecast)))
+    cards.ensure(path, lambda: cards.draw_forecast(path, graph))
+    return path
 
 
 def make_spawns(forecast: str, seed: int, root: Path | None = None, duration_s: float | None = None) -> Path:
-    """Store one roll of a named forecast. Returns the file's path."""
+    """Store one roll of a named forecast, with its card. Returns the file's path."""
     store = ScenarioStore(root or settings.RUNS)
-    spawns = roll(forecast_graph(forecast), seed, duration_s)
-    reference = store.save_spawns(spawns, f"{forecast_name(forecast)}-seed{seed}")
-    return store.path(StoredKind.SPAWNS, reference)
+    graph = forecast_graph(forecast)
+    spawns = roll(graph, seed, duration_s)
+    path = store.path(StoredKind.SPAWNS, store.save_spawns(spawns, f"{forecast_name(forecast)}-seed{seed}"))
+    cards.ensure(path, lambda: cards.draw_spawns(path, graph, spawns))
+    return path
 
 
 def make_route(forecast: str, mode: RouteMode | str, root: Path | None = None) -> Path:
-    """Store the trip planned one way on a named forecast. Returns the file's path."""
+    """Store the trip planned one way on a named forecast, with its card. Returns the file's path."""
     store = ScenarioStore(root or settings.RUNS)
-    route = plan(forecast_graph(forecast), mode)
-    reference = store.save_route(route, f"{forecast_name(forecast)}-{RouteMode(mode).value}")
-    return store.path(StoredKind.ROUTE, reference)
+    graph = forecast_graph(forecast)
+    route = plan(graph, mode)
+    path = store.path(StoredKind.ROUTE, store.save_route(route, f"{forecast_name(forecast)}-{RouteMode(mode).value}"))
+    cards.ensure(path, lambda: cards.draw_route(path, graph, route))
+    return path
+
+
+def draw_cards(store: ScenarioStore, manifest: Path, graph: WorldRoadGraph, spawns: WorldHazardSpawns,
+               route: PlannerComputedWaypoints) -> None:
+    """Draw the cards a stored scenario and its three files do not have yet."""
+    _, forecast_file, spawns_file, route_file = store.files_of(manifest)
+    cards.ensure(forecast_file, lambda: cards.draw_forecast(forecast_file, graph))
+    cards.ensure(spawns_file, lambda: cards.draw_spawns(spawns_file, graph, spawns))
+    cards.ensure(route_file, lambda: cards.draw_route(route_file, graph, route))
+    cards.ensure(manifest, lambda: cards.draw_scenario(manifest, graph, spawns, route))
 
 
 def build(forecasts: list[str], seeds: list[int], output: Path | None = None,
           modes: list[RouteMode] | None = None) -> list[Built]:
-    """Store one scenario per forecast, seed and route mode.
+    """Store one scenario per forecast, seed and route mode, and a card for each file.
 
     Args:
         forecasts: Names from `world.forecasts` in pyotter's `config.yaml`.
@@ -147,6 +163,7 @@ def build(forecasts: list[str], seeds: list[int], output: Path | None = None,
                 mode = route.mode
                 scenario = Driver.scenario(graph, spawns, route, name=f"{roll_name}-{mode.value}")
                 path = store.save(scenario, forecast_name=stem, spawns_name=roll_name, route_name=f"{stem}-{mode.value}")
+                draw_cards(store, path, graph, spawns, route)
                 built.append(Built(path, forecast, seed, mode, route.estimated_time_s, len(spawns.events),
                                    scenario.fingerprint))
     return built

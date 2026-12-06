@@ -136,12 +136,97 @@ class Routes(FigureTest):
         figure = Visualize.routes(graph, routes)
         self.assertEqual([axes.get_title(loc="left") for axes in maps(figure)],
                          ["naive", "cautious", "risk-aware, risk scale 2"])
-        self.assertEqual(len(Visualize.routes(graph, routes[0]).axes), 3)
+        single = Visualize.routes(graph, routes[0])
+        self.assertEqual(len(single.axes), 4)   # the map, the speed scale, the key to the event bands, the speed chart
+        self.assertTrue(any(axes.get_legend() for axes in single.axes if not axes.axison))
         other_map = WorldRoadGraph("tiny", "synthetic", "none", "0.9.16", "hand-built", {})
         with self.assertRaises(PlanningError):
             Visualize.routes(other_map, routes)
         with self.assertRaises(PlanningError):
             Visualize.routes(graph, [])
+
+
+@unittest.skipIf(matplotlib is None, "matplotlib is not installed")
+class Scenario(FigureTest):
+    def setUp(self):
+        self.hazards, self.graph = forecast_world()
+        self.spawns = World.roll_hazards(self.graph, self.hazards, 1221, duration_s=120.0)
+        self.route = Planner.route(self.graph.spawn_points[18], self.graph.spawn_points[127], self.graph,
+                                   mode="cautious")
+
+    def test_draws_the_route_and_one_dot_per_start_on_one_map(self):
+        figure = Visualize.scenario(self.graph, self.hazards, self.spawns, self.route)
+        [axes] = maps(figure)
+        self.assertEqual(axes.get_title(loc="left"), "cautious")
+        starts = axes.collections[-1]   # drawn after the A and B markers
+        self.assertEqual(len(starts.get_offsets()), len(self.spawns.events))
+        self.assertIn("A", _labels(axes))
+        subtitle = _labels(axes)[-1]   # style_map writes it last
+        self.assertIn("seed 1221", subtitle)
+        self.assertIn("wet_road", subtitle)
+
+    def test_the_timeline_marks_the_planned_arrival(self):
+        figure = Visualize.scenario(self.graph, self.hazards, self.spawns, self.route)
+        timeline = next(axes for axes in figure.axes if axes.get_xlabel().startswith("simulation time"))
+        self.assertIn("planned arrival", _labels(timeline))
+        arrivals = [line.get_xdata()[0] for line in timeline.lines]
+        self.assertEqual(arrivals, [self.route.estimated_time_s])
+
+    def test_refuses_spawns_or_a_route_from_another_world(self):
+        other_map = WorldRoadGraph("tiny", "synthetic", "none", "0.9.16", "hand-built", {})
+        other_route = replace(self.route, graph_id=other_map.graph_id)
+        with self.assertRaises(PlanningError):
+            Visualize.scenario(self.graph, self.hazards, self.spawns, other_route)
+        self.graph.set_condition(self.hazards.wet_road, probability=0.2, severity="low")
+        with self.assertRaises(RoadGraphError):
+            Visualize.scenario(self.graph, self.hazards, self.spawns, self.route)
+
+
+@unittest.skipIf(matplotlib is None, "matplotlib is not installed")
+class RunCards(FigureTest):
+    def test_the_telemetry_figure_has_one_panel_per_signal(self):
+        figure = Visualize.telemetry(steady_run("steady"), title="steady · run 1")
+        self.assertEqual([axes.get_title(loc="left").split(":")[0] for axes in figure.axes],
+                         ["Speed", "Throttle and brake", "Acceleration", "Gap ahead", "Gap around"])
+        self.assertEqual([axes.get_xlabel() for axes in figure.axes], [""] * 4 + ["simulation time (s)"])
+        self.assertEqual(figure.get_suptitle(),
+                         "steady · run 1\nnaive driver · arrived · 2.0 s over 16 m · 0 collisions")
+
+    def test_the_speed_panel_adds_the_plan(self):
+        speed = Visualize.telemetry(steady_run("steady")).axes[0]
+        self.assertEqual([line.get_label() for line in speed.lines], ["steady", "speed limit", "planned speed"])
+
+    def test_the_evaluation_figure_has_one_panel_per_requirement_and_the_verdict(self):
+        run = steady_run("steady")
+        figure = Visualize.evaluation(run)
+        requirements = [requirement.name for requirement in Driver.requirements(run.driver.safety)]
+        self.assertEqual([axes.get_title(loc="left").split(":")[0] for axes in figure.axes], requirements)
+        self.assertEqual(figure.get_suptitle(), "steady\nkept all 6 safety requirements")
+
+    def test_the_evaluation_names_each_breach(self):
+        run = steady_run("close", samples=200)
+        run.signals[Signal.GAP_M][100:103] = [150.0, 1.5, 90.0]
+        heading = Visualize.evaluation(run).get_suptitle()
+        self.assertEqual(heading, "close\nbreached 1 of 6 safety requirements: min_gap")
+        threshold = Visualize.evaluation(run, safety=DrivingSafetyReq(min_gap_m=1.0)).axes[1]
+        self.assertIn("threshold 1 m", _labels(threshold))
+
+    def test_both_refuse_a_run_without_samples(self):
+        for draw in (Visualize.telemetry, Visualize.evaluation):
+            with self.assertRaises(ValueError):
+                draw(steady_run("empty", samples=0))
+
+
+@unittest.skipIf(matplotlib is None, "matplotlib is not installed")
+class Cards(FigureTest):
+    def test_a_card_is_a_png_with_its_caption_and_its_figure_is_closed(self):
+        figure = Visualize.speed(steady_run("steady"))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Visualize.save_card(figure, Path(folder) / "cards" / "steady.png", "drawn at commit abc1234")
+            self.assertEqual(path.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(sorted(item.name for item in path.parent.iterdir()), ["steady.png"])
+        self.assertEqual(figure.get_supxlabel(), "drawn at commit abc1234")
+        self.assertNotIn(figure.number, matplotlib.pyplot.get_fignums())
 
 
 @unittest.skipIf(matplotlib is None, "matplotlib is not installed")

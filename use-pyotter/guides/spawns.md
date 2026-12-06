@@ -23,7 +23,7 @@ uv run otter spawns list
 uv run otter spawns show heavy-rain-seed1
 ```
 
-`show` prints the weather that was rolled, the sun, how many pedestrians appear and how many wait for the car, and which forecast the roll came from. The notebook draws each pedestrian on the map and on a timeline.
+`show` prints the weather that was rolled, the sun, how many pedestrians appear and how many wait for the car, and which forecast the roll came from, and gives the path of the card. The card draws one map per hazard, with a dot where each pedestrian starts and each condition at the strength it was rolled, and a timeline of when each pedestrian starts. The notebook draws the same figure.
 
 ## Share It
 
@@ -46,6 +46,6 @@ Library().push(path)
 
 ## The File
 
-`runs/v1/spawns/town10-FORECAST-seedN.SHORT.json.gz` holds the rolled conditions, the sun, and each pedestrian's place, start time and behavior. It records the hash of the forecast it was rolled from.
+`runs/v1/spawns/town10-FORECAST-seedN.SHORT.json.gz` holds the rolled conditions, the sun, and each pedestrian's place, start time and behavior. It records the hash of the forecast it was rolled from. Its card is `town10-FORECAST-seedN.SHORT.png`, drawn on that forecast.
 
 The planner never reads spawns. Keeping them in their own file makes that rule easy to keep.

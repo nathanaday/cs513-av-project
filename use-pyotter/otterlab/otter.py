@@ -1,8 +1,10 @@
 """The `otter` command: make, list, show, push and pull every kind of file in the library.
 
     otter                                  what each kind of file is
-    otter forecast|spawns|route|scenario   make, list, show, push, pull
-    otter run                              list, show, push, pull
+    otter forecast|spawns|route|scenario   make, list, show, card, push, pull
+    otter run                              list, show, card, push, pull
+
+Every file has a card beside it: a PNG of what it holds, NAME.SHORT.png.
 """
 
 from __future__ import annotations
@@ -16,9 +18,12 @@ from pyotter.modules.driver import StoredKind
 from pyotter.modules.driver.scenario_store import PARTITION
 from pyotter.modules.planner import RouteMode
 
-from . import build, report
+from . import build, cards, report
 from .console import NOTE, OK, LabError, console, next_steps, plural, size_text, table
-from .library import SHORT, TELEMETRY, TELEMETRY_SUFFIX, TYPES, Entry, Library, NoMatch, RunLibrary, check_file, read, type_name, web_address
+from .library import (
+    SHORT, TELEMETRY, TELEMETRY_SUFFIX, TYPES, Entry, Library, NoMatch, RunLibrary, card_for, check_file, read, type_name,
+    web_address,
+)
 from .settings import RUNS, SETTINGS, relative
 
 # What each kind of file holds, in the order the data flows.
@@ -33,6 +38,7 @@ VERBS = {
     "make": "make files from the named forecasts",
     "list": "every file, here and in the library",
     "show": "what one file holds",
+    "card": "draw the cards files here lack, or draw again the ones named",
     "push": "add files to the library (all new ones by default)",
     "pull": "download files from the library",
 }
@@ -67,6 +73,9 @@ def _add_store_type(types, name: str) -> None:
     show = verbs.add_parser("show", help=VERBS["show"])
     show.add_argument("reference", metavar=name.upper(), help="a name, a fingerprint, or a file")
     show.set_defaults(run=_show, kind=kind)
+    card = verbs.add_parser("card", help=VERBS["card"])
+    card.add_argument("references", nargs="*", metavar=name.upper(), help="names, fingerprints or files here")
+    card.set_defaults(run=_card, kind=kind)
     push = verbs.add_parser("push", help=VERBS["push"])
     push.add_argument("references", nargs="*", metavar=name.upper(), help="names, fingerprints or files here")
     push.set_defaults(run=_push, kind=kind)
@@ -84,6 +93,9 @@ def _add_run_type(types) -> None:
     show = verbs.add_parser("show", help=VERBS["show"])
     show.add_argument("reference", metavar="RUN", help="the start of a run id")
     show.set_defaults(run=_run_show)
+    card = verbs.add_parser("card", help=VERBS["card"])
+    card.add_argument("references", nargs="*", metavar="RUN", help="the starts of run ids here")
+    card.set_defaults(run=_run_card)
     push = verbs.add_parser("push", help="add runs to the library: every new local run, or telemetry files driven elsewhere")
     push.add_argument("files", nargs="*", type=Path, metavar="TELEMETRY")
     push.set_defaults(run=_run_push)
@@ -138,9 +150,10 @@ def _make(args) -> int:
         entry = Entry.parse(kind, path.name, path.stat().st_size)
         listing.add_row(entry.name, entry.short, size_text(entry.size))
     console.print(listing)
-    console.print(f"{OK} Made {plural(len(paths), type_name(kind) + ' file')} "
+    console.print(f"{OK} Made {plural(len(paths), type_name(kind) + ' file')}, each with its card, "
                   f"in {relative(RUNS / PARTITION / kind.value)}/")
     next_steps([("Look", f"uv run otter {type_name(kind)} show {Entry.parse(kind, paths[0].name).name}"),
+                ("Card", relative(cards.card_path(paths[0]))),
                 ("Share", f"uv run otter {type_name(kind)} push")])
     return 0
 
@@ -188,7 +201,52 @@ def _show(args) -> int:
     else:
         console.print(report.scenario_facts(content))
     console.print(f"  [dim]file[/dim]  {relative(path)}")
+    _print_card(path)
     return 0
+
+
+def _card(args) -> int:
+    kind, library = args.kind, args.library
+    if args.references:
+        paths = [_local_path(library, kind, reference) for reference in args.references]
+    else:
+        paths = [entry.local for entry in library.local(kind) if not cards.card_path(entry.local).is_file()]
+        if not paths:
+            console.print(f"{OK} Every {type_name(kind)} file here has its card.")
+            return 0
+    return _draw_cards(paths, redraw=bool(args.references))
+
+
+def _draw_cards(paths: list[Path], redraw: bool) -> int:
+    """Draw the cards of files, and say where each went or why it could not be drawn.
+
+    A file whose card cannot be drawn, such as one pyotter refuses, is noted and skipped.
+    """
+    with console.status("drawing"):
+        drawn = [(path, *_drawn(path, redraw)) for path in paths]
+    for path, card, problem in drawn:
+        if card is None:
+            console.print(f"{NOTE} No card for {relative(path)}: {problem}")
+        else:
+            console.print(f"{OK} {relative(card)}")
+    return 0
+
+
+def _drawn(path: Path, redraw: bool) -> tuple[Path | None, str]:
+    """A file's card, or None and the reason it could not be drawn."""
+    try:
+        card = card_for(path, redraw=redraw)
+    except LabError as error:
+        return None, str(error)
+    if card is None:
+        return None, "its forecast is not here."
+    return card, ""
+
+
+def _print_card(path: Path) -> None:
+    card = cards.card_path(path)
+    if card.is_file():
+        console.print(f"  [dim]card[/dim]  {relative(card)}")
 
 
 def _push(args) -> int:
@@ -274,7 +332,23 @@ def _run_show(args) -> int:
     telemetry = args.runs.read_result(run.local)
     console.print(report.run_facts(telemetry, Driver.evaluate(telemetry)))
     console.print(f"  [dim]file[/dim]  {relative(run.local)}")
+    for path in RunLibrary.run_files(run.local):
+        _print_card(path)
     return 0
+
+
+def _run_card(args) -> int:
+    runs = args.runs
+    if args.references:
+        paths = []
+        for reference in args.references:
+            paths += RunLibrary.run_files(runs.resolve(reference).local)
+    else:
+        paths = _without_cards(runs)
+        if not paths:
+            console.print(f"{OK} Every run here has its card.")
+            return 0
+    return _draw_cards(paths, redraw=bool(args.references))
 
 
 def _run_push(args) -> int:
@@ -289,6 +363,9 @@ def _run_push(args) -> int:
         address = runs.upload(filed, f"Add {len(args.files)} runs driven outside the cluster")
         console.print(f"{OK} Added {plural(len(args.files), 'run')}: {address}")
         return 0
+    missing = _without_cards(runs)
+    if missing:
+        _draw_cards(missing, redraw=False)
     pending = runs.pending()
     if not pending:
         console.print(f"{OK} The library already has every run here.")
@@ -305,6 +382,12 @@ def _run_pull(args) -> int:
     next_steps([("Look", "uv run otter run list --here"),
                 ("Evaluate", f"uv run python -m pyotter evaluate {relative(RUNS / TELEMETRY)}/*/*{TELEMETRY_SUFFIX}")])
     return 0
+
+
+def _without_cards(runs: RunLibrary) -> list[Path]:
+    """The telemetry and evaluation files here that have no card yet."""
+    files = [path for run in runs.local() for path in RunLibrary.run_files(run.local)]
+    return [path for path in files if not cards.card_path(path).is_file()]
 
 
 def _run_filter(args) -> str:

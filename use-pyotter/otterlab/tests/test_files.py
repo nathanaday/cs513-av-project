@@ -94,8 +94,7 @@ class RoundTrip(Files):
 
     def test_a_scenario_brings_its_files_both_ways(self):
         self.library.push(make(StoredKind.SCENARIO), StoredKind.SCENARIO)
-        kinds = sorted(path.split("/")[1] for path in self.hub.files)
-        self.assertEqual(kinds, ["forecasts", "routes", "scenarios", "spawns"])
+        self.assertEqual(self.hub.kinds(), ["forecasts", "routes", "scenarios", "spawns"])
         self.forget_local()
         self.library.pull(self.library.entries(StoredKind.SCENARIO)[0])
         for kind in StoredKind:
@@ -111,7 +110,8 @@ class RoundTrip(Files):
     def test_independent_stores_share_identical_parts_under_the_first_name(self):
         self.library.push(scenario_file(self.folder / "first", "alpha"))
         second, _ = self.library.push(scenario_file(self.folder / "second", "beta"))
-        self.assertEqual(len(self.hub.files), 5)
+        self.assertEqual(len(self.hub.data()), 5)
+        self.hub.assert_every_file_has_its_card(self)
         self.forget_local()
         path = self.library.pull(second)
         self.assertEqual(ScenarioStore.of(path).load(path).name, "beta")
@@ -148,7 +148,7 @@ class RoundTrip(Files):
             record.save(source)
             os.utime(source, (100, 100))
             if samples == 3:
-                first, _ = self.runs.file_outside_run(source, [entry])
+                first, _, _, _ = self.runs.file_outside_run(source, [entry])
             else:
                 with self.assertRaisesRegex(LabError, "another drive"):
                     self.runs.file_outside_run(source, [entry])
@@ -234,7 +234,7 @@ class Commands(Files):
         path = self.runs.telemetry_path("town10.abc123abc123", "20261205T000000Z-1")
         stored_telemetry().save(path)
         self.assertIn("20261205T000000Z-1", self.otter("run", "list", "--here"))
-        self.assertIn("Uploaded 1 file", self.otter("run", "push"))
+        self.assertIn("Uploaded 2 files", self.otter("run", "push"))  # the telemetry and its card
         path.unlink()
         self.assertIn("1 run ", self.otter("run", "pull"))
         self.assertIn("arrived", self.otter("run", "show", "20261205"))

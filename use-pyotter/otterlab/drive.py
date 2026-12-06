@@ -1,4 +1,4 @@
-"""The drive job: drive one scenario on the running server, evaluate it, and publish the result."""
+"""The drive job: drive one scenario on the running server, evaluate it, draw its cards, and publish the result."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import container, server, slurm
 from .console import LabError
-from .library import RunLibrary
+from .library import RunLibrary, card_for
 from .settings import SETTINGS
 
 UPLOAD_FAILED = 3
@@ -62,11 +62,27 @@ def drive(scenario_file: Path, scenario_label: str, server_job_id: str) -> int:
     except LabError as error:
         print(f"==> failed: {error} {error.hint}", flush=True)
         return 1
+    files = [telemetry, evaluation] + drawn_cards([telemetry, evaluation])
     try:
-        address = RunLibrary().upload([telemetry, evaluation], f"Add run {run} of {scenario_label}")
+        address = RunLibrary().upload(files, f"Add run {run} of {scenario_label}")
     except LabError as error:
         print(f"==> not uploaded: {error}", flush=True)
         print("    The files above are safe. Upload them with `uv run otter run push`.", flush=True)
         return UPLOAD_FAILED
     print(f"==> uploaded to {SETTINGS.repo}: {address}", flush=True)
     return 0
+
+
+def drawn_cards(files: list[Path]) -> list[Path]:
+    """The cards of a run's files, leaving out any that cannot be drawn.
+
+    A run without its cards still goes to the library, and `otter run push`
+    draws and uploads them later.
+    """
+    drawn = []
+    for path in files:
+        try:
+            drawn.append(card_for(path))
+        except Exception as error:
+            print(f"==> no card for {path.name}: {error}", flush=True)
+    return drawn

@@ -28,7 +28,7 @@ uv run otter route list
 uv run otter route show heavy-rain-risk-aware
 ```
 
-`show` prints the trip, the length, the planned time, the speeds and the risk the planner expects. The notebook draws the routes on the map with their speed profiles.
+`show` prints the trip, the length, the planned time, the speeds and the risk the planner expects, and gives the path of the card. The card draws the route on the map from A to B, shaded by target speed, with a pale band on each lane where pedestrians may start, and the target speed along the route below it. The card leaves out the spawns, as the planner does. The notebook draws the three routes of a forecast side by side.
 
 ## Share It
 
@@ -51,4 +51,4 @@ Library().push(path)
 
 ## The File
 
-`runs/v1/routes/town10-FORECAST-MODE.SHORT.json.gz` holds each lane of the route with its target speed and expected time, plus the planner settings used. When you change the planner, make new routes; the forecasts and spawns stay as they are.
+`runs/v1/routes/town10-FORECAST-MODE.SHORT.json.gz` holds each lane of the route with its target speed and expected time, plus the planner settings used. Its card is `town10-FORECAST-MODE.SHORT.png`. When you change the planner, make new routes; the forecasts and spawns stay as they are.

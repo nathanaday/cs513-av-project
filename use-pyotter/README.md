@@ -64,11 +64,14 @@ uv run otter                                       # what each type is
 uv run otter scenario make heavy-rain --seed 1     # make files in runs/
 uv run otter scenario list                         # every file, here and in the library
 uv run otter scenario show heavy-rain-seed1-naive  # what one file holds
+uv run otter scenario card                         # draw the cards that files here lack
 uv run otter scenario push                         # upload the new ones
 uv run otter scenario pull heavy-rain-seed1-naive  # download one, with its files
 ```
 
 SHORT is the first 12 characters of the file's fingerprint, the SHA-256 of its bytes. The same inputs always give the same bytes, so a file is kept once however many scenarios use it. Every file is checked with pyotter before it is uploaded and after it is downloaded.
+
+Every file also has a card beside it, a PNG of what it holds: `NAME.SHORT.png`, or `RUN-telemetry.png` and `RUN-evaluation.png` for a run. Cards are drawn when files are made or driven, and they are uploaded and downloaded with their files. [guides/README.md](guides/README.md#cards) says when each card is drawn and what its caption records.
 
 `uv run otter scenario make` with no arguments makes the full scenario set: each named forecast in pyotter's `config.yaml`, rolled with each seed in `otter.yaml`, and planned three ways. That is 90 scenarios sharing 6 forecast files, 30 spawns files and 18 route files.
 

@@ -55,6 +55,22 @@ class FakeHub:
     def __init__(self):
         self.files: dict[str, bytes] = {}
 
+    def data(self) -> list[str]:
+        """The paths of the files that are not cards."""
+        return sorted(path for path in self.files if not path.endswith(".png"))
+
+    def cards(self) -> list[str]:
+        """The paths of the cards."""
+        return sorted(path for path in self.files if path.endswith(".png"))
+
+    def kinds(self) -> list[str]:
+        """The folder of each file that is not a card, as `forecasts`."""
+        return sorted(path.split("/")[1] for path in self.data())
+
+    def assert_every_file_has_its_card(self, test: unittest.TestCase) -> None:
+        expected = sorted(path.removesuffix(".gz").removesuffix(".json") + ".png" for path in self.data())
+        test.assertEqual(self.cards(), expected)
+
     def list_repo_tree(self, repo, path_in_repo=None, recursive=False, repo_type=None):
         files = []
         for path, data in sorted(self.files.items()):
@@ -81,15 +97,16 @@ class Lab(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
+        self.hub = FakeHub()
         patches = [
             mock.patch.object(library, "RUNS", self.folder / "runs"),
             mock.patch.object(server, "STATE", self.folder / ".otter"),
             mock.patch.object(server, "POINTER", self.folder / ".otter" / "server.json"),
+            mock.patch.object(library, "hf_hub_download", side_effect=download_from(self.hub)),
         ]
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
-        self.hub = FakeHub()
         self.library = Library("team/library", self.hub)
 
 
@@ -100,8 +117,8 @@ class Scenarios(Lab):
         fingerprint = ScenarioStore.of(path).load(path).fingerprint
         self.assertTrue(added)
         self.assertEqual((entry.name, entry.short), ("town10-naive", fingerprint[:12]))
-        kinds = sorted(path.split("/")[1] for path in self.hub.files)
-        self.assertEqual(kinds, ["forecasts", "routes", "scenarios", "spawns"])
+        self.assertEqual(self.hub.kinds(), ["forecasts", "routes", "scenarios", "spawns"])
+        self.hub.assert_every_file_has_its_card(self)
         self.assertIn(f"{library.PARTITION}/scenarios/town10-naive.{fingerprint[:12]}.json", self.hub.files)
         self.assertEqual(self.library.entries(SCENARIO), [Entry(SCENARIO, "town10-naive", fingerprint[:12], "", path.stat().st_size)])
         self.assertTrue(entry.local.is_file())
@@ -117,8 +134,8 @@ class Scenarios(Lab):
     def test_two_scenarios_of_one_roll_share_its_files_in_the_library(self):
         self.library.push(scenario_file(self.folder / "store", "first"))
         self.library.push(scenario_file(self.folder / "store", "second"))
-        kinds = sorted(path.split("/")[1] for path in self.hub.files)
-        self.assertEqual(kinds, ["forecasts", "routes", "scenarios", "scenarios", "spawns"])
+        self.assertEqual(self.hub.kinds(), ["forecasts", "routes", "scenarios", "scenarios", "spawns"])
+        self.hub.assert_every_file_has_its_card(self)
 
     def test_a_scenario_is_found_by_name_label_fingerprint_prefix_or_part_of_its_name(self):
         entry, _ = self.library.push(scenario_file(self.folder, "town10-naive"))
@@ -168,7 +185,7 @@ class Scenarios(Lab):
             path.unlink()
         with mock.patch.object(library, "hf_hub_download", side_effect=download_from(self.hub)) as download:
             manifest = self.library.pull(entry)
-        self.assertEqual(download.call_count, 4)
+        self.assertEqual(download.call_count, 8)  # four files and their four cards
         self.assertEqual(ScenarioStore.of(manifest).load(manifest).name, "town10-naive")
 
 
@@ -190,7 +207,8 @@ class Catalog(Lab):
         with mock.patch.object(library, "hf_hub_download", side_effect=download_from(self.hub)):
             catalog = self.library.catalog()
         self.assertEqual([forecast.name for forecast in catalog.forecasts], ["drizzle", "town10-wet"])
-        self.assertEqual(len(list((self.folder / "runs").rglob("*.json*"))), len(self.hub.files))
+        self.assertEqual(len(list((self.folder / "runs").rglob("*.json*"))), len(self.hub.data()))
+        self.assertEqual(len(list((self.folder / "runs").rglob("*.png"))), len(self.hub.cards()))
         self.assertEqual(catalog.named_files(), {"drizzle": 3})
 
     def test_the_tables_name_each_forecast_file_and_driver(self):
@@ -216,7 +234,9 @@ class Build(Lab):
         first = [store.load(item.path) for item in built[:3]]
         self.assertEqual({scenario.inputs["spawns"] for scenario in first}, {first[0].inputs["spawns"]})
         self.assertEqual({scenario.route.mode for scenario in first}, {item.mode for item in built})
-        self.assertEqual(len(list((self.folder / "set" / library.PARTITION / "spawns").iterdir())), 4)
+        spawns = self.folder / "set" / library.PARTITION / "spawns"
+        self.assertEqual(len(list(spawns.glob("*.json.gz"))), 4)
+        self.assertEqual(len(list(spawns.glob("*.png"))), 4)
 
     def test_the_same_forecast_and_seed_give_the_same_bytes(self):
         once = build.build(["drizzle"], [3], self.folder / "a")

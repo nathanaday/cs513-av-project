@@ -6,7 +6,7 @@ import math
 from typing import Iterable
 
 from ...core.utilities.config import CONFIG
-from ..driver.models.driving_safety_evaluation import SafetyRequirement
+from ..driver.models.driving_safety_evaluation import DrivingSafetyEvaluation, SafetyRequirement
 from ..driver.models.driving_scenario_telemetry import NO_GAP_M, DrivingScenarioTelemetry, Signal, TelemetryEventKind
 from .utilities import THEME, series_color, style_chart
 
@@ -30,6 +30,52 @@ def run_name(run: DrivingScenarioTelemetry, index: int) -> str:
     return run.scenario_name or f"run {index + 1}"
 
 
+def run_facts(run: DrivingScenarioTelemetry, evaluation: DrivingSafetyEvaluation) -> str:
+    """One line on how a run went: its driver, outcome, time, distance, and collisions."""
+    collisions = "1 collision" if evaluation.collisions == 1 else f"{evaluation.collisions} collisions"
+    return (f"{run.route_mode} driver · {evaluation.outcome} · {evaluation.duration_s:.1f} s over "
+            f"{evaluation.distance_m:.0f} m · {collisions}")
+
+
+def verdict_text(evaluation: DrivingSafetyEvaluation) -> str:
+    """One line on which safety requirements a run kept, naming the ones it breached."""
+    total = len(evaluation.requirements)
+    if evaluation.satisfied:
+        return f"kept all {total} safety requirements"
+    breached = evaluation.breached
+    names = ", ".join(result.name for result in breached)
+    return f"breached {len(breached)} of {total} safety requirements: {names}"
+
+
+def panel_figure(pyplot, runs: list[DrivingScenarioTelemetry], panels: list, heading: str):
+    """Draw a tall figure of panels stacked over one time axis.
+
+    Args:
+        pyplot: matplotlib's pyplot.
+        runs: The runs the panels draw.
+        panels: One `(title, value label, draw)` per panel, top to bottom.
+            `draw` takes the panel's axes.
+        heading: The figure's title, which may run over several lines.
+
+    Returns:
+        The figure.
+    """
+    settings = THEME.card
+    height = settings.header_in + settings.panel_height_in * len(panels)
+    figure, axes_column = pyplot.subplots(len(panels), 1, sharex=True, squeeze=False,
+                                          figsize=(settings.width_in, height), dpi=settings.dpi,
+                                          facecolor=THEME.surface, layout="constrained")
+    column = [row[0] for row in axes_column]
+    for axes, (title, label, draw) in zip(column, panels):
+        style_time_axes(axes, runs, label)
+        draw(axes)
+        draw_panel_title(axes, title)
+    for axes in column[:-1]:
+        axes.set_xlabel("")
+    figure.suptitle(heading, x=0.01, ha="left", fontsize=14, color=THEME.ink, linespacing=1.6)
+    return figure
+
+
 def speeds_kmh(run: DrivingScenarioTelemetry) -> list[float]:
     return [speed * KMH_PER_MPS for speed in run.signals[Signal.SPEED_MPS]]
 
@@ -41,6 +87,11 @@ def speed_limits_kmh(run: DrivingScenarioTelemetry) -> list[float]:
 def gaps_m(run: DrivingScenarioTelemetry) -> list[float]:
     """The gap at each sample. A sample with no other road user is NaN, which leaves a break in the line."""
     return [gap if gap < NO_GAP_M else float("nan") for gap in run.signals[Signal.GAP_M]]
+
+
+def gaps_ahead_m(run: DrivingScenarioTelemetry) -> list[float]:
+    """The gap ahead at each sample, NaN when no road user was noticed in the car's path."""
+    return [gap if gap < NO_GAP_M else float("nan") for gap in run.signals[Signal.GAP_AHEAD_M]]
 
 
 def collision_times(run: DrivingScenarioTelemetry) -> list[float]:
@@ -56,12 +107,96 @@ def time_chart(pyplot, runs: list[DrivingScenarioTelemetry], title: str, label: 
     settings = THEME.telemetry
     figure, axes = pyplot.subplots(figsize=(settings.width_in, settings.height_in), dpi=settings.dpi,
                                    facecolor=THEME.surface, layout="constrained")
+    style_time_axes(axes, runs, label)
+    figure.suptitle(title, x=0.02, ha="left", fontsize=14, color=THEME.ink)
+    return figure, axes
+
+
+def style_time_axes(axes, runs: list[DrivingScenarioTelemetry], label: str) -> None:
+    """Give axes the look of a chart over simulation time, wide enough for the longest run."""
     style_chart(axes)
     axes.set_xlim(0.0, max(run.signals[Signal.TIME_S][-1] for run in runs))
     axes.set_xlabel("simulation time (s)", color=THEME.ink_secondary)
     axes.set_ylabel(label, color=THEME.ink_secondary, fontsize=9.5)
-    figure.suptitle(title, x=0.02, ha="left", fontsize=14, color=THEME.ink)
-    return figure, axes
+
+
+def draw_speed(axes, runs: list[DrivingScenarioTelemetry], *, show_plan: bool = False) -> None:
+    """Draw each run's speed, and the speed limit along the first run as a dashed line.
+
+    Args:
+        show_plan: Whether to add the route's planned speed along the first run, dotted.
+    """
+    times = runs[0].signals[Signal.TIME_S]
+    draw_series(axes, runs, speeds_kmh)
+    limits = speed_limits_kmh(runs[0])
+    axes.plot(times, limits, color=THEME.ink_muted, linewidth=1.0, linestyle="--", label="speed limit")
+    shown = list(limits)
+    entries = len(runs) + 1
+    if show_plan:
+        plan = [speed * KMH_PER_MPS for speed in runs[0].signals[Signal.TARGET_SPEED_MPS]]
+        axes.plot(times, plan, color=THEME.ink_secondary, linewidth=1.0, linestyle=":", label="planned speed")
+        shown += plan
+        entries += 1
+    for run in runs:
+        shown += speeds_kmh(run)
+    fit_values(axes, shown, from_zero=True)
+    draw_legend(axes, entries)
+
+
+def draw_gap(axes, runs: list[DrivingScenarioTelemetry]) -> None:
+    """Draw each run's gap to the nearest road user, the first run's minimum gap, and a cross per collision."""
+    draw_series(axes, runs, gaps_m)
+    min_gap_m = runs[0].driver.safety.min_gap_m
+    shown = [min_gap_m]
+    for index, run in enumerate(runs):
+        shown += gaps_m(run)
+        hits = collision_times(run)
+        axes.scatter(hits, [0.0] * len(hits), marker="x", s=70, color=series_color(index), linewidths=2.0,
+                     zorder=5, clip_on=False)
+    fit_values(axes, shown, from_zero=True)
+    draw_limit(axes, min_gap_m, f"minimum gap {min_gap_m:g} m")
+    draw_legend(axes, len(runs))
+
+
+def draw_gap_ahead(axes, runs: list[DrivingScenarioTelemetry]) -> None:
+    """Draw each run's gap to the nearest noticed road user in its path, the driver's sight, and the minimum gap ahead."""
+    draw_series(axes, runs, gaps_ahead_m)
+    times = runs[0].signals[Signal.TIME_S]
+    sight = runs[0].signals[Signal.DETECTION_RANGE_M]
+    axes.plot(times, sight, color=THEME.ink_secondary, linewidth=1.0, linestyle=":", label="driver's sight")
+    min_gap_m = runs[0].driver.safety.min_gap_ahead_m
+    shown = [min_gap_m] + list(sight)
+    for run in runs:
+        shown += gaps_ahead_m(run)
+    fit_values(axes, shown, from_zero=True)
+    draw_limit(axes, min_gap_m, f"minimum gap ahead {min_gap_m:g} m")
+    draw_legend(axes, len(runs) + 1)
+
+
+def draw_controls(axes, run: DrivingScenarioTelemetry) -> None:
+    """Draw one run's throttle and brake, each from 0 (released) to 1 (pressed fully)."""
+    settings = THEME.card
+    times = run.signals[Signal.TIME_S]
+    axes.plot(times, run.signals[Signal.THROTTLE], color=settings.throttle_color, linewidth=1.4, label="throttle")
+    axes.plot(times, run.signals[Signal.BRAKE], color=settings.brake_color, linewidth=1.4, label="brake")
+    axes.set_ylim(-0.04, 1.04)
+    draw_legend(axes, 2)
+
+
+def draw_acceleration(axes, runs: list[DrivingScenarioTelemetry]) -> None:
+    """Draw each run's acceleration, the first run's acceleration and comfort limits, and the car's braking limit."""
+    draw_series(axes, runs, lambda run: run.signals[Signal.ACCELERATION_MPS2], linewidth=1.2)
+    driver = runs[0].driver
+    safety = driver.safety
+    shown = [safety.max_acceleration_mps2, -driver.max_braking_mps2]
+    for run in runs:
+        shown += run.signals[Signal.ACCELERATION_MPS2]
+    fit_values(axes, shown)
+    draw_limit(axes, safety.max_acceleration_mps2, f"acceleration limit {safety.max_acceleration_mps2:g} m/s2")
+    draw_limit(axes, -safety.comfort_deceleration_mps2,
+               f"comfortable braking {safety.comfort_deceleration_mps2:g} m/s2")
+    draw_limit(axes, -driver.max_braking_mps2, f"car's braking limit, dry road {driver.max_braking_mps2:g} m/s2")
+    draw_legend(axes, len(runs))
 
 
 def draw_series(axes, runs: list[DrivingScenarioTelemetry], values_of, *, linewidth: float = 1.8) -> None:
@@ -176,3 +311,12 @@ def widen_scale(axes, values: list[float], limit: float) -> None:
 def draw_legend(axes, entries: int) -> None:
     axes.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncols=entries, frameon=False, fontsize=9,
                 labelcolor=THEME.ink_secondary)
+
+
+def draw_panel_title(axes, title: str) -> None:
+    """Title a panel of a card at its top left, and move its legend to the top right, out of the title's way."""
+    axes.set_title(title, loc="left", fontsize=11.5, fontweight="bold", color=THEME.ink, pad=8)
+    legend = axes.get_legend()
+    if legend is not None:
+        legend.set_loc("lower right")
+        legend.set_bbox_to_anchor((1.0, 1.0), transform=axes.transAxes)

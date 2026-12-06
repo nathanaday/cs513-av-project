@@ -28,11 +28,12 @@ Run these commands from `use-pyotter/`.
 uv run otter forecast make heavy-rain     # make a file
 uv run otter forecast list                # see every file, here and in the library
 uv run otter forecast show heavy-rain     # see what one file holds
+uv run otter forecast card                # draw the cards that files here lack
 uv run otter forecast push                # upload new files to the library
 uv run otter forecast pull heavy-rain     # download a file from the library
 ```
 
-Use the same five verbs for spawns, routes and scenarios. Driving a scenario creates a run. Use `list`, `show`, `push` and `pull` to work with runs. Run `uv run otter` alone for a summary, and add `--help` to any command for its options.
+Use the same six verbs for spawns, routes and scenarios. Driving a scenario creates a run. Use `list`, `show`, `card`, `push` and `pull` to work with runs. Run `uv run otter` alone for a summary, and add `--help` to any command for its options.
 
 For forecasts, spawns, routes and scenarios, give a name, a name with its short fingerprint, or at least four characters from the start of its SHA-256 fingerprint. A unique part of a name also works. If several files match, use the fingerprint from the listing. Add `--here` to list local files offline.
 
@@ -48,6 +49,14 @@ runs/v1/forecasts/   runs/v1/spawns/   runs/v1/routes/   runs/v1/scenarios/   ru
 
 Forecast, spawns, route and scenario filenames include the first 12 characters of the SHA-256 of their stored bytes. A manifest records the full fingerprints of its three inputs. Runs use a scenario folder and a run ID. Each evaluation sits beside its telemetry.
 
+## Cards
+
+Every file has a card beside it: a PNG that shows what the file holds. The card of `town10-heavy-rain.SHORT.json.gz` is `town10-heavy-rain.SHORT.png`. A run has two: `RUN-telemetry.png` for its signals and `RUN-evaluation.png` for its safety requirements. Open the PNG while you look through the files; each guide says what its card shows.
+
+`make` draws the card of each file it writes, and a drive on CARC draws the cards of its run. `push` uploads each file's card with it, and `pull` downloads it. When the library has no card for a file, `pull` draws one, and `push` draws and uploads one. `otter TYPE card NAME` draws a card again, for example after changing the figures.
+
+The caption along the bottom of a card names its file and the pyotter version and git commit that drew it. "With local changes" after the commit means the working tree had uncommitted edits at the time.
+
 ## Checks
 
 When sharing inputs, the lab checks the file type, schema version and filename fingerprint. For a scenario it also checks the full fingerprint of each input and verifies that the route and spawns belong to its forecast. Run transfers check the telemetry signals, the scenario and input fingerprints, and the verdicts in any accompanying evaluation. A rejected download leaves the previous local copy in place.
@@ -56,7 +65,7 @@ When sharing inputs, the lab checks the file type, schema version and filename f
 
 ```bash
 cd use-pyotter
-uv sync --extra notebook          # the notebooks need matplotlib
+uv sync --extra notebook          # the notebooks need Jupyter, and Rerun for replays
 uv run hf auth login              # use a token with write access to share files
 uv run otter-check                # says what is set up and what is missing
 ```
