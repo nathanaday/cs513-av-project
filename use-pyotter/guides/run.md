@@ -1,6 +1,6 @@
 # Run
 
-A run is what happened when a scenario was driven. Its telemetry records the car's speed, gaps, braking and every event, tick by tick. Its evaluation checks that telemetry against six safety requirements: no collision, a safe gap to people, a safe gap ahead, comfortable braking, gentle acceleration, and the speed limit.
+A run is what happened when a scenario was driven. Its telemetry records the car's speed, gaps, braking and every event, tick by tick. Its evaluation checks that telemetry against seven safety requirements: no collision, a safe gap to people, a safe gap ahead, comfortable braking, gentle acceleration, the speed limit, and no entry into a junction on red.
 
 Runs come from driving, so there is no `make`. See [scenario.md](scenario.md#drive-it).
 

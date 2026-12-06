@@ -6,8 +6,12 @@ hazards rolled for a run.
 
 from __future__ import annotations
 
+import math
+from dataclasses import replace
+
 from ...core.models.world_hazard_library import LOW_VISIBILITY
 from ...core.models.world_road_graph import SegmentPosition, WorldRoadGraph
+from ...core.utilities.bends import speed_change_loss_s
 from ...core.utilities.config import CONFIG
 from ...core.utilities.sun import expected_visibility_loss
 from .models.planner_computed_waypoints import PlannerComputedWaypoints, RouteStep
@@ -15,6 +19,7 @@ from .models.planner_config import PlannerConfig
 from .models.route_mode import RouteMode
 from .utilities import (
     PlanningError,
+    TrafficTime,
     build_edges,
     cheapest_path,
     check_config,
@@ -22,6 +27,7 @@ from .utilities import (
     check_number,
     check_position,
     price_step,
+    traffic_times,
 )
 
 SHORTEST_STEP_M = 1e-9
@@ -76,6 +82,15 @@ class Planner:
               config: PlannerConfig | None = None, require_verified_limits: bool = False) -> PlannerComputedWaypoints:
         """Choose the segments to drive and a target speed on each.
 
+        Every mode plans with the same times. Forecast traffic lengthens the
+        time on a road, by the chance that the car is held to the traffic's
+        speed, and a traffic light in force adds its mean wait and a wait for
+        the queue before it. See `planner.traffic` in `config.yaml`. Traffic
+        costs time only: it does not change the predicted penalty. A bend
+        that the car cannot take at the chosen speed lengthens the time
+        too, and the first and last steps count speeding up from rest and
+        stopping. See `planner.speed_changes`.
+
         Args:
             origin: Where the route starts.
             destination: Where the route ends.
@@ -105,11 +120,13 @@ class Planner:
         if mode is not RouteMode.RISK_AWARE:
             risk_scale = 0.0
         scores = Planner.hazard_scores(graph, config)
-        edges = build_edges(graph, origin, destination, scores, risk_scale, config)
+        traffic = traffic_times(graph)
+        edges = build_edges(graph, origin, destination, scores, risk_scale, config, traffic)
         steps = [step for step in cheapest_path(edges) if step.distance_m > SHORTEST_STEP_M]
         if mode is RouteMode.CAUTIOUS:
             # Capping the speed after the search keeps the cautious route on the naive route.
-            steps = [_capped(step, graph, config) for step in steps]
+            steps = [_capped(step, graph, config, traffic[step.segment_id]) for step in steps]
+        steps = _from_rest_to_rest(steps)
         return PlannerComputedWaypoints(
             graph_id=graph.graph_id,
             forecast_hash=graph.forecast_hash(),
@@ -130,8 +147,22 @@ def _route_mode(mode: RouteMode | str) -> RouteMode:
         raise PlanningError(f"unknown mode: {mode}; use one of {known}") from None
 
 
-def _capped(step: RouteStep, graph: WorldRoadGraph, config: PlannerConfig) -> RouteStep:
+def _from_rest_to_rest(steps: list[RouteStep]) -> list[RouteStep]:
+    """The same steps, with the time the car loses speeding up from rest on the first and stopping on the last."""
+    if not steps:
+        return steps
+    changes = CONFIG.planner.speed_changes
+    first, last = steps[0], steps[-1]
+    start_s = speed_change_loss_s(first.target_speed_kmh / 3.6, 0.0, math.inf, changes.speeding_up_mps2)
+    stop_s = speed_change_loss_s(last.target_speed_kmh / 3.6, 0.0, changes.slowing_mps2, math.inf)
+    steps = list(steps)
+    steps[0] = replace(first, estimated_time_s=first.estimated_time_s + start_s)
+    steps[-1] = replace(steps[-1], estimated_time_s=steps[-1].estimated_time_s + stop_s)
+    return steps
+
+
+def _capped(step: RouteStep, graph: WorldRoadGraph, config: PlannerConfig, traffic: TrafficTime) -> RouteStep:
     """The same stretch, priced again at the cautious speed or the segment's limit, whichever is lower."""
     segment = graph.segments[step.segment_id]
     speed_kmh = min(config.cautious_speed_kmh, segment.speed_limit_kmh)
-    return price_step(segment, step.start_offset_m, step.end_offset_m, speed_kmh, step.hazard_score, config)
+    return price_step(segment, step.start_offset_m, step.end_offset_m, speed_kmh, step.hazard_score, config, traffic)

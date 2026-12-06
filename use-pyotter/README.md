@@ -73,9 +73,55 @@ SHORT is the first 12 characters of the file's fingerprint, the SHA-256 of its b
 
 Every file also has a card beside it, a PNG of what it holds: `NAME.SHORT.png`, or `RUN-telemetry.png` and `RUN-evaluation.png` for a run. Cards are drawn when files are made or driven, and they are uploaded and downloaded with their files. [guides/README.md](guides/README.md#cards) says when each card is drawn and what its caption records.
 
-`uv run otter scenario make` with no arguments makes the full scenario set: each named forecast in pyotter's `config.yaml`, rolled with each seed in `otter.yaml`, and planned three ways. That is 90 scenarios sharing 6 forecast files, 30 spawns files and 18 route files.
+`uv run otter scenario make` with no arguments makes the full scenario set: each named forecast in pyotter's `config.yaml`, rolled with each seed in `otter.yaml`, and planned three ways. That is 135 scenarios sharing 9 forecast files, 45 spawns files and 27 route files. Three of the nine forecasts have traffic: `morning-commute`, `rush-hour-traffic` and `wet-night-runners`.
 
 A drive job uploads its own run. If that upload fails, the job ends with status 3, the files stay in `runs/v1/telemetry/`, and `uv run otter run push` uploads them later. The library commands need no cluster, so they also work on a laptop.
+
+## The Study
+
+`study.yaml` holds the study: 13 scenarios, each a forecast on one of four maps, driven by two drivers (naive and risk-aware) on 12 seeds, which is 312 runs. Each map has one trip with two roads, a quick road and a detour. Each scenario declares a story, which says where its hazard sits relative to those roads and what the two drivers should do about it.
+
+```bash
+uv run otter study check                # plan every scenario; say whether its routes show its story
+uv run otter scenario make --study      # the 312 scenarios, in runs/
+uv run otter scenario make event-crowd --seed 1
+```
+
+A scenario is made only if its planned routes show its story (`otterlab/admission.py`). The check plans the trip for both drivers on the scenario's forecast.
+
+| Story | The planned routes must show |
+|---|---|
+| `clear-run`, `decoy` | Both drivers on the quick road, at the same speeds |
+| `worth-the-detour` | Naive on the quick road, risk-aware on the detour |
+| `dangerous-junction` | The same, with no traffic in the forecast and every hotspot on a junction that only the quick road passes |
+| `rain-tips-the-balance` | The same, and risk-aware on the quick road once the weather is removed |
+| `sun-on-one-road` | The same, and risk-aware on the quick road at noon |
+| `not-worth-it`, `no-escape` | Both on the quick road, risk-aware slower on some lane |
+| `time-against-risk` | Naive on the detour, risk-aware on the quick road |
+| `jam-check` | Both on the detour |
+
+The study is built around the `dangerous-junction` story: a night with no traffic, where red-light runners or jaywalkers are far more likely at a few junctions of the quick road than anywhere else, and the detour is quiet and costs time. `night-runners` has the runners, `night-jaywalkers` has the jaywalkers, and `bad-junctions` has both. Half of the runners in those forecasts wait for the car (`runners_ahead: 0.5`): such a runner runs its light when the car is 2 to 4 s from the junction with a light that lets it in, as a waiting pedestrian steps out in front of the car. `night-runners-low-vis` and `night-jaywalkers-low-vis` are the first two again in rain and fog: the hazards of a seed are the same in both scenarios of a pair, and the driver sees about 10 m where a clear night gives 30 m.
+
+Every study scenario has the signal lead of `study.yaml` (181.2 s), so in each roll every junction's traffic lights are in a phase of their own, and the mean over seeds is the mean over phases.
+
+A scenario with `same_crowd_as` must also forecast the same pedestrians and red-light runners as the scenario it names, so that the pair differs only in the weather or the hour. The files of a study scenario are named after its map, such as `town03-rain-tips-seed1-naive`. The study has its own planner settings, `planner` in `study.yaml`: a pedestrian weight of 50, where `otter.yaml` has 20 for the other forecasts. The weight is higher so that a moderate crowd is worth a detour at the detour's true cost in lights: a crowd strong enough to move the risk-aware driver at a weight of 20 blocked its junction for minutes. The car yields to every walker, and traffic cars stand in such a crowd, so `morning-sun` and `event-crowd` have light traffic. A study scenario is rolled for the `duration_s` of `study.yaml`, 480 s, because a run ends when its roll does, and a trip planned at 215 s takes about 100 s more when it meets every light at red.
+
+## Traffic
+
+A forecast with `signals: true` puts CARLA's traffic lights in force and may add traffic cars and red-light runners. The car then follows the vehicle ahead and stops at red, and each run is checked against one more requirement: no entry into a junction on red. Such a forecast is rolled for `build.signals_duration_s` in `otter.yaml`, longer than the others, because the trip takes longer and a run ends when its roll does.
+
+Two scripts support the traffic model. Both need a running CARLA server and a Python with the CARLA client.
+
+```bash
+python measure_traffic.py          # what Traffic Manager and the lights do: five questions, with numbers
+python calibrate_traffic.py drive  # 22 drives of one route at six traffic densities
+python calibrate_traffic.py fit    # the planner's three traffic constants, fit to those drives
+python calibrate_lights.py drive   # 52 drives on the study's four maps, each junction's lights in a phase of its own
+python calibrate_lights.py fit     # the planner's stop loss at a light, fit to those drives
+python calibrate_lights.py drive --maps town01 town10 --seeds 1 2 3 4   # a short check: 10 drives
+```
+
+`measure_traffic.py` checks that a run with traffic repeats exactly, that traffic cars keep to their rolled paths, what the lights do, and how traffic cars and red-light runners treat the car. `calibrate_traffic.py fit` and `calibrate_lights.py fit` print the values for `planner.traffic` in pyotter's `config.yaml`. The first fits the wait at a light in the one fixed phase of a forecast without a signal lead, and the second the wait in an unknown phase, which the study's forecasts use. Run all three again after a change to CARLA's version, the map, or the tick. After the speed limit rose to 50 km/h, the stop loss was fit again from the short check alone (8 drives with lights on two maps), and the three traffic constants were not fit again.
 
 ## How It Works
 
@@ -86,6 +132,7 @@ The toolchain image (`carla/image/`) holds the CARLA server and a Python 3.10 wi
 | Path | Holds |
 |---|---|
 | `otter.yaml` | Every setting: the dataset, the image, the Slurm account and resources, CARLA's arguments |
+| `study.yaml` | The study: its drivers, seeds, trips and scenarios |
 | `otterlab/` | The commands |
 | `carla/` | The toolchain image, and the macOS and Docker launchers ([carla/README.md](carla/README.md)) |
 | `runs/` | The local mirror of the library, not in git |

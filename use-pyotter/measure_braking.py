@@ -1,7 +1,7 @@
 """Measure the car's deceleration at full brake on a running CARLA server.
 
 The car is the driver's configured blueprint. It starts on the longest
-straight lane of Town10, speeds up to 30 km/h under pyotter's speed control in
+straight lane of Town10, speeds up to 50 km/h under pyotter's speed control in
 synchronous mode at the scenario tick, and then holds the brake fully down
 until it stops. The mean deceleration over the stop is the value for
 `driver.model.max_braking_mps2` in pyotter/config.yaml.
@@ -145,7 +145,7 @@ def main() -> None:
     parser.add_argument("--host", default=CONFIG.carla.host)
     parser.add_argument("--port", type=int, default=CONFIG.carla.port)
     parser.add_argument("--segment", help="lane to brake on; defaults to the longest straight one")
-    parser.add_argument("--speed-kmh", type=float, default=30.0)
+    parser.add_argument("--speed-kmh", type=float, default=50.0)
     parser.add_argument("--grip", type=float, default=1.0, help="share of the tires' friction kept, from 0 to 1")
     args = parser.parse_args()
 

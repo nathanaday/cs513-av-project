@@ -8,7 +8,7 @@ from ..planner.models.planner_computed_waypoints import PlannerComputedWaypoints
 from ..world.models.world_hazard_spawns import WorldHazardSpawns
 from .planner_drawing import route_text
 from .utilities import THEME, hue_ramp
-from .world_drawing import clock
+from .world_drawing import clock, traffic_points
 
 
 def draw_rolled_starts(axes, graph: WorldRoadGraph, spawns: WorldHazardSpawns, events: list[tuple[int, Hazard]],
@@ -28,6 +28,21 @@ def draw_rolled_starts(axes, graph: WorldRoadGraph, spawns: WorldHazardSpawns, e
         handles.append(tools.Line2D([], [], color=solid, marker="o", linestyle="none", markersize=6,
                                     label=f"{hazard.id}: {len(starts)} starts"))
     return handles
+
+
+def draw_rolled_traffic(axes, graph: WorldRoadGraph, spawns: WorldHazardSpawns, tools) -> list:
+    """Draw a small dot where each traffic car starts.
+
+    Returns:
+        The legend handle for the traffic, or nothing for a roll without any.
+    """
+    points = traffic_points(graph, spawns)
+    if not points:
+        return []
+    axes.scatter([x for x, _ in points], [y for _, y in points], s=12, color=THEME.ink_muted,
+                 edgecolors=THEME.surface, linewidths=0.5, zorder=3)
+    return [tools.Line2D([], [], color=THEME.ink_muted, marker="o", linestyle="none", markersize=4,
+                         label=f"traffic: {len(points)} cars at the start")]
 
 
 def scenario_lines(route: PlannerComputedWaypoints, spawns: WorldHazardSpawns,

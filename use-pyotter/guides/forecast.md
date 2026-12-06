@@ -2,6 +2,8 @@
 
 A forecast says what could happen on the map. It gives each lane a chance per second that a pedestrian steps out, gives each weather condition a chance and a strength, and sets the time of day. It does not say what actually happens; [spawns](spawns.md) do.
 
+A forecast can also carry traffic: a density of traffic cars on each lane, in cars per km, and a chance per second that a car runs a red light at each junction that has traffic lights. Both need `signals: true`, which puts the traffic lights in force. A forecast without it has no traffic and the car ignores the lights, as before.
+
 Notebook: [forecast.ipynb](forecast.ipynb)
 
 ## Make One
@@ -22,7 +24,7 @@ uv run otter forecast list
 uv run otter forecast show heavy-rain
 ```
 
-`show` prints the time of day, each condition's chance and strength, and how often pedestrians start, and gives the path of the card. The card draws one map per hazard: each lane shaded by the chance per second that a pedestrian starts there, and the whole map shaded by each condition's expected severity. The low-visibility map adds the sun's glare lane by lane. The notebook draws the same figure.
+`show` prints the time of day, each condition's chance and strength, how often pedestrians start, and the traffic, and gives the path of the card. The card draws one map per hazard: each lane shaded by the chance per second that a pedestrian starts there, and the whole map shaded by each condition's expected severity. The low-visibility map adds the sun's glare lane by lane. A forecast with traffic adds a map of the density on each lane and a map of the chance of a red-light runner on each light-controlled junction lane. The notebook draws the same figure.
 
 ## Share It
 

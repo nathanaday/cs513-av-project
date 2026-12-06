@@ -257,13 +257,13 @@ def card_for(path: str | Path, *, redraw: bool = False) -> Path | None:
 
 
 def forecast_for(path: Path, forecast_hash: str, graph_id: str) -> WorldRoadGraph | None:
-    """The forecast with this hash on this map: from the store `path` is kept in, or else from `config.yaml`."""
+    """The forecast with this hash on this map: from the store `path` is kept in, or else a named one."""
     store = ScenarioStore.of(path)
     for candidate in store.files(StoredKind.FORECAST):
         graph = check_file(candidate, StoredKind.FORECAST)
         if graph.forecast_hash() == forecast_hash and graph.graph_id == graph_id:
             return graph
-    for name in World.forecast_names():
+    for name in build.known_forecasts():
         graph = build.forecast_graph(name)
         if graph.forecast_hash() == forecast_hash and graph.graph_id == graph_id:
             return graph

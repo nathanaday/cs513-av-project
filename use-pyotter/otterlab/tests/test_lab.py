@@ -109,6 +109,11 @@ class Lab(unittest.TestCase):
             self.addCleanup(patch.stop)
         self.library = Library("team/library", self.hub)
 
+    def text(self, table):
+        console = Console(width=300, record=True, file=io.StringIO())
+        console.print(table)
+        return console.export_text()
+
 
 class Scenarios(Lab):
     def test_a_pushed_scenario_is_kept_with_the_files_it_names(self):
@@ -196,11 +201,6 @@ class Catalog(Lab):
             self.library.push(built.path)
         self.library.push(scenario_file(self.folder / "store", "town10-wet-seed5-risk-aware"))
 
-    def text(self, table):
-        console = Console(width=300, record=True, file=io.StringIO())
-        console.print(table)
-        return console.export_text()
-
     def test_the_catalog_downloads_every_file_and_groups_it_by_forecast(self):
         for path in list((self.folder / "runs").rglob("*.json*")):
             path.unlink()
@@ -242,6 +242,30 @@ class Build(Lab):
         once = build.build(["drizzle"], [3], self.folder / "a")
         again = build.build(["drizzle"], [3], self.folder / "b")
         self.assertEqual([item.fingerprint for item in once], [item.fingerprint for item in again])
+
+    def test_a_hazards_weight_reaches_the_planner_only_on_a_forecast_that_has_the_hazard(self):
+        clear = build.plan(build.forecast_graph("clear-noon"), "risk-aware")
+        self.assertEqual(clear.config.weights, {"pedestrian": 20.0})
+        commute = build.plan(build.forecast_graph("morning-commute"), "risk-aware")
+        self.assertEqual(set(commute.config.weights), {"pedestrian", "red_light_runner"})
+
+    def test_a_forecast_with_traffic_lights_is_rolled_for_longer(self):
+        self.assertEqual(build.roll(build.forecast_graph("clear-noon"), 1).duration_s, 150.0)
+        spawns = build.roll(build.forecast_graph("morning-commute"), 1)
+        self.assertEqual(spawns.duration_s, 300.0)
+        self.assertGreater(len(spawns.traffic), 10)
+
+    def test_a_traffic_forecast_makes_scenarios_whose_facts_name_the_traffic(self):
+        built = build.build(["morning-commute"], [1], self.folder / "set")
+        self.assertEqual(len(built), 3)
+        scenario = ScenarioStore(self.folder / "set").load(built[0].path)
+        forecast = self.text(report.forecast_facts(scenario.graph))
+        self.assertIn("traffic lights in force", forecast)
+        self.assertIn("red_light_runner on 56 of", forecast)
+        rolled = self.text(report.spawns_facts(scenario.spawns, "morning-commute"))
+        self.assertIn(f"{len(scenario.spawns.traffic)} cars", rolled)
+        self.assertIn("pedestrians", rolled)
+        self.assertIn("morning-commute", self.text(report.recipe_table()))
 
     def test_unknown_forecasts_and_repeated_seeds_are_refused(self):
         with self.assertRaises(LabError):

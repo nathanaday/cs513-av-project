@@ -4,15 +4,18 @@
     python -m pyotter drive runs/v1/scenarios/NAME.SHORT.json --record
     python -m pyotter video runs/v1/scenarios/NAME.SHORT.json --hud
     python -m pyotter evaluate runs/*-telemetry.json.gz
+    python -m pyotter export-map Town05_Opt town05
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
 from pathlib import Path
 
+from .core.models.world_road_graph import TEMPLATES
 from .core.utilities.config import CONFIG
 from .modules.driver.driver import Driver
 from .modules.driver.models.driving_safety_evaluation import DrivingSafetyEvaluation
@@ -32,6 +35,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "wait":
         return _wait(args)
+    if args.command == "export-map":
+        return _export_map(args)
     if args.command in ("drive", "video"):
         if args.output and len(args.scenarios) > 1 and args.output.suffix and not args.output.is_dir():
             parser.error("with several scenarios, --output must be a folder")
@@ -72,6 +77,14 @@ def _parser() -> argparse.ArgumentParser:
 
     wait = commands.add_parser("wait", help="wait until a CARLA server answers")
     _add_server_options(wait, CONFIG.carla.wait_timeout_s)
+
+    export = commands.add_parser("export-map", help="read a map's road graph from a running CARLA server, "
+                                                    "as a template that forecasts are made on")
+    export.add_argument("map", help='the map as CARLA names it, such as "Town05_Opt"; the server loads it')
+    export.add_argument("name", help='the template name, such as "town05"')
+    export.add_argument("-o", "--output", type=Path, default=TEMPLATES,
+                        help="folder for NAME.json.gz and NAME.signals.json (default: pyotter's templates)")
+    _add_server_options(export, CONFIG.carla.load_timeout_s)
     return parser
 
 
@@ -96,6 +109,21 @@ def _add_server_options(parser: argparse.ArgumentParser, timeout_s: float) -> No
     parser.add_argument("--host", default=CONFIG.carla.host)
     parser.add_argument("--port", type=int, default=CONFIG.carla.port)
     parser.add_argument("--timeout", type=float, default=timeout_s, help=f"seconds (default {timeout_s:g})")
+
+
+def _export_map(args: argparse.Namespace) -> int:
+    graph, cycles = Driver.export_map(args.map, host=args.host, port=args.port, timeout_s=args.timeout)
+    signal_lanes = list(cycles)
+    args.output.mkdir(parents=True, exist_ok=True)
+    graph.save(args.output / f"{args.name}.json.gz")
+    signals = {"map_name": graph.map_name, "map_hash": graph.map_hash, "signal_lanes": signal_lanes,
+               "signal_cycles": {lane: list(cycle) for lane, cycle in cycles.items()}}
+    (args.output / f"{args.name}.signals.json").write_bytes((json.dumps(signals, indent=1) + "\n").encode())
+    in_junctions = sum(1 for segment in graph.get_segments() if segment.in_junction)
+    print(f"{graph.map_name}: {len(graph.segments)} segments, {in_junctions} of them in {len(graph.junctions)} junctions, "
+          f"{len(graph.spawn_points)} spawn points, {len(signal_lanes)} lanes under traffic lights")
+    print(f"template: {args.output / args.name}.json.gz")
+    return 0
 
 
 def _beside(path: Path, suffix: str) -> Path:

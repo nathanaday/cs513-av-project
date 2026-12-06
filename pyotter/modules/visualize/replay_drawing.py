@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 
+from ...core.models.world_hazard_library import RED_LIGHT_RUNNER, TRAFFIC
 from ...core.models.world_road_graph import WorldRoadGraph
 from ..driver.driver import Driver
 from ..driver.models.driving_safety_evaluation import DrivingSafetyEvaluation
@@ -167,12 +168,15 @@ def log_car(rr, rec, run: DrivingScenarioTelemetry) -> None:
 
 
 def log_road_users(rr, rec, tracks: list[RoadUserTrack], delta_s: float) -> None:
-    """Move each other road user through the part of the run it was in, then take it away."""
+    """Move each other road user through the part of the run it was in, then take it away.
+
+    A walker is a box of the walker's size. A traffic car or a red-light
+    runner is a box of the size its track recorded.
+    """
     timeline = SETTINGS.timeline
-    half_size = SETTINGS.walker_half_size_m
     for index, track in enumerate(tracks):
         path = f"{WORLD}/road_users/{index}"
-        color = SETTINGS.rebuilt_walker_color if track.rebuilt else SETTINGS.walker_color
+        half_size, color = _road_user_look(track)
         label = f"{track.kind} (rebuilt)" if track.rebuilt else track.kind
         rec.log(path, rr.Boxes3D(half_sizes=[half_size], colors=rgba(color), fill_mode=rr.components.FillMode.Solid,
                                  labels=label, show_labels=False), static=True)
@@ -289,6 +293,16 @@ def blueprint(rrb, run: DrivingScenarioTelemetry, requirement_names: list[str]):
         rrb.BlueprintPanel(state="collapsed"),
         rrb.SelectionPanel(state="collapsed"),
     )
+
+
+def _road_user_look(track: RoadUserTrack) -> tuple[tuple[float, float, float], str]:
+    """The half size and the color of a road user's box."""
+    if track.kind in (TRAFFIC, RED_LIGHT_RUNNER):
+        length_m, width_m, height_m = SETTINGS.vehicle_half_size_m
+        half_size = (track.detail.get("half_length_m", length_m), track.detail.get("half_width_m", width_m), height_m)
+        return half_size, SETTINGS.runner_color if track.kind == RED_LIGHT_RUNNER else SETTINGS.traffic_color
+    color = SETTINGS.rebuilt_walker_color if track.rebuilt else SETTINGS.walker_color
+    return tuple(SETTINGS.walker_half_size_m), color
 
 
 def _log_series(rr, rec, path: str, times, values: list[float], name: str, color: str) -> None:
