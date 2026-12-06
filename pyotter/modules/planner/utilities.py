@@ -13,6 +13,7 @@ import math
 from dataclasses import dataclass
 
 from ...core.models.world_road_graph import RoadSegment, SegmentPosition, WorldRoadGraph
+from ...core.utilities.bends import bend_radii, bend_speed_mps, speed_change_loss_s
 from ...core.utilities.config import CONFIG
 from .models.planner_computed_waypoints import RouteStep
 from .models.planner_config import PlannerConfig
@@ -74,30 +75,63 @@ def check_limits_verified(graph: WorldRoadGraph) -> None:
 
 @dataclass(frozen=True)
 class TrafficTime:
-    """How the forecast traffic and the traffic lights lengthen the drive over one segment.
+    """How a segment's bends, the forecast traffic and the traffic lights lengthen the drive over it.
 
     Attributes:
         follow: The chance that the car is held behind a traffic car, from 0 to 1.
         traffic_speed_kmh: The speed the car is held to when it is.
         entry_delay_s: The wait before entering the segment: at a traffic
             light, the mean wait at the light and for the queue before it.
+        bends: The pieces of the segment that bend too tightly for its
+            limit, each as (start_m, end_m, the speed the bend allows in m/s).
+        bend_loss_s: The time lost by slowing from the segment's limit to
+            its tightest bend and speeding up again.
     """
 
     follow: float
     traffic_speed_kmh: float
     entry_delay_s: float
+    bends: tuple[tuple[float, float, float], ...] = ()
+    bend_loss_s: float = 0.0
 
     def time_s(self, start_m: float, end_m: float, speed_kmh: float) -> float:
         """The time to drive a stretch at a chosen speed.
 
-        Held behind traffic, the car drives at the traffic's speed where it
-        chose a higher one. The entry delay counts on a stretch that starts
-        at the start of the segment.
+        A bend that allows less than the chosen speed is driven at the
+        speed it allows. A stretch with a bend loses the bend loss whatever
+        speed is chosen, since the car is taken to arrive at the limit, so
+        a lower speed in the bend does not save it. Held behind traffic,
+        the car drives at the traffic's speed where it chose a higher one.
+        The entry delay counts on a stretch that starts at the start of
+        the segment.
         """
-        free_s = (end_m - start_m) / (speed_kmh / 3.6)
+        parts = self.driven(start_m, end_m, speed_kmh)
+        free_s = sum(length_m / speed_mps for length_m, speed_mps in parts)
+        if len(parts) > 1:
+            free_s += self.bend_loss_s
         held = self.follow * max(0.0, speed_kmh / self.traffic_speed_kmh - 1.0)
         delay_s = self.entry_delay_s if start_m <= OFFSET_TOLERANCE_M else 0.0
         return free_s * (1.0 + held) + delay_s
+
+    def driven(self, start_m: float, end_m: float, speed_kmh: float) -> list[tuple[float, float]]:
+        """A stretch as the parts the car drives at one speed each, as (meters, m/s).
+
+        The first part is what lies outside the bends, at the chosen speed.
+        Each bend in the stretch follows, at the chosen speed or the speed
+        the bend allows, whichever is lower.
+        """
+        speed_mps = speed_kmh / 3.6
+        bends = []
+        for bend_start_m, bend_end_m, bend_mps in self.bends:
+            inside_m = min(end_m, bend_end_m) - max(start_m, bend_start_m)
+            if inside_m > 0.0:
+                bends.append((inside_m, min(speed_mps, bend_mps)))
+        straight_m = end_m - start_m - sum(length_m for length_m, _ in bends)
+        # A stretch that is all bend has no straight part: a rounding remainder would make
+        # its time depend on the chosen speed.
+        if straight_m < OFFSET_TOLERANCE_M:
+            straight_m = 0.0
+        return [(straight_m, speed_mps)] + bends
 
 
 def traffic_times(graph: WorldRoadGraph, constants=None) -> dict[str, TrafficTime]:
@@ -106,8 +140,10 @@ def traffic_times(graph: WorldRoadGraph, constants=None) -> dict[str, TrafficTim
     On a road, the chance of being held is 1 - exp(-k / k_ref) for a forecast
     density k. A junction lane with a traffic light in force delays the car by
     the mean wait at a light, plus a wait per traffic car expected on the road
-    into it. With no traffic and no signals every segment has no effect, and
-    the time is the length over the speed.
+    into it. With no traffic and no signals a straight segment has no
+    effect, and the time is the length over the speed. A segment's bends
+    come from its centerline and `bends` in `config.yaml`, which the driver
+    slows by too.
 
     The mean wait is `signal_delay_s` where the forecast does not give the
     light's cycle. Where it does, the car meets the light at an unknown point
@@ -123,6 +159,7 @@ def traffic_times(graph: WorldRoadGraph, constants=None) -> dict[str, TrafficTim
     """
     settings = constants or CONFIG.planner.traffic
     low, high = CONFIG.world.traffic.speed_factor
+    changes = CONFIG.planner.speed_changes
     predecessors = graph.predecessors()
     times = {}
     for sid, segment in graph.segments.items():
@@ -130,8 +167,27 @@ def traffic_times(graph: WorldRoadGraph, constants=None) -> dict[str, TrafficTim
         delay_s = 0.0
         if graph.has_signal(sid):
             delay_s = _signal_wait_s(graph, sid, settings) + settings.queue_delay_s * _cars_on_approach(graph, predecessors, sid)
-        times[sid] = TrafficTime(follow, 0.5 * (low + high) * segment.speed_limit_kmh, delay_s)
+        bends = _bends(segment)
+        bend_loss_s = 0.0
+        if bends:
+            slowest_mps = min(bend_mps for _, _, bend_mps in bends)
+            bend_loss_s = speed_change_loss_s(segment.speed_limit_kmh / 3.6, slowest_mps, changes.slowing_mps2,
+                                              changes.speeding_up_mps2)
+        times[sid] = TrafficTime(follow, 0.5 * (low + high) * segment.speed_limit_kmh, delay_s, bends, bend_loss_s)
     return times
+
+
+def _bends(segment: RoadSegment) -> tuple[tuple[float, float, float], ...]:
+    """The pieces of a segment's centerline whose bend allows less than its limit."""
+    points = segment.centerline
+    radii = bend_radii([(point.x, point.y, point.distance_m) for point in points])
+    limit_mps = segment.speed_limit_kmh / 3.6
+    pieces = []
+    for index in range(len(points) - 1):
+        bend_mps = bend_speed_mps(min(radii[index], radii[index + 1]))
+        if bend_mps < limit_mps:
+            pieces.append((points[index].distance_m, points[index + 1].distance_m, bend_mps))
+    return tuple(pieces)
 
 
 def _signal_wait_s(graph: WorldRoadGraph, sid: str, settings) -> float:
@@ -165,14 +221,18 @@ def price_step(segment: RoadSegment, start_m: float, end_m: float, speed_kmh: fl
     """Price one stretch of a segment at one speed.
 
     The penalty accrues per second of driving at the hazard score times
-    (exposure baseline + (speed / reference speed) squared). Traffic and
-    traffic lights lengthen the time and leave the penalty as it is.
+    (exposure baseline + (speed / reference speed) squared), where the
+    speed in a bend is the bend's if that is lower than the chosen one.
+    Traffic and traffic lights lengthen the time and leave the penalty as
+    it is.
     """
-    duration_s = (end_m - start_m) / (speed_kmh / 3.6)
-    speed_ratio = speed_kmh / config.reference_speed_kmh
-    penalty_rate = hazard_score * (config.exposure_baseline + speed_ratio ** 2)
-    time_s = duration_s if traffic is None else traffic.time_s(start_m, end_m, speed_kmh)
-    return RouteStep(segment.id, start_m, end_m, speed_kmh, time_s, penalty_rate * duration_s, hazard_score)
+    parts = [(end_m - start_m, speed_kmh / 3.6)] if traffic is None else traffic.driven(start_m, end_m, speed_kmh)
+    penalty = 0.0
+    for length_m, speed_mps in parts:
+        speed_ratio = speed_mps * 3.6 / config.reference_speed_kmh
+        penalty += hazard_score * (config.exposure_baseline + speed_ratio ** 2) * length_m / speed_mps
+    time_s = (end_m - start_m) / (speed_kmh / 3.6) if traffic is None else traffic.time_s(start_m, end_m, speed_kmh)
+    return RouteStep(segment.id, start_m, end_m, speed_kmh, time_s, penalty, hazard_score)
 
 
 def cheapest_step(segment: RoadSegment, start_m: float, end_m: float, hazard_score: float, risk_scale: float,

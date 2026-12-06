@@ -214,9 +214,10 @@ class RedLightStop:
     """The driver's decision at one stop line, kept from tick to tick.
 
     While the light is red the line is an obstacle. On yellow it is an
-    obstacle only if the car can stop before it at its planned braking, and
-    that choice holds until the light changes, so the car neither brakes late
-    nor lets go of the brake halfway.
+    obstacle if the car can stop before it at its planned braking, or if it
+    cannot reach the line within the yellow time at its speed. That choice
+    holds until the light changes, so the car neither brakes late nor lets
+    go of the brake halfway.
     """
 
     def __init__(self, line: StopLine):
@@ -252,10 +253,42 @@ class RedLightStop:
         room_m = front_m - SETTINGS.stop_line_m
         if state is LightState.YELLOW:
             if self.stopping_on_yellow is None:
-                self.stopping_on_yellow = speed_mps ** 2 / (2.0 * deceleration_mps2) <= room_m
+                stops = speed_mps ** 2 / (2.0 * deceleration_mps2) <= room_m
+                clears = front_m <= speed_mps * SETTINGS.yellow_s
+                self.stopping_on_yellow = stops or not clears
             if not self.stopping_on_yellow:
                 return None, entered_on_red
         return room_m, entered_on_red
+
+
+def seconds_to_line(line: StopLine, state: LightState, progress_m: float, speed_mps: float,
+                    half_length_m: float) -> float | None:
+    """Seconds until the car's front reaches a stop line at its speed.
+
+    None if the car will not enter now: its light is red, it is past the line, or it is not moving.
+    """
+    front_m = line.along_m - progress_m - half_length_m
+    if front_m < 0.0 or state is LightState.RED or speed_mps < SETTINGS.moving_above_mps:
+        return None
+    return front_m / speed_mps
+
+
+def runner_due(start_s: float, trigger_s: float | None, give_up_s: float | None, now_s: float,
+               arrival_s: float | None) -> bool:
+    """Whether a red-light runner runs the next red of its light.
+
+    Args:
+        start_s: The runner's start time.
+        trigger_s: For a runner that waits for the car, how close in seconds the car must be to its junction.
+        give_up_s: How long after its start a waiting runner stops waiting.
+        now_s: The run's clock.
+        arrival_s: Seconds until the car enters the runner's junction, or None if it is not about to.
+    """
+    if now_s < start_s:
+        return False
+    if trigger_s is None or (give_up_s is not None and now_s >= start_s + give_up_s):
+        return True
+    return arrival_s is not None and arrival_s <= trigger_s
 
 
 class ItineraryProgress:

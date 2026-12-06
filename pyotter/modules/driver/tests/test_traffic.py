@@ -13,7 +13,7 @@ from pyotter.modules.driver.models.driving_scenario_telemetry import (
 from pyotter.modules.driver.tests.test_driver import telemetry
 from pyotter.modules.driver.traffic import (
     ItineraryProgress, LightState, RedLightStop, StopLine, Vehicle, crosses, crossing_room, following_room,
-    stop_lines, vehicle_ahead, vehicle_crossing,
+    runner_due, seconds_to_line, stop_lines, vehicle_ahead, vehicle_crossing,
 )
 from pyotter.modules.driver.traffic_actors import TrafficActors, TrafficLights
 from pyotter.modules.world import EventSpawn, TrafficCar, WorldHazardProbability
@@ -168,6 +168,32 @@ class RedLights(unittest.TestCase):
         self.assertIsNotNone(self.observe(LightState.YELLOW, 60.0)[0])   # 34.6 m of room, 10.7 m needed
         other = RedLightStop(StopLine(100.0, "r255.s0.l-1"))
         self.assertIsNone(other.observe(LightState.YELLOW, 90.0, 8.0, HALF_LENGTH_M, 3.0)[0])   # 4.6 m of room
+
+    def test_yellow_stops_a_car_that_can_neither_stop_gently_nor_reach_the_line_in_time(self):
+        # On a wet road at 50 km/h: 53.6 m needed at 1.8 m/s2, and 41.7 m covered in the yellow's 3 s.
+        speed_mps, front_m = 50 / 3.6, 47.0
+        stop = RedLightStop(StopLine(100.0, "r255.s0.l-1"))
+        room_m, _ = stop.observe(LightState.YELLOW, 100.0 - front_m - HALF_LENGTH_M, speed_mps, HALF_LENGTH_M, 1.8)
+        self.assertAlmostEqual(room_m, front_m - SETTINGS.stop_line_m)
+        near = RedLightStop(StopLine(100.0, "r255.s0.l-1"))
+        self.assertIsNone(near.observe(LightState.YELLOW, 100.0 - 40.0 - HALF_LENGTH_M, speed_mps, HALF_LENGTH_M, 1.8)[0])
+
+    def test_the_car_is_seconds_from_a_line_it_is_about_to_cross(self):
+        line = StopLine(100.0, "r255.s0.l-1")
+        self.assertAlmostEqual(seconds_to_line(line, LightState.GREEN, 60.0, 10.0, HALF_LENGTH_M), 3.76)
+        self.assertAlmostEqual(seconds_to_line(line, LightState.YELLOW, 60.0, 10.0, HALF_LENGTH_M), 3.76)
+        self.assertIsNone(seconds_to_line(line, LightState.RED, 60.0, 10.0, HALF_LENGTH_M))
+        self.assertIsNone(seconds_to_line(line, LightState.GREEN, 99.0, 10.0, HALF_LENGTH_M))   # front past the line
+        self.assertIsNone(seconds_to_line(line, LightState.GREEN, 60.0, 0.1, HALF_LENGTH_M))    # standing
+
+    def test_a_runner_is_due_from_its_start_or_when_the_car_it_waits_for_is_close(self):
+        self.assertFalse(runner_due(5.0, None, None, 4.9, None))
+        self.assertTrue(runner_due(5.0, None, None, 5.0, None))
+        self.assertFalse(runner_due(5.0, 3.0, 20.0, 6.0, None))
+        self.assertFalse(runner_due(5.0, 3.0, 20.0, 6.0, 3.1))
+        self.assertTrue(runner_due(5.0, 3.0, 20.0, 6.0, 3.0))
+        self.assertFalse(runner_due(5.0, 3.0, 20.0, 4.0, 1.0))    # before its start
+        self.assertTrue(runner_due(5.0, 3.0, 20.0, 25.0, None))   # gave up waiting
 
     def test_the_choice_on_yellow_holds_until_the_light_changes(self):
         self.assertIsNone(self.observe(LightState.YELLOW, 90.0, speed_mps=8.0)[0])
@@ -366,11 +392,11 @@ class Actors(unittest.TestCase):
         return TrafficActors(_FakeCarla, world, world, self.graph, spawns or self.spawns, self.record, lights,
                              lambda line: None)
 
-    def runner_event(self, start_s=2.0):
+    def runner_event(self, start_s=2.0, trigger_s=None, give_up_s=None):
         lane = "r255.s0.l-1"
         car = TrafficCar(SegmentPosition("r18.s0.l-1", 2.0), "vehicle.audi.tt", 0.95,
                          ("r18.s0.l-1", "r19.s0.l-1", lane, self.graph.get_segment(lane).successors[0]))
-        return EventSpawn("red_light_runner", SegmentPosition(lane, 0.0), start_s, None, car)
+        return EventSpawn("red_light_runner", SegmentPosition(lane, 0.0), start_s, None, car, trigger_s, give_up_s)
 
     def with_runner(self, **changes):
         from dataclasses import replace
@@ -403,7 +429,7 @@ class Actors(unittest.TestCase):
         for car in traffic.cars:
             self.assertTrue(car.actor.autopilot)
             self.assertEqual(manager.ignored[car.actor.id], 0.0)
-            self.assertAlmostEqual(manager.speeds[car.actor.id], car.car.speed_factor * 30.0)
+            self.assertAlmostEqual(manager.speeds[car.actor.id], car.car.speed_factor * 50.0)
             self.assertEqual(len(manager.paths[car.actor.id]), 1)
             self.assertTrue(1 <= len(manager.paths[car.actor.id][0]) <= SETTINGS.path_points_ahead)
         self.assertEqual(len(self.record.road_users), len(traffic.cars))
@@ -443,7 +469,7 @@ class Actors(unittest.TestCase):
         traffic.update(3.05, self.far, 60.0, lambda x, y, z: True)
         self.assertEqual(self.world.manager.ignored[runner.actor.id], 100.0)
         self.assertTrue(runner.actor.autopilot)
-        self.assertAlmostEqual(math.hypot(runner.actor.velocity.x, runner.actor.velocity.y), 0.95 * 30.0 / 3.6)
+        self.assertAlmostEqual(math.hypot(runner.actor.velocity.x, runner.actor.velocity.y), 0.95 * 50.0 / 3.6)
         started = self.record.events_of(TelemetryEventKind.HAZARD_STARTED)
         self.assertEqual([event.detail["hazard_id"] for event in started], ["red_light_runner"])
         self.assertEqual(self.record.road_users[0].kind, "red_light_runner")
@@ -454,6 +480,25 @@ class Actors(unittest.TestCase):
             traffic.update(4.0, self.far, 60.0, lambda x, y, z: True)
         self.assertEqual(self.world.manager.ignored[runner.actor.id], 0.0)
         self.assertEqual(len(self.record.events_of(TelemetryEventKind.HAZARD_ENDED)), 1)
+
+    def test_a_waiting_runner_is_born_when_the_car_is_about_to_enter_its_junction(self):
+        traffic = self.actors(self.with_runner(trigger_s=3.0, give_up_s=20.0))
+        update = lambda now_s, arrivals: traffic.update(now_s, self.far, 60.0, lambda x, y, z: True, arrivals)
+        update(3.0, {})                 # due and on red, but the car is nowhere near
+        update(4.0, {189: 5.0})         # the car is 5 s from the junction
+        update(5.0, {23: 1.0})          # the car is about to enter another junction
+        self.assertEqual(traffic.cars, [])
+        update(6.0, {189: 2.9})
+        self.assertEqual(len(traffic.cars), 1)
+        started = self.record.events_of(TelemetryEventKind.HAZARD_STARTED)
+        self.assertEqual(started[0].detail["trigger_s"], 3.0)
+
+    def test_a_waiting_runner_gives_up_and_runs_the_next_red(self):
+        traffic = self.actors(self.with_runner(trigger_s=3.0, give_up_s=20.0))
+        traffic.update(21.9, self.far, 60.0, lambda x, y, z: True)
+        self.assertEqual(traffic.cars, [])
+        traffic.update(22.0, self.far, 60.0, lambda x, y, z: True)
+        self.assertEqual(len(traffic.cars), 1)
 
     def test_a_car_the_simulator_destroyed_is_forgotten_and_logged(self):
         traffic = self.actors()

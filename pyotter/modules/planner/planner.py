@@ -6,8 +6,12 @@ hazards rolled for a run.
 
 from __future__ import annotations
 
+import math
+from dataclasses import replace
+
 from ...core.models.world_hazard_library import LOW_VISIBILITY
 from ...core.models.world_road_graph import SegmentPosition, WorldRoadGraph
+from ...core.utilities.bends import speed_change_loss_s
 from ...core.utilities.config import CONFIG
 from ...core.utilities.sun import expected_visibility_loss
 from .models.planner_computed_waypoints import PlannerComputedWaypoints, RouteStep
@@ -82,7 +86,10 @@ class Planner:
         time on a road, by the chance that the car is held to the traffic's
         speed, and a traffic light in force adds its mean wait and a wait for
         the queue before it. See `planner.traffic` in `config.yaml`. Traffic
-        costs time only: it does not change the predicted penalty.
+        costs time only: it does not change the predicted penalty. A bend
+        that the car cannot take at the chosen speed lengthens the time
+        too, and the first and last steps count speeding up from rest and
+        stopping. See `planner.speed_changes`.
 
         Args:
             origin: Where the route starts.
@@ -119,6 +126,7 @@ class Planner:
         if mode is RouteMode.CAUTIOUS:
             # Capping the speed after the search keeps the cautious route on the naive route.
             steps = [_capped(step, graph, config, traffic[step.segment_id]) for step in steps]
+        steps = _from_rest_to_rest(steps)
         return PlannerComputedWaypoints(
             graph_id=graph.graph_id,
             forecast_hash=graph.forecast_hash(),
@@ -137,6 +145,20 @@ def _route_mode(mode: RouteMode | str) -> RouteMode:
     except ValueError:
         known = ", ".join(known_mode.value for known_mode in RouteMode)
         raise PlanningError(f"unknown mode: {mode}; use one of {known}") from None
+
+
+def _from_rest_to_rest(steps: list[RouteStep]) -> list[RouteStep]:
+    """The same steps, with the time the car loses speeding up from rest on the first and stopping on the last."""
+    if not steps:
+        return steps
+    changes = CONFIG.planner.speed_changes
+    first, last = steps[0], steps[-1]
+    start_s = speed_change_loss_s(first.target_speed_kmh / 3.6, 0.0, math.inf, changes.speeding_up_mps2)
+    stop_s = speed_change_loss_s(last.target_speed_kmh / 3.6, 0.0, changes.slowing_mps2, math.inf)
+    steps = list(steps)
+    steps[0] = replace(first, estimated_time_s=first.estimated_time_s + start_s)
+    steps[-1] = replace(steps[-1], estimated_time_s=steps[-1].estimated_time_s + stop_s)
+    return steps
 
 
 def _capped(step: RouteStep, graph: WorldRoadGraph, config: PlannerConfig, traffic: TrafficTime) -> RouteStep:

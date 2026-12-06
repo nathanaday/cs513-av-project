@@ -43,7 +43,9 @@ world:
   pedestrians:
     ahead_on_road: 0.3          # chance a pedestrian waits for the car, outside junctions
     ahead_in_junction: 0.1      # same, but in junctions (crosswalks)
-    ahead_m: [8.0, 25.0]        # steps out when the car is this close, picked in this range
+    # Steps out when the car is this close, picked in this range: the distance a car at
+    # the segment's limit covers in this many seconds.
+    ahead_s: [1.0, 3.0]
     give_up_s: 20.0             # crosses anyway after waiting this long
 
   # Traffic cars, which CARLA's Traffic Manager drives.
@@ -58,6 +60,13 @@ world:
   red_light_runners:
     upstream_m: 40.0            # a runner is born this far before the junction lane it enters
     speed_factor: [0.9, 1.0]
+    # A runner that waits for the car runs its light when the car is this many seconds from
+    # the junction, picked in this range. A runner covers its 40 m in about 3 s, so the two
+    # reach the junction within a second of each other.
+    ahead_s: [2.0, 4.0]
+    # Runs the next red anyway after waiting this long. With 20 s, a car that stood at the
+    # red of a junction found almost no runner still waiting when its light turned green.
+    give_up_s: 60.0
 
   # Named forecasts for the scenario set, from least risk to most.
   forecasts:
@@ -137,6 +146,14 @@ world:
         wet_road: {probability: 1.0, severity: high, variability: 0.05}
         low_visibility: {probability: 1.0, severity: high, variability: 0.1}
 
+# How the car takes a bend. The driver holds its speed to it along its route, and the
+# planner plans its times with it.
+bends:
+  # The lateral acceleration the car takes a bend at, on a dry road. 3.0 is the upper end
+  # of what road-design guides call comfortable in a low-speed urban turn.
+  lateral_mps2: 3.0
+  window_m: 6.0                 # a bend's radius is read from the line this far behind and ahead of a point
+
 # Defaults of the driving safety requirements.
 safety:
   min_gap_m: 2.0
@@ -165,13 +182,23 @@ planner:
   # use-pyotter/calibrate_traffic.py from 22 drives of one Town10 route at 0 to 30 cars per km.
   # The fit matches the mean added time at each density within 5 s; one drive differs from
   # it by 21 s (root mean square), about half the 45 s of a light cycle. Those drives met the
-  # lights in one fixed phase, so signal_delay_s is the wait of that phase. stop_loss_s was fit
-  # on December 6, 2026 by use-pyotter/calibrate_lights.py from 48 drives on four maps, each
-  # junction in a phase of its own; the plan matches each map's mean added time within 13 s.
+  # lights in one fixed phase, so signal_delay_s is the wait of that phase. Those drives were
+  # at a limit of 30 km/h, and k_ref, signal_delay_s and queue_delay_s have not been fit again
+  # at 50 km/h. stop_loss_s was fit on December 6, 2026 at 50 km/h by
+  # use-pyotter/calibrate_lights.py from 8 drives on two maps, each junction in a phase of its
+  # own: the plan matches each map's mean added time within 3 s, and one drive differs from
+  # its map's mean by 15 to 35 s. A stop costs little beyond the wait because most lights of
+  # those roads are at turns, where the bend already slows the car.
+  # The rates the planner counts on where the car slows for a bend and speeds up after it.
+  # The driver slows at its planned braking times `driver.runner.traffic.braking_share`,
+  # and speeds up at 1.5 m/s2 on average: the mean of two drives with nothing on the road.
+  speed_changes:
+    slowing_mps2: 1.8
+    speeding_up_mps2: 1.5
   traffic:
     k_ref: 10.5                 # cars per km at which the car is held behind traffic 63% of the time
     signal_delay_s: 9.1         # mean wait at a traffic light whose cycle the forecast does not give
-    stop_loss_s: 3.0            # time a stop at a light costs beyond the wait, where the forecast gives the cycle
+    stop_loss_s: 1.0            # time a stop at a light costs beyond the wait, where the forecast gives the cycle
     queue_delay_s: 5.0          # added wait per traffic car expected on the road into the light
 
 driver:
@@ -181,9 +208,10 @@ driver:
   map_export:
     resolution_m: 2.0           # spacing of the points along a lane
     end_tolerance_m: 0.02       # how closely the end of a lane section is found
-    # Every segment's limit. A new vehicle's limit is 30 km/h on every CARLA town, and a
-    # map's speed signs change it by the route driven, which a limit per segment cannot hold.
-    speed_limit_kmh: 30.0
+    # Every segment's limit: the usual limit of a city street. A map's speed signs change
+    # the limit by the route driven, which a limit per segment cannot hold, so they are
+    # not used. The driver slows for bends by itself (`bends`).
+    speed_limit_kmh: 50.0
     same_start_m: 0.05          # starts of one lane id further apart than this are two stretches
     same_point_m: 1.0e-7        # points closer than this are one point
     successor_step_m: 0.5       # how far past a lane's end to look for the lanes that follow
@@ -194,10 +222,11 @@ driver:
     comfortable_deceleration_mps2: 3.0   # at most safety.comfort_deceleration_mps2
     wet_braking_loss: 0.5
     # The car's deceleration at full brake on a dry road, at least
-    # safety.comfort_deceleration_mps2. use-pyotter/measure_braking.py measured 7.58 m/s2
-    # over the stopping distance from 30 km/h on December 4, 2026 (CARLA 0.9.16, Tesla
-    # Model 3), and 4.57 m/s2 at the fully wet grip of 0.4.
-    max_braking_mps2: 7.5
+    # safety.comfort_deceleration_mps2. use-pyotter/measure_braking.py measured 7.03 m/s2
+    # over the stopping distance from 50 km/h on December 6, 2026 (CARLA 0.9.16, Tesla
+    # Model 3), and 5.74 m/s2 at the fully wet grip of 0.4. From 30 km/h it measured 7.58
+    # and 4.57 m/s2.
+    max_braking_mps2: 7.0
     # How far ahead in time the driver predicts where a pedestrian it sees will walk.
     # 0 turns it off: the driver then reacts only to pedestrians already in its path.
     anticipation_s: 3.0
@@ -220,6 +249,9 @@ driver:
     # driver's clear-weather sight) instead of the 1000 m placeholder.
     gap_cap_m: 60.0
   controller:
+    # The car speeds up at most this hard, or at the safety's acceleration limit if that is
+    # lower. Asked for the limit of 3 m/s2, the car gave 3.2 m/s2 near 35 km/h.
+    speeding_up_mps2: 2.0
     speed_gain: 1.2
     speed_memory_gain: 0.4
     speed_memory_limit: 3.0
@@ -271,11 +303,14 @@ driver:
       # 1e-8 m/s apart from run to run, and the car's path differed by up to 0.3 m between
       # two runs of one scenario; with it, two runs matched exactly. A reload took 6 s.
       reload_world: true
-      # Behind a vehicle or before a red light, the car plans its speed with this share of
-      # its planned braking. At the full planned braking the speed control ran late behind a
-      # traffic car that slowed, and the stop that followed was harder than the comfort
-      # threshold. At 30 km/h this share keeps the car about 2.4 s behind the car ahead.
+      # Behind a vehicle, and before a red light, a bend or its destination, the car plans its
+      # speed with this share of its planned braking. At the full planned braking the speed
+      # control ran late behind a traffic car that slowed, and the stop that followed was
+      # harder than the comfort threshold.
       braking_share: 0.6
+      # The yellow time the driver counts on. On yellow the car goes on only if it reaches
+      # the line within this time at its speed. Every light of the four towns shows 3 s.
+      yellow_s: 3.0
       # The car's path for vehicles is its own half width plus this, each side: narrower
       # than a lane, so a vehicle in the next lane is not in the path.
       path_margin_m: 0.3

@@ -20,7 +20,7 @@ from ..world.models.world_hazard_spawns import EventSpawn, TrafficCar, WorldHaza
 from .models.driving_scenario_telemetry import DrivingScenarioTelemetry, TelemetryEventKind
 from .models.road_user_track import RoadUserTrack
 from .road_users import worth_sighting
-from .traffic import ItineraryProgress, LightState, Vehicle
+from .traffic import ItineraryProgress, LightState, Vehicle, runner_due
 
 SETTINGS = CONFIG.driver.runner.traffic
 RUNNER = CONFIG.driver.runner
@@ -153,7 +153,7 @@ class TrafficActors:
             self._hand_over(car, ignore_lights=False)
 
     def update(self, now_s: float, eye: tuple[float, float, float], reach_m: float,
-               in_sight: Callable[[float, float, float], bool]) -> None:
+               in_sight: Callable[[float, float, float], bool], arrivals: dict[int, float] | None = None) -> None:
         """Bear the runners that are due, keep each car on its itinerary, and record where the cars are.
 
         Args:
@@ -161,9 +161,14 @@ class TrafficActors:
             eye: The car as (x, y, yaw_deg).
             reach_m: How far the driver sees.
             in_sight: Whether nothing blocks the driver's sight of a point (x, y, z).
+            arrivals: Seconds until the car enters each junction it is about to enter, by junction id.
+                A runner that waits for the car is born by it.
         """
+        arrivals = arrivals or {}
         for event in list(self.pending):
-            if event.start_s <= now_s and self.lights.state(event.position.segment_id) is LightState.RED:
+            junction_id = self.graph.get_segment(event.position.segment_id).junction_id
+            due = runner_due(event.start_s, event.trigger_s, event.give_up_s, now_s, arrivals.get(junction_id))
+            if due and self.lights.state(event.position.segment_id) is LightState.RED:
                 self.pending.remove(event)
                 self._bear(event, now_s, eye, reach_m, in_sight)
         resend = self.tick % self.resend_ticks == 0
@@ -216,6 +221,8 @@ class TrafficActors:
         """
         car = event.vehicle
         detail = dict(_detail(RED_LIGHT_RUNNER, event.position, car), start_s=round(event.start_s, 2))
+        if event.trigger_s is not None:
+            detail["trigger_s"] = round(event.trigger_s, 2)
         place = self._place(car.position)
         x, y, z = place.location.x, place.location.y, place.location.z
         crowded = math.hypot(x - eye[0], y - eye[1]) < SETTINGS.runner_clearance_m

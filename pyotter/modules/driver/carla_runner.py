@@ -50,7 +50,7 @@ from .models.road_user_track import RoadUserTrack
 from .road_users import (
     RayHit, SightRay, WalkerPath, car_triggers, parked_footprint, sight_blocked, walker_path, worth_sighting,
 )
-from .traffic import RedLightStop, stop_lines, vehicle_ahead, vehicle_crossing
+from .traffic import RedLightStop, seconds_to_line, stop_lines, vehicle_ahead, vehicle_crossing
 from .traffic_actors import TrafficActors, TrafficLights
 
 SERVER = CONFIG.carla
@@ -571,6 +571,10 @@ class _ScenarioRun:
         self.last_speed_mps = 0.0
         self.next_report_s = 0.0
         self.deceleration_mps2 = self.scenario.driver.planned_deceleration(self.wet)
+        # A wet road lowers the speed in a bend in the proportion it lowers the planned braking.
+        grip_share = self.deceleration_mps2 / self.scenario.driver.comfortable_deceleration_mps2
+        self.follower.slow_ahead(self.deceleration_mps2 * SETTINGS.traffic.braking_share,
+                                 CONFIG.bends.lateral_mps2 * grip_share)
         route = self.scenario.route
         self.log(f"driving {self.follower.length_m:.0f} m, {route.mode} route, seed {self.scenario.spawns.seed}, "
                  f"wet road {self.wet:.2f}, low visibility {self.fog:.2f}, {len(self.walkers.pending)} events rolled, "
@@ -611,8 +615,8 @@ class _ScenarioRun:
         car = self._car_state()
         self.walkers.update(now_s, car)
         self.progress_m = self.follower.locate(car.x, car.y, self.progress_m)
-        target_mps, limit_mps, _ = self.follower.plan_at(self.progress_m)
-        planned_mps = target_mps
+        planned_mps, limit_mps, _ = self.follower.plan_at(self.progress_m)
+        target_mps = self.follower.speed_at(self.progress_m)
         remaining_m = self.follower.length_m - self.progress_m
 
         others = self.walkers.circles()
@@ -638,14 +642,15 @@ class _ScenarioRun:
         coming = anticipated(seen, driver.anticipation_s, SETTINGS.anticipation_step_s)
         nearest_m = self.follower.gap_ahead(self.progress_m, coming, reach_m)
 
-        # Stop for the destination, or short of a road user in the path or about to enter it, whichever is nearer.
-        room_m = remaining_m
+        # Stop short of a road user in the path or about to enter it.
+        room_m = None
         blocked_m = None
         if nearest_m is not None:
             blocked_m = nearest_m - self.half_length - driver.safety.min_gap_m - SETTINGS.stop_margin_m
-            room_m = min(room_m, blocked_m)
+            room_m = blocked_m
         # A vehicle ahead counts where it would stop if it braked now, and one about to cross where
-        # it crosses. Traffic and red lights are planned for with gentler braking than a pedestrian.
+        # it crosses. Traffic, red lights and the destination are planned for with gentler braking
+        # than a pedestrian.
         traffic_m = None
         if obstacle_m is not None:
             traffic_m = obstacle_m - self.half_length - driver.safety.min_gap_m - SETTINGS.stop_margin_m
@@ -667,7 +672,8 @@ class _ScenarioRun:
                             SETTINGS.walker_lookahead_s, driver.safety.min_gap_m):
             room_m, blocked_m = 0.0, 0.0
         wanted_mps = allowed_speed(target_mps, room_m, self.deceleration_mps2)
-        wanted_mps = allowed_speed(wanted_mps, traffic_m, self.deceleration_mps2 * SETTINGS.traffic.braking_share)
+        gentle_m = remaining_m if traffic_m is None else min(traffic_m, remaining_m)
+        wanted_mps = allowed_speed(wanted_mps, gentle_m, self.deceleration_mps2 * SETTINGS.traffic.braking_share)
         measured_mps2 = None
         if len(self.telemetry):
             measured_mps2 = (car.speed_mps - self.last_speed_mps) / self.scenario.delta_s
@@ -722,7 +728,15 @@ class _ScenarioRun:
             return None, None
         driver = self.scenario.driver
         eye = (car.x, car.y, car.yaw_deg)
-        self.traffic.update(now_s, eye, reach_m, lambda x, y, z: not self._sight_blocked(car, x, y, z, 0.0))
+        arrivals: dict[int, float] = {}
+        for stop in self.stops:
+            arrival_s = seconds_to_line(stop.line, self.lights.state(stop.line.segment_id), self.progress_m,
+                                        car.speed_mps, self.half_length)
+            if arrival_s is not None:
+                junction_id = self.scenario.graph.get_segment(stop.line.segment_id).junction_id
+                arrivals[junction_id] = min(arrival_s, arrivals.get(junction_id, math.inf))
+        self.traffic.update(now_s, eye, reach_m, lambda x, y, z: not self._sight_blocked(car, x, y, z, 0.0),
+                            arrivals)
         window = self.follower.window(self.progress_m, reach_m)
         braking_mps2 = self.speed_control.braking_limit_mps2()
         gap_m = None

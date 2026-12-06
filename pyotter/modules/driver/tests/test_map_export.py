@@ -110,7 +110,7 @@ class Export(unittest.TestCase):
         self.assertAlmostEqual(first.length_m, 9.0)
         self.assertEqual([point.distance_m for point in first.centerline], [0.0, 2.0, 4.0, 6.0, 8.0, 9.0])
         self.assertEqual(first.successors, ("r2.s0.l-1",))
-        self.assertEqual((first.speed_limit_kmh, first.speed_limit_verified), (30.0, True))
+        self.assertEqual((first.speed_limit_kmh, first.speed_limit_verified), (50.0, True))
         self.assertEqual(graph.get_segment("r2.s0.l-1").junction_id, 40)
         self.assertEqual((graph.junctions[40].x, graph.junctions[40].extent_y), (5.0, 8.0))
         self.assertEqual((graph.map_name, graph.provenance), ("Small", "a test"))

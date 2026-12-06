@@ -86,8 +86,21 @@ class Control(unittest.TestCase):
     def test_follower_measures_the_route_and_reads_the_plan_along_it(self):
         self.assertAlmostEqual(self.follower.length_m, self.route.distance_m, delta=0.5)
         first, last = self.route.steps[0], self.route.steps[-1]
-        self.assertEqual(self.follower.plan_at(0.0), (first.target_speed_kmh / 3.6, 30 / 3.6, first.segment_id))
+        self.assertEqual(self.follower.plan_at(0.0), (first.target_speed_kmh / 3.6, 50 / 3.6, first.segment_id))
         self.assertEqual(self.follower.plan_at(self.follower.length_m)[2], last.segment_id)
+
+    def test_until_it_slows_ahead_the_follower_drives_the_planned_speed(self):
+        self.assertEqual(self.follower.speed_at(10.0), self.follower.plan_at(10.0)[0])
+
+    def test_slowing_ahead_holds_each_bend_to_its_speed_and_brakes_before_it(self):
+        self.follower.slow_ahead(slowing_mps2=1.8, lateral_mps2=3.0)
+        speeds = [self.follower.speed_at(float(along)) for along in range(int(self.follower.length_m))]
+        for along, speed in enumerate(speeds):
+            self.assertLessEqual(speed, self.follower.plan_at(float(along))[0] + 1e-9)
+        self.assertLess(min(speeds), 40.0 / 3.6)            # the route has a bend
+        self.assertAlmostEqual(max(speeds), 50.0 / 3.6)     # and has a straight
+        for before, after in zip(speeds, speeds[1:]):
+            self.assertLessEqual(before ** 2 - after ** 2, 2.0 * 1.8 * 1.0 + 1e-6)
 
     def test_locate_follows_the_car_and_never_goes_back(self):
         x, y = self.follower.point_at(50.0)
@@ -159,7 +172,9 @@ class Control(unittest.TestCase):
 
     def test_speed_control_stays_inside_the_safety_limits(self):
         throttle, brake = SpeedControl(DriverModel(max_braking_mps2=8.0)).command(0.0, 8.0, 0.05)
-        self.assertAlmostEqual(throttle, 3.0 / 9.0)   # asks for the acceleration limit, not full throttle
+        self.assertAlmostEqual(throttle, 2.0 / 9.0)   # speeds up under the acceleration limit, not at full throttle
+        gentle = DriverModel(safety=DrivingSafetyReq(max_acceleration_mps2=1.5), max_braking_mps2=8.0)
+        self.assertAlmostEqual(SpeedControl(gentle).command(0.0, 8.0, 0.05)[0], 1.5 / 9.0)
         self.assertEqual(brake, 0.0)
         throttle, brake = SpeedControl(DriverModel(max_braking_mps2=8.0)).command(8.0, 0.0, 0.05)
         self.assertEqual(throttle, 0.0)

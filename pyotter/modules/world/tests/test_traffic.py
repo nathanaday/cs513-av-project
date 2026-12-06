@@ -263,6 +263,35 @@ class RedLightRunnerRoll(unittest.TestCase):
     def test_runners_survive_a_save(self):
         self.assertEqual(WorldHazardSpawns.from_dict(json.loads(json.dumps(self.spawns.to_dict()))), self.spawns)
 
+    def test_no_runner_waits_for_the_car_unless_the_forecast_says_so(self):
+        self.assertTrue(all(event.trigger_s is None and event.give_up_s is None for event in self.runners))
+        saved = json.dumps(self.spawns.to_dict())
+        self.assertNotIn("trigger_s", saved)
+        self.assertNotIn("give_up_s", saved)
+        self.assertNotIn("runners_ahead", commute().to_dict())
+
+    def test_a_share_of_runners_waits_for_the_car_and_nothing_else_changes(self):
+        recipe = commute(red_light_runs_per_junction_s=0.02, runners_ahead=0.5)
+        self.assertEqual(WorldHazardProbability.from_dict(json.loads(json.dumps(recipe.to_dict()))), recipe)
+        graph = forecast(recipe)
+        self.assertNotEqual(graph.forecast_hash(), self.graph.forecast_hash())
+        staged = World.roll_hazards(graph, self.hazards, 11, duration_s=200.0)
+        runners = staged.events_of("red_light_runner")
+        plain = lambda event: (event.position, event.start_s, event.vehicle)
+        self.assertEqual([plain(event) for event in runners], [plain(event) for event in self.runners])
+        waiting = [event for event in runners if event.trigger_s is not None]
+        self.assertAlmostEqual(len(waiting) / len(runners), 0.5, delta=0.2)
+        near_s, far_s = CONFIG.world.red_light_runners.ahead_s
+        for event in waiting:
+            self.assertTrue(near_s <= event.trigger_s <= far_s)
+            self.assertEqual(event.give_up_s, CONFIG.world.red_light_runners.give_up_s)
+            self.assertIsNone(event.motion)
+        self.assertEqual(WorldHazardSpawns.from_dict(json.loads(json.dumps(staged.to_dict()))), staged)
+
+    def test_the_share_of_waiting_runners_is_a_chance(self):
+        with self.assertRaises(RoadGraphError):
+            commute(runners_ahead=1.5)
+
 
 class SignalLead(unittest.TestCase):
     def setUp(self):

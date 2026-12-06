@@ -60,6 +60,8 @@ class WorldHazardProbability:
             light-controlled lanes share it evenly.
         runner_hotspots: (junction id, factor) pairs for junctions with more
             red-light runners.
+        runners_ahead: The chance that a red-light runner waits for the car:
+            it runs its light when the car is about to enter the junction.
     """
 
     name: str
@@ -78,13 +80,14 @@ class WorldHazardProbability:
     runner_hotspots: tuple[tuple[int, float], ...] = ()
     road_hotspots: tuple[tuple[int, float], ...] = ()
     signal_lead_s: float = 0.0
+    runners_ahead: float = 0.0
 
     def __post_init__(self) -> None:
         factors = [self.pedestrians_per_km_s, self.junction_factor]
         factors += [factor for _, factor in self.hotspots + self.road_hotspots]
         if any(not math.isfinite(value) or value < 0.0 for value in factors):
             raise RoadGraphError(f"{self.name}: pedestrian rates and factors must be 0 or more")
-        if not all(0.0 <= value <= 1.0 for value in (self.ahead_on_road, self.ahead_in_junction)):
+        if not all(0.0 <= value <= 1.0 for value in (self.ahead_on_road, self.ahead_in_junction, self.runners_ahead)):
             raise RoadGraphError(f"{self.name}: ahead probabilities must be between 0 and 1")
         rates = [self.traffic_per_km, self.red_light_runs_per_junction_s]
         rates += [factor for _, factor in self.traffic_hotspots + self.runner_hotspots]
@@ -170,17 +173,18 @@ class WorldHazardProbability:
                 segment.assign_hazard_probability([(PEDESTRIAN, probability, self.ahead_probability(segment))])
             runner = self.runner_probability(graph, segment)
             if runner > 0.0:
-                segment.assign_hazard_probability([(RED_LIGHT_RUNNER, runner)])
+                segment.assign_hazard_probability([(RED_LIGHT_RUNNER, runner, self.runners_ahead)])
         for forecast in self.conditions:
             graph.set_condition(forecast.hazard_id, probability=forecast.probability,
                                 severity=forecast.severity, variability=forecast.variability)
         graph.set_time_of_day(self.time_of_day_h)
 
     def to_dict(self) -> dict:
-        """The recipe as plain data. The traffic, signal and road hotspot fields are left out while unset."""
+        """The recipe as plain data. The traffic, signal, runner and road hotspot fields are left out while unset."""
         data = asdict(self)
         for key in ("signals", "traffic_per_km", "traffic_hotspots", "traffic_variability",
-                    "red_light_runs_per_junction_s", "runner_hotspots", "road_hotspots", "signal_lead_s"):
+                    "red_light_runs_per_junction_s", "runner_hotspots", "road_hotspots", "signal_lead_s",
+                    "runners_ahead"):
             if not data[key]:
                 del data[key]
         return data
@@ -275,6 +279,7 @@ class WorldHazardProbability:
             runner_hotspots=_factors(runner_hotspots),
             road_hotspots=_factors(settings.get("road_hotspots")),
             signal_lead_s=float(settings.get("signal_lead_s", 0.0)),
+            runners_ahead=float(settings.get("runners_ahead", 0.0)),
         )
 
 

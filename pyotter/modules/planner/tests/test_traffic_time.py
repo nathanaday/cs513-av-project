@@ -35,6 +35,12 @@ def tiny():
 A, B = SegmentPosition(START, 0.0), SegmentPosition(FINISH, 10.0)
 
 
+def rest_s(speed_kmh):
+    """The time a route loses speeding up from rest to a speed and stopping from it."""
+    changes = CONFIG.planner.speed_changes
+    return speed_kmh / 3.6 / 2.0 * (1.0 / changes.speeding_up_mps2 + 1.0 / changes.slowing_mps2)
+
+
 class TrafficTimeModel(unittest.TestCase):
     def setUp(self):
         patcher = patch.dict(CONFIG.planner.traffic._values, CONSTANTS)
@@ -54,7 +60,26 @@ class TrafficTimeModel(unittest.TestCase):
             self.assertEqual(traffic.time_s(0.0, 77.0, 23.0), 77.0 / (23.0 / 3.6))
         route = Planner.route(A, B, self.graph, mode="naive")
         self.assertEqual(route.segment_ids, [START, LIGHT, SHORTCUT, FINISH])
-        self.assertAlmostEqual(route.estimated_time_s, 230.0 / (30.0 / 3.6))
+        self.assertAlmostEqual(route.estimated_time_s, 230.0 / (30.0 / 3.6) + rest_s(30.0))
+
+    def test_a_bend_is_driven_at_its_speed_and_costs_the_slowing_whatever_speed_is_chosen(self):
+        bend = TrafficTime(follow=0.0, traffic_speed_kmh=40.0, entry_delay_s=0.0, bends=((20.0, 40.0, 5.0),),
+                           bend_loss_s=2.0)
+        self.assertAlmostEqual(bend.time_s(0.0, 100.0, 36.0), 80.0 / 10.0 + 20.0 / 5.0 + 2.0)
+        self.assertAlmostEqual(bend.time_s(0.0, 100.0, 9.0), 100.0 / 2.5 + 2.0)     # slower than the bend allows
+        self.assertAlmostEqual(bend.time_s(0.0, 30.0, 36.0), 20.0 / 10.0 + 10.0 / 5.0 + 2.0)
+        self.assertAlmostEqual(bend.time_s(50.0, 100.0, 36.0), 5.0)                 # past the bend
+
+    def test_a_town_turn_has_a_bend_and_a_straight_lane_has_none(self):
+        town = WorldRoadGraph.from_template("town10")
+        times = traffic_times(town)
+        turns = [sid for sid, segment in town.segments.items() if segment.in_junction and times[sid].bends]
+        self.assertGreater(len(turns), 10)
+        turn = times[turns[0]]
+        self.assertGreater(turn.bend_loss_s, 0.0)
+        self.assertTrue(all(bend_mps < 50.0 / 3.6 for _, _, bend_mps in turn.bends))
+        straight = times["r20.s0.l-1"]
+        self.assertEqual((straight.bends, straight.bend_loss_s), ((), 0.0))
 
     def test_density_holds_the_car_on_roads_and_a_light_delays_it_by_the_queue_before_it(self):
         self.graph.get_segment(START).traffic_per_km = 20.0
@@ -77,7 +102,7 @@ class TrafficTimeModel(unittest.TestCase):
             self.assertEqual(route.segment_ids, [START, DETOUR, FINISH])   # 180 m longer, and 23 s of light avoided
         naive = Planner.route(A, B, self.graph, mode="naive")
         held_s = 12.0 * (1.0 - math.exp(-1.0)) * (30.0 / (0.5 * sum(CONFIG.world.traffic.speed_factor) * 30.0) - 1.0)
-        self.assertAlmostEqual(naive.estimated_time_s, 410.0 / (30.0 / 3.6) + held_s)
+        self.assertAlmostEqual(naive.estimated_time_s, 410.0 / (30.0 / 3.6) + held_s + rest_s(30.0))
         self.assertGreater(naive.estimated_time_s, clear.estimated_time_s)
 
     def test_traffic_costs_time_and_leaves_the_penalty_as_it_was(self):
@@ -107,7 +132,7 @@ class TrafficTimeModel(unittest.TestCase):
             cautious = Planner.route(A, B, self.graph, mode="cautious", config=config)
         self.assertEqual(cautious.segment_ids, [START, LIGHT, SHORTCUT, FINISH])
         # At 20 km/h the car is slower than the traffic and is never held; the light still delays it.
-        self.assertAlmostEqual(cautious.estimated_time_s, 230.0 / (20.0 / 3.6) + 1.0)
+        self.assertAlmostEqual(cautious.estimated_time_s, 230.0 / (20.0 / 3.6) + 1.0 + rest_s(20.0))
 
     def test_a_town_forecast_with_traffic_plans_a_longer_time_than_the_same_trip_without(self):
         def planned(**fields):

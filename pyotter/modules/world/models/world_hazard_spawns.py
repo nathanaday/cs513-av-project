@@ -112,6 +112,12 @@ class EventSpawn:
             start time at the configured speed.
         vehicle: For a red-light runner, the car that runs the light. It
             starts upstream of `position`.
+        trigger_s: For a red-light runner that waits for the car: it runs
+            its light once the car is this many seconds from the junction
+            at its speed, with a light that lets the car in. None runs the
+            first red from its start time.
+        give_up_s: A waiting runner runs the next red anyway this long
+            after its start time.
     """
 
     hazard_id: str
@@ -119,6 +125,8 @@ class EventSpawn:
     start_s: float
     motion: PedestrianMotion | None = None
     vehicle: TrafficCar | None = None
+    trigger_s: float | None = None
+    give_up_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -198,7 +206,7 @@ class WorldHazardSpawns:
 
         Fields added after the first files were written are left out while unset,
         so that files written before them keep their saved form: an event's
-        motion and vehicle, a motion's start offset and give-up time, the parked
+        motion, vehicle, trigger time and give-up time, a motion's start offset and give-up time, the parked
         vehicles, the traffic with its level, and the signal leads.
         """
         data = asdict(self)
@@ -210,6 +218,9 @@ class WorldHazardSpawns:
         for event in data["events"]:
             if event["vehicle"] is None:
                 del event["vehicle"]
+            for key in ("trigger_s", "give_up_s"):
+                if event[key] is None:
+                    del event[key]
             motion = event["motion"]
             if motion is None:
                 del event["motion"]
@@ -255,7 +266,8 @@ def _event_from_dict(raw: dict) -> EventSpawn:
         fields["behavior"] = WalkerBehavior(fields["behavior"])
         motion = PedestrianMotion(**fields)
     vehicle = _traffic_car_from_dict(raw["vehicle"]) if raw.get("vehicle") else None
-    return EventSpawn(raw["hazard_id"], SegmentPosition(**raw["position"]), raw["start_s"], motion, vehicle)
+    return EventSpawn(raw["hazard_id"], SegmentPosition(**raw["position"]), raw["start_s"], motion, vehicle,
+                      raw.get("trigger_s"), raw.get("give_up_s"))
 
 
 def _traffic_car_from_dict(raw: dict) -> TrafficCar:
