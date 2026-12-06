@@ -15,6 +15,7 @@ that fits the added times of all maps by least squares.
 
     python calibrate_lights.py drive
     python calibrate_lights.py fit
+    python calibrate_lights.py drive --maps town01 town10 --seeds 1 2 3 4    # a short check
 """
 
 from __future__ import annotations
@@ -58,15 +59,15 @@ def free_route(template: str) -> PlannerComputedWaypoints:
     return Planner.route(graph.spawn_points[start], graph.spawn_points[end], graph, mode="naive")
 
 
-def drive_all(folder: Path, host: str, port: int, only_missing: bool) -> None:
-    """Drive every calibration drive and save its telemetry."""
+def drive_all(folder: Path, host: str, port: int, only_missing: bool, maps: list[str], seeds: list[int]) -> None:
+    """Drive the calibration drives of the given maps and seeds and save their telemetry."""
     from pyotter.modules.driver.carla_runner import run_scenario
 
     folder.mkdir(parents=True, exist_ok=True)
-    for template in trips():
+    for template in maps:
         route = free_route(template)
         print(f"{template}: {route.distance_m:.0f} m, {route.estimated_time_s:.1f} s at the limit")
-        for name, lights, seed in [("free", False, 1)] + [(f"seed{seed}", True, seed) for seed in SEEDS]:
+        for name, lights, seed in [("free", False, 1)] + [(f"seed{seed}", True, seed) for seed in seeds]:
             path = folder / f"{template}-{name}.json.gz"
             if only_missing and path.exists():
                 continue
@@ -91,17 +92,17 @@ def arrived_s(path: Path) -> float | None:
     return telemetry.duration_s
 
 
-def fit(folder: Path) -> None:
-    """Fit the stop loss to the saved drives and print it beside the configured one."""
+def fit(folder: Path, maps: list[str], seeds: list[int]) -> None:
+    """Fit the stop loss to the saved drives of the given maps and seeds and print it beside the configured one."""
     rows = []
-    for template in trips():
+    for template in maps:
         graph = lit_graph(template, True)
         cycles = [graph.signal_cycle(step.segment_id) for step in free_route(template).steps
                   if graph.has_signal(step.segment_id)]
         wait_s = sum(0.5 * (cycle_s - green_s) ** 2 / cycle_s for green_s, cycle_s in cycles)
         stops = sum((cycle_s - green_s) / cycle_s for green_s, cycle_s in cycles)
         free_s = arrived_s(folder / f"{template}-free.json.gz")
-        driven = [arrived_s(folder / f"{template}-seed{seed}.json.gz") for seed in SEEDS]
+        driven = [arrived_s(folder / f"{template}-seed{seed}.json.gz") for seed in seeds]
         added = [time_s - free_s for time_s in driven if time_s is not None] if free_s is not None else []
         if added:
             rows.append((template, len(cycles), free_s, added, wait_s, stops))
@@ -128,11 +129,13 @@ def main() -> None:
     parser.add_argument("--host", default=CONFIG.carla.host)
     parser.add_argument("--port", type=int, default=CONFIG.carla.port)
     parser.add_argument("--only-missing", action="store_true", help="drive only the drives with no saved telemetry")
+    parser.add_argument("--maps", nargs="+", default=list(trips()), help="the maps to drive or fit (default: all)")
+    parser.add_argument("--seeds", nargs="+", type=int, default=list(SEEDS), help="the seeds to drive or fit")
     args = parser.parse_args()
     if args.action == "drive":
-        drive_all(args.folder, args.host, args.port, args.only_missing)
+        drive_all(args.folder, args.host, args.port, args.only_missing, args.maps, args.seeds)
     else:
-        fit(args.folder)
+        fit(args.folder, args.maps, args.seeds)
 
 
 if __name__ == "__main__":

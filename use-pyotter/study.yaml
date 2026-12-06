@@ -28,7 +28,7 @@ same_speed_kmh: 0.5             # speeds closer than this are the same speed
 # `quick` and `detour` are the junctions that only that road passes. On town01 the
 # detour leaves the quick road for one block, around the street of `jaywalk-street`.
 # The town05 detour passes eight lights with a 60 s cycle and jams under any traffic,
-# so town05 has only stories that keep both drivers on its quick road.
+# so town05 has only the clear run, which keeps both drivers on its quick road.
 trips:
   town10: {start_spawn: 135, end_spawn: 12, quick: [841, 532], detour: [895, 468, 719]}
   town05: {start_spawn: 10, end_spawn: 60, quick: [1930, 562, 2240, 207, 1427], detour: [1882, 53, 979, 838, 1126, 1292]}
@@ -44,21 +44,10 @@ scenarios:
     story: clear-run
     forecast:
       time_of_day_h: 12.0
-      pedestrians_per_km_s: 0.02
+      pedestrians_per_km_s: 0.01
       junction_factor: 3.0
       signals: true
       traffic_per_km: 2.0
-  decoy-crowd:
-    map: town05
-    condition: easy
-    story: decoy
-    forecast:
-      time_of_day_h: 10.0
-      pedestrians_per_km_s: 0.02
-      junction_factor: 3.0
-      hotspots: {1882: 10.0, 53: 10.0, 979: 10.0, 838: 10.0, 1126: 10.0, 1292: 10.0}
-      signals: true
-      traffic_per_km: 4.0
   jam-or-crowd:
     map: town10
     condition: high-traffic
@@ -71,18 +60,6 @@ scenarios:
       signals: true
       traffic_per_km: 8.0
       traffic_hotspots: {841: 6.0, 532: 6.0}
-      traffic_variability: 0.2
-  jammed-street:
-    map: town01
-    condition: high-traffic
-    story: jam-check
-    forecast:
-      time_of_day_h: 17.0
-      pedestrians_per_km_s: 0.02
-      junction_factor: 3.0
-      signals: true
-      traffic_per_km: 6.0
-      traffic_hotspots: {332: 6.0, 222: 6.0}   # the two ends of the street the detour goes around
       traffic_variability: 0.2
   # The three dangerous-junction scenarios: a night with no traffic and few pedestrians, where a
   # few junctions of the quick road are far more dangerous than the rest of the town. One has
@@ -98,6 +75,7 @@ scenarios:
       signals: true
       red_light_runs_per_junction_s: 0.001
       runner_hotspots: {222: 300.0}   # a runner about every 3 s, at the one junction only the quick road passes
+      runners_ahead: 0.5              # half of them run the light as the car comes to the junction
   night-jaywalkers:
     map: town10
     condition: dangerous-junction
@@ -122,6 +100,7 @@ scenarios:
       signals: true
       red_light_runs_per_junction_s: 0.001
       runner_hotspots: {498: 200.0, 576: 200.0}
+      runners_ahead: 0.5
   jaywalk-street:
     map: town01
     condition: edge-case
@@ -153,7 +132,7 @@ scenarios:
       time_of_day_h: 13.0
       pedestrians_per_km_s: 0.06
       junction_factor: 3.0
-      hotspots: {1352: 6.5, 1135: 6.5, 498: 6.5, 576: 6.5}
+      hotspots: {1352: 8.0, 1135: 8.0, 498: 8.0, 576: 8.0}
       signals: true
       traffic_per_km: 4.0
   rain-tips:
@@ -165,26 +144,12 @@ scenarios:
       time_of_day_h: 13.0
       pedestrians_per_km_s: 0.06
       junction_factor: 3.0
-      hotspots: {1352: 6.5, 1135: 6.5, 498: 6.5, 576: 6.5}
+      hotspots: {1352: 8.0, 1135: 8.0, 498: 8.0, 576: 8.0}
       signals: true
       traffic_per_km: 4.0
       conditions:
         wet_road: {probability: 1.0, severity: high, variability: 0.1}
         low_visibility: {probability: 0.9, severity: mid, variability: 0.2}
-  storm-night:
-    map: town05
-    condition: bad-weather
-    story: no-escape
-    forecast:
-      time_of_day_h: 22.0
-      pedestrians_per_km_s: 0.08
-      junction_factor: 3.0
-      signals: true
-      traffic_per_km: 4.0
-      conditions:
-        wet_road: {probability: 1.0, severity: high, variability: 0.1}
-        # mid, because the driver sees 5 m in a high fog at night and cannot finish the trip
-        low_visibility: {probability: 1.0, severity: mid, variability: 0.1}
   morning-sun:
     map: town10
     condition: low-sun
@@ -206,6 +171,6 @@ scenarios:
       time_of_day_h: 17.5
       pedestrians_per_km_s: 0.06
       junction_factor: 3.0
-      hotspots: {1352: 6.5, 1135: 6.5, 498: 6.5, 576: 6.5}
+      hotspots: {1352: 8.0, 1135: 8.0, 498: 8.0, 576: 8.0}
       signals: true
       traffic_per_km: 4.0

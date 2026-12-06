@@ -79,11 +79,11 @@ A drive job uploads its own run. If that upload fails, the job ends with status 
 
 ## The Study
 
-`study.yaml` holds the study: 14 scenarios, each a forecast on one of four maps, driven by two drivers (naive and risk-aware) on 12 seeds, which is 336 runs. Each map has one trip with two roads, a quick road and a detour. Each scenario declares a story, which says where its hazard sits relative to those roads and what the two drivers should do about it.
+`study.yaml` holds the study: 11 scenarios, each a forecast on one of four maps, driven by two drivers (naive and risk-aware) on 12 seeds, which is 264 runs. Each map has one trip with two roads, a quick road and a detour. Each scenario declares a story, which says where its hazard sits relative to those roads and what the two drivers should do about it.
 
 ```bash
 uv run otter study check                # plan every scenario; say whether its routes show its story
-uv run otter scenario make --study      # the 336 scenarios, in runs/
+uv run otter scenario make --study      # the 264 scenarios, in runs/
 uv run otter scenario make event-crowd --seed 1
 ```
 
@@ -100,7 +100,7 @@ A scenario is made only if its planned routes show its story (`otterlab/admissio
 | `time-against-risk` | Naive on the detour, risk-aware on the quick road |
 | `jam-check` | Both on the detour |
 
-The study is built around the `dangerous-junction` story: a night with no traffic, where red-light runners or jaywalkers are far more likely at a few junctions of the quick road than anywhere else, and the detour is quiet and costs time. `night-runners` has the runners, `night-jaywalkers` has the jaywalkers, and `bad-junctions` has both.
+The study is built around the `dangerous-junction` story: a night with no traffic, where red-light runners or jaywalkers are far more likely at a few junctions of the quick road than anywhere else, and the detour is quiet and costs time. `night-runners` has the runners, `night-jaywalkers` has the jaywalkers, and `bad-junctions` has both. Half of the runners in those forecasts wait for the car (`runners_ahead: 0.5`): such a runner runs its light when the car is 2 to 4 s from the junction with a light that lets it in, as a waiting pedestrian steps out in front of the car.
 
 Every study scenario has the signal lead of `study.yaml` (181.2 s), so in each roll every junction's traffic lights are in a phase of their own, and the mean over seeds is the mean over phases.
 
@@ -118,9 +118,10 @@ python calibrate_traffic.py drive  # 22 drives of one route at six traffic densi
 python calibrate_traffic.py fit    # the planner's three traffic constants, fit to those drives
 python calibrate_lights.py drive   # 52 drives on the study's four maps, each junction's lights in a phase of its own
 python calibrate_lights.py fit     # the planner's stop loss at a light, fit to those drives
+python calibrate_lights.py drive --maps town01 town10 --seeds 1 2 3 4   # a short check: 10 drives
 ```
 
-`measure_traffic.py` checks that a run with traffic repeats exactly, that traffic cars keep to their rolled paths, what the lights do, and how traffic cars and red-light runners treat the car. `calibrate_traffic.py fit` and `calibrate_lights.py fit` print the values for `planner.traffic` in pyotter's `config.yaml`. The first fits the wait at a light in the one fixed phase of a forecast without a signal lead, and the second the wait in an unknown phase, which the study's forecasts use. Run all three again after a change to CARLA's version, the map, or the tick.
+`measure_traffic.py` checks that a run with traffic repeats exactly, that traffic cars keep to their rolled paths, what the lights do, and how traffic cars and red-light runners treat the car. `calibrate_traffic.py fit` and `calibrate_lights.py fit` print the values for `planner.traffic` in pyotter's `config.yaml`. The first fits the wait at a light in the one fixed phase of a forecast without a signal lead, and the second the wait in an unknown phase, which the study's forecasts use. Run all three again after a change to CARLA's version, the map, or the tick. After the speed limit rose to 50 km/h, the stop loss was fit again from the short check alone (8 drives with lights on two maps), and the three traffic constants were not fit again.
 
 ## How It Works
 

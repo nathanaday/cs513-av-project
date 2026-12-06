@@ -90,8 +90,8 @@ class Admission(unittest.TestCase):
             self.assertTrue(problems[0].startswith(f"{what} the risk-aware driver takes the detour"))
 
     def test_a_paired_scenario_must_forecast_the_same_pedestrians(self):
-        quiet = replace(study.scenario("quiet-noon"), same_crowd_as="storm-night")
-        self.assertEqual(checked(quiet).problems, ("its pedestrians are not those of storm-night",))
+        quiet = replace(study.scenario("quiet-noon"), same_crowd_as="event-crowd")
+        self.assertEqual(checked(quiet).problems, ("its pedestrians are not those of event-crowd",))
 
 
 class Build(unittest.TestCase):
