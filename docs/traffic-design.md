@@ -203,6 +203,7 @@ Where the build departs from the draft, and what it added.
   | Town05 | 8 | 189.3 | 179.0 |
   | Town03 | 4 | 61.3 | 63.7 |
   | Town01 | 5 | 67.4 | 79.6 |
+- **Traffic in a crowd:** a traffic car stands in a dense crowd, and the cars behind it wait. In a run with 8 traffic cars per km and a pedestrian hotspot of 5.5 times on two Town10 junctions, the car stood behind a traffic car in one junction for about 92 s at a time, four times, and the run ended before it arrived; the simulator removed 7 traffic cars in that run. With 2 traffic cars per km and a hotspot of 5 times, all six runs of that scenario arrived. The planner prices a crowd as risk and adds no time for it, so a forecast with both a strong crowd and traffic plans a time the car cannot keep.
 - **Planner weights:** `otter.yaml` gives the planner a hazard's weight only on a forecast that has the hazard, so the runner's weight leaves the earlier route files unchanged.
 
 ### Calibration

@@ -18,7 +18,7 @@ duration_s: 480.0
 # gives up for one unit of predicted penalty is the risk scale times the hazard's weight.
 planner:
   risk_scale: 2.0
-  hazard_weights: {pedestrian: 75.0, red_light_runner: 1000.0}
+  hazard_weights: {pedestrian: 50.0, red_light_runner: 1000.0}
 
 # The admission check (otterlab/admission.py).
 noon_h: 12.0                    # a sun-on-one-road story must not move the risk-aware driver at this hour
@@ -67,7 +67,7 @@ scenarios:
       time_of_day_h: 8.0
       pedestrians_per_km_s: 0.04
       junction_factor: 3.0
-      hotspots: {895: 3.0, 468: 3.0, 719: 3.0}
+      hotspots: {895: 4.0, 468: 4.0, 719: 4.0}
       signals: true
       traffic_per_km: 8.0
       traffic_hotspots: {841: 6.0, 532: 6.0}
@@ -104,7 +104,7 @@ scenarios:
       time_of_day_h: 15.0
       pedestrians_per_km_s: 0.04
       junction_factor: 3.0
-      road_hotspots: {10: 10.0}       # the street between junctions 332 and 222
+      road_hotspots: {10: 12.0}       # the street between junctions 332 and 222
       ahead_on_road: 0.6              # six in ten wait at the curb and step out in front of the car
       signals: true
       traffic_per_km: 4.0
@@ -116,7 +116,7 @@ scenarios:
       time_of_day_h: 13.0
       pedestrians_per_km_s: 0.06
       junction_factor: 3.0
-      hotspots: {841: 6.5, 532: 6.5}
+      hotspots: {841: 8.0, 532: 8.0}
       signals: true
       traffic_per_km: 4.0
   market-crowd:
@@ -127,7 +127,7 @@ scenarios:
       time_of_day_h: 13.0
       pedestrians_per_km_s: 0.06
       junction_factor: 3.0
-      hotspots: {1352: 5.0, 1135: 5.0, 498: 5.0, 576: 5.0}
+      hotspots: {1352: 6.5, 1135: 6.5, 498: 6.5, 576: 6.5}
       signals: true
       traffic_per_km: 4.0
   rain-tips:
@@ -139,7 +139,7 @@ scenarios:
       time_of_day_h: 13.0
       pedestrians_per_km_s: 0.06
       junction_factor: 3.0
-      hotspots: {1352: 5.0, 1135: 5.0, 498: 5.0, 576: 5.0}
+      hotspots: {1352: 6.5, 1135: 6.5, 498: 6.5, 576: 6.5}
       signals: true
       traffic_per_km: 4.0
       conditions:
@@ -151,7 +151,7 @@ scenarios:
     story: no-escape
     forecast:
       time_of_day_h: 22.0
-      pedestrians_per_km_s: 0.06
+      pedestrians_per_km_s: 0.08
       junction_factor: 3.0
       signals: true
       traffic_per_km: 4.0
@@ -167,9 +167,10 @@ scenarios:
       time_of_day_h: 6.5
       pedestrians_per_km_s: 0.06
       junction_factor: 3.0
-      hotspots: {841: 4.0, 532: 4.0}
+      hotspots: {841: 5.0, 532: 5.0}
       signals: true
-      traffic_per_km: 4.0
+      # light traffic: Traffic Manager's cars stand in a crowd and block the junction behind them
+      traffic_per_km: 2.0
   evening-sun:
     map: town03
     condition: low-sun
@@ -179,6 +180,6 @@ scenarios:
       time_of_day_h: 17.5
       pedestrians_per_km_s: 0.06
       junction_factor: 3.0
-      hotspots: {1352: 5.0, 1135: 5.0, 498: 5.0, 576: 5.0}
+      hotspots: {1352: 6.5, 1135: 6.5, 498: 6.5, 576: 6.5}
       signals: true
       traffic_per_km: 4.0
