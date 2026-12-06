@@ -194,6 +194,7 @@ Where the build departs from the draft, and what it added.
 - **Runners and walkers:** a runner is an event, and the walker spawner takes only the events that carry no vehicle.
 - **Planner constants:** named `k_ref`, `signal_delay_s`, and `queue_delay_s` under `planner.traffic`. `use-pyotter/calibrate_traffic.py` drives the calibration and fits them. See Calibration below.
 - **Roll length:** `otter.yaml` rolls a forecast with signals for 300 s, twice the 150 s of the others, because the trip takes longer and a run ends when its roll does.
+- **Light phase:** a run resets the lights, so every run on a map met them in the same phase, and a route's driven time depended on the phases it happened to meet. On Town01 one route took 194 s in every undisturbed run, and a route 120 m longer took 152 s. A forecast's `signal_lead_s` now lets the roll draw, from 0 to that lead, how long the lights have run when the car starts. The run ticks the empty world for that long before it places anything. Traffic Manager is set up before those ticks: seeding it (`set_random_device_seed`) restarts every light's cycle at the next tick, which undid the lead when the seed was set after it. A forecast without a lead keeps its bytes, and a pilot scenario driven after the change matched its earlier run sample for sample.
 - **Planner weights:** `otter.yaml` gives the planner a hazard's weight only on a forecast that has the hazard, so the runner's weight leaves the earlier route files unchanged.
 
 ### Calibration

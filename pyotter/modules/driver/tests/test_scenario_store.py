@@ -139,7 +139,7 @@ class ReadFile(Store):
     def test_the_lights_run_for_the_rolls_lead_before_anything_is_placed(self):
         graph = WorldRoadGraph.from_template("town10")
         World.forecast(graph, WorldHazardProbability("led", time_of_day_h=12.0, pedestrians_per_km_s=0.02, signals=True,
-                                                     signal_lead_s=120.0))
+                                                     traffic_per_km=4.0, signal_lead_s=120.0))
         spawns = World.roll_hazards(graph, WorldHazardLibrary(), seed=4, duration_s=200.0)
         route = Planner.route(graph.spawn_points[18], graph.spawn_points[127], graph)
         scenario = Driver.scenario(graph, spawns, route, name="led")
@@ -147,9 +147,14 @@ class ReadFile(Store):
         ticks_before_the_car = []
         server.try_spawn_actor.side_effect = lambda *args: ticks_before_the_car.append(server.tick.call_count) or MagicMock()
         run = _ScenarioRun(MagicMock(), MagicMock(), server, scenario, {}, print)
-        with patch.object(carla_runner, "TrafficLights"):
+        ticks_before_traffic_manager = []
+        with patch.object(carla_runner, "TrafficLights"), patch.object(
+                carla_runner, "TrafficActors",
+                side_effect=lambda *args: ticks_before_traffic_manager.append(server.tick.call_count) or MagicMock()):
             run.set_up()
         self.assertGreater(spawns.signal_lead_s, 0.0)
+        # Seeding Traffic Manager restarts the lights, so it must come before the lead.
+        self.assertEqual(ticks_before_traffic_manager, [0])
         self.assertEqual(ticks_before_the_car[0], round(spawns.signal_lead_s / scenario.delta_s))
 
     def test_concurrent_saves_under_different_names_keep_one_copy(self):

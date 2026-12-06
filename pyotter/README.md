@@ -54,7 +54,7 @@ A forecast places more pedestrians at named places. `hotspots` multiplies the ra
 
 A forecast can also put traffic on the map. `traffic_per_km` on a segment is the density of traffic cars there, and `signal_lanes` on the WRG lists the junction lanes whose traffic lights are in force. The lanes a map's lights control are a fact of the map, kept in `templates/MAP.signals.json`. The roll places each traffic car and draws its blueprint, its speed and every turn it takes, so a run draws nothing. A red-light runner is an event on a light-controlled junction lane that carries the car that runs the light.
 
-A run resets every traffic light, so with nothing else every run on a map meets the lights in the same phase, and a route's driven time depends on which phases it happens to meet. A forecast's `signal_lead_s` removes that: the roll draws a time from 0 to the lead, and the run lets the lights run for that long in the empty world before it places the car. On Town01 without a lead, one route took 194 s in every undisturbed run and a route 120 m longer took 152 s.
+A run resets every traffic light, so with nothing else every run on a map meets the lights in the same phase, and a route's driven time depends on which phases it happens to meet. A forecast's `signal_lead_s` removes that: the roll draws a time from 0 to the lead, and the run lets the lights run for that long in the empty world before it places the car. Traffic Manager is set up before those ticks, because seeding it restarts every light's cycle. On Town01 without a lead, one route took 194 s in every undisturbed run and a route 120 m longer took 152 s.
 
 
 ### Planning module
