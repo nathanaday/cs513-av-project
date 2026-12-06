@@ -1,4 +1,7 @@
-"""Private helpers of the world module: the forecast check, and the random draws of a roll."""
+"""Private helpers of the world module: the forecast check, and the random draws of a roll.
+
+The traffic draws are in `traffic.py`.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +9,9 @@ import hashlib
 import math
 import random
 
-from ...core.models.world_hazard_library import LOW_VISIBILITY, HazardKind, WorldHazardLibrary
+from ...core.models.world_hazard_library import (
+    LOW_VISIBILITY, RED_LIGHT_RUNNER, TRAFFIC, HazardKind, WorldHazardLibrary,
+)
 from ...core.models.world_road_graph import RoadGraphError, SegmentPosition, WorldRoadGraph
 from ...core.utilities.config import CONFIG
 from ...core.utilities.sun import glare_strength, night_loss_at, sun_position
@@ -20,7 +25,9 @@ def check_forecast(graph: WorldRoadGraph, library: WorldHazardLibrary) -> None:
 
     Raises:
         RoadGraphError: If nothing is forecast, a hazard is not in the library,
-            or an event and a condition are forecast as each other.
+            a hazard is forecast as another kind, traffic or a red-light runner
+            is forecast without signals, or a red-light runner is forecast on a
+            lane without a traffic light.
     """
     if not graph.hazard_ids() and graph.time_of_day_h is None:
         raise RoadGraphError("no events are assigned, no conditions are set, and there is no time of day")
@@ -30,10 +37,23 @@ def check_forecast(graph: WorldRoadGraph, library: WorldHazardLibrary) -> None:
         raise RoadGraphError(f"hazards not in the library: {', '.join(unknown)}")
     for hazard_id in sorted(graph.event_ids()):
         if library.get(hazard_id).kind is not HazardKind.EVENT:
-            raise RoadGraphError(f"{hazard_id} is a condition; set it for the whole world with set_condition")
+            raise RoadGraphError(f"{hazard_id} is not an event, so it has no chance per second on a segment")
     for hazard_id in sorted(graph.conditions):
         if library.get(hazard_id).kind is not HazardKind.CONDITION:
-            raise RoadGraphError(f"{hazard_id} is an event; assign it to segments")
+            raise RoadGraphError(f"{hazard_id} is not a condition, so it cannot be set for the whole world")
+    if graph.has_traffic() and library.get(TRAFFIC).kind is not HazardKind.DENSITY:
+        raise RoadGraphError(f"{TRAFFIC} is not a density in the library")
+    _check_signals(graph)
+
+
+def _check_signals(graph: WorldRoadGraph) -> None:
+    runner_lanes = [sid for sid in sorted(graph.segments)
+                    if graph.segments[sid].hazard_probability(RED_LIGHT_RUNNER) > 0.0]
+    if (graph.has_traffic() or runner_lanes) and not graph.signals:
+        raise RoadGraphError("traffic and red-light runners need a forecast with signals")
+    for sid in runner_lanes:
+        if not graph.has_signal(sid):
+            raise RoadGraphError(f"{sid}: a red-light runner needs a lane with a traffic light")
 
 
 def random_stream(seed: int, scope: str, hazard_id: str) -> random.Random:

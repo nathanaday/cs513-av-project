@@ -219,7 +219,7 @@ class Evaluation(unittest.TestCase):
     def test_an_uneventful_drive_keeps_every_requirement(self):
         result = Driver.evaluate(telemetry())
         self.assertTrue(result.satisfied)
-        self.assertEqual([r.name for r in result.requirements], ["no_collision", "min_gap", "min_gap_ahead", "braking_comfort", "acceleration", "speed_limit"])
+        self.assertEqual([r.name for r in result.requirements], ["no_collision", "min_gap", "min_gap_ahead", "braking_comfort", "acceleration", "speed_limit", "no_red_entry"])
         self.assertAlmostEqual(result.get("braking_comfort").robustness, 3.4)
         self.assertAlmostEqual(result.get("speed_limit").robustness, 8.33 + 3 / 3.6 - 8.0)
         self.assertEqual(result.get("min_gap").formula, "always (gap_m >= 2)")

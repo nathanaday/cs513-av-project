@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from ....core.models.world_hazard_library import Hazard, hazard_id_of
+from ....core.models.world_hazard_library import TRAFFIC, Hazard, hazard_id_of
 from ....core.models.world_road_graph import RoadGraphError, SegmentPosition, severity_level
 from ....core.utilities.config import CONFIG
 from ....core.utilities.json_file import read_json, write_json
@@ -85,18 +85,40 @@ class PedestrianMotion:
 
 
 @dataclass(frozen=True)
+class TrafficCar:
+    """A vehicle other than the car, with everything that was drawn for it.
+
+    Attributes:
+        position: Where it starts.
+        blueprint: The CARLA vehicle blueprint.
+        speed_factor: Its cruise speed, as a share of the speed limit.
+        itinerary: The ids of the segments it drives, in order, from the one it starts on.
+    """
+
+    position: SegmentPosition
+    blueprint: str
+    speed_factor: float
+    itinerary: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class EventSpawn:
     """One occurrence of an event: where on the map, and when in simulation time, it starts.
 
     Attributes:
+        position: Where it happens. For a red-light runner, the start of the
+            junction lane it enters.
         motion: For a pedestrian, how it moves. None crosses the lane at its
             start time at the configured speed.
+        vehicle: For a red-light runner, the car that runs the light. It
+            starts upstream of `position`.
     """
 
     hazard_id: str
     position: SegmentPosition
     start_s: float
     motion: PedestrianMotion | None = None
+    vehicle: TrafficCar | None = None
 
 
 @dataclass(frozen=True)
@@ -132,6 +154,8 @@ class WorldHazardSpawns:
         events: The event starts, in time order.
         sun: The sun, or None for a world with no time of day.
         parked: Vehicles placed by hand that stand still for the whole run.
+        traffic_level: The share of the forecast traffic density that this run has.
+        traffic: The traffic cars, which all exist when the run starts.
     """
 
     graph_id: str
@@ -143,6 +167,8 @@ class WorldHazardSpawns:
     sun: SunGlare | None = None
     parked: tuple[ParkedVehicle, ...] = ()
     schema_version: int = CONFIG.schema_version
+    traffic_level: float = 1.0
+    traffic: tuple[TrafficCar, ...] = ()
 
     def condition_severity(self, hazard: Hazard | str) -> float:
         """The condition's severity this run, or 0 if it is not present."""
@@ -160,17 +186,24 @@ class WorldHazardSpawns:
         return [spawn for spawn in self.events if spawn.position.segment_id == segment_id]
 
     def hazard_ids(self) -> set[str]:
-        return {spawn.hazard_id for spawn in self.conditions + self.events}
+        traffic = {TRAFFIC} if self.traffic else set()
+        return {spawn.hazard_id for spawn in self.conditions + self.events} | traffic
 
     def to_dict(self) -> dict:
         """The spawns as plain data.
 
         Fields added after the first files were written are left out while unset,
         so that files written before them keep their saved form: an event's
-        motion, a motion's start offset and give-up time, and the parked vehicles.
+        motion and vehicle, a motion's start offset and give-up time, the parked
+        vehicles, and the traffic with its level.
         """
         data = asdict(self)
+        if not data["traffic"]:
+            del data["traffic"]
+            del data["traffic_level"]
         for event in data["events"]:
+            if event["vehicle"] is None:
+                del event["vehicle"]
             motion = event["motion"]
             if motion is None:
                 del event["motion"]
@@ -195,6 +228,7 @@ class WorldHazardSpawns:
             fields["events"] = tuple(_event_from_dict(raw) for raw in data["events"])
             fields["sun"] = SunGlare(**data["sun"]) if data.get("sun") else None
             fields["parked"] = tuple(_parked_from_dict(raw) for raw in data.get("parked", ()))
+            fields["traffic"] = tuple(_traffic_car_from_dict(raw) for raw in data.get("traffic", ()))
             return cls(**fields)
         except (KeyError, TypeError) as error:
             raise RoadGraphError(f"malformed hazard spawns: {error}") from None
@@ -213,7 +247,13 @@ def _event_from_dict(raw: dict) -> EventSpawn:
         fields = dict(raw["motion"])
         fields["behavior"] = WalkerBehavior(fields["behavior"])
         motion = PedestrianMotion(**fields)
-    return EventSpawn(raw["hazard_id"], SegmentPosition(**raw["position"]), raw["start_s"], motion)
+    vehicle = _traffic_car_from_dict(raw["vehicle"]) if raw.get("vehicle") else None
+    return EventSpawn(raw["hazard_id"], SegmentPosition(**raw["position"]), raw["start_s"], motion, vehicle)
+
+
+def _traffic_car_from_dict(raw: dict) -> TrafficCar:
+    return TrafficCar(SegmentPosition(**raw["position"]), raw["blueprint"], raw["speed_factor"],
+                      tuple(raw["itinerary"]))
 
 
 def _parked_from_dict(raw: dict) -> ParkedVehicle:

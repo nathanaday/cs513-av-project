@@ -132,7 +132,16 @@ class RouteFollower:
                 break
         return chosen.target_mps, chosen.limit_mps, chosen.segment_id
 
-    def gap_ahead(self, progress_m: float, others: list[tuple[float, float, float]], reach_m: float) -> float | None:
+    def window(self, progress_m: float, reach_m: float) -> RouteWindow:
+        """The part of the line from the car to as far ahead as the driver can see."""
+        pieces = [
+            (start, end) for start, end in self._pieces()
+            if end.along_m >= progress_m and start.along_m <= progress_m + reach_m
+        ]
+        return RouteWindow(progress_m, reach_m, pieces)
+
+    def gap_ahead(self, progress_m: float, others: list[tuple[float, float, float]], reach_m: float,
+                  half_width_m: float = SETTINGS.path_half_width_m) -> float | None:
         """Find the nearest other road user in the car's path.
 
         One is in the path when it lies within the path's half width of the
@@ -142,30 +151,50 @@ class RouteFollower:
             progress_m: The car's distance along the route.
             others: Each other road user, as (x, y, radius).
             reach_m: How far ahead the driver can see.
+            half_width_m: Half the width of the path.
 
         Returns:
             Meters along the route to the nearest one, or None if the path is clear.
         """
-        pieces = [
-            (start, end) for start, end in self._pieces()
-            if end.along_m >= progress_m and start.along_m <= progress_m + reach_m
-        ]
+        window = self.window(progress_m, reach_m)
         nearest = None
         for x, y, radius in others:
-            off = math.inf
-            along = 0.0
-            for start, end in pieces:
-                piece_along, piece_off = _project(start, end, x, y)
-                if (piece_off, piece_along) < (off, along):
-                    off = piece_off
-                    along = piece_along
-            ahead = along - progress_m
-            in_path = off <= SETTINGS.path_half_width_m + radius
-            if in_path and 0.0 <= ahead <= reach_m:
-                gap = ahead - radius
-                if nearest is None or gap < nearest:
-                    nearest = gap
+            placed = window.place(x, y, radius, half_width_m)
+            if placed is not None and (nearest is None or placed[0] - radius < nearest):
+                nearest = placed[0] - radius
         return nearest
+
+
+class RouteWindow:
+    """The route line from the car to the edge of its sight, for placing other road users on it."""
+
+    def __init__(self, progress_m: float, reach_m: float, pieces: list[tuple[RoutePoint, RoutePoint]]):
+        self.progress_m = progress_m
+        self.reach_m = reach_m
+        self.pieces = pieces
+        self.headings_deg = [math.degrees(math.atan2(end.y - start.y, end.x - start.x)) for start, end in pieces]
+
+    def place(self, x: float, y: float, radius: float, half_width_m: float) -> tuple[float, float] | None:
+        """Where a circle is in the car's path.
+
+        Returns:
+            Meters ahead of the car along the route to the circle's center,
+            and the route's heading there, or None if the circle is outside
+            the path or the window.
+        """
+        off = math.inf
+        along = 0.0
+        index = 0
+        for number, (start, end) in enumerate(self.pieces):
+            piece_along, piece_off = _project(start, end, x, y)
+            if (piece_off, piece_along) < (off, along):
+                off = piece_off
+                along = piece_along
+                index = number
+        ahead = along - self.progress_m
+        if off > half_width_m + radius or not 0.0 <= ahead <= self.reach_m:
+            return None
+        return ahead, self.headings_deg[index]
 
 
 def anticipated(movers: list[tuple[float, float, float, float, float]], horizon_s: float,

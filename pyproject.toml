@@ -18,4 +18,4 @@ notebook = ["matplotlib>=3.8", "rerun-sdk>=0.44; python_version >= '3.11'", "ipy
 include = ["pyotter*"]
 
 [tool.setuptools.package-data]
-pyotter = ["config.yaml", "templates/*.json.gz"]
+pyotter = ["config.yaml", "templates/*.json.gz", "templates/*.json"]

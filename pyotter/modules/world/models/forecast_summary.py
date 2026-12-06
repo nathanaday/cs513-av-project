@@ -27,6 +27,25 @@ class EventForecast:
 
 
 @dataclass(frozen=True)
+class TrafficForecast:
+    """Traffic across the whole map.
+
+    Attributes:
+        cars: The traffic cars expected at the start of a run.
+        per_km: The mean density over the lanes outside junctions, in cars per km.
+        peak_per_km: The highest density on any lane.
+        busy_junction_ids: The junctions that hold a lane with more than the lowest density, in order.
+        variability: How far either side of 1 a run's traffic level may fall.
+    """
+
+    cars: float
+    per_km: float
+    peak_per_km: float
+    busy_junction_ids: tuple[int, ...]
+    variability: float
+
+
+@dataclass(frozen=True)
 class ForecastSummary:
     """A forecast, summarized.
 
@@ -39,6 +58,8 @@ class ForecastSummary:
         time_of_day_h: Hours from midnight, or None for a world with no sun.
         conditions: The condition forecasts, by hazard id.
         events: One entry per event, by hazard id.
+        signals: Whether the traffic lights are in force.
+        traffic: The traffic, or None for a world without any.
     """
 
     name: str | None
@@ -49,6 +70,8 @@ class ForecastSummary:
     time_of_day_h: float | None
     conditions: tuple[ConditionForecast, ...]
     events: tuple[EventForecast, ...]
+    signals: bool = False
+    traffic: TrafficForecast | None = None
 
     @classmethod
     def of(cls, graph: WorldRoadGraph) -> ForecastSummary:
@@ -63,7 +86,19 @@ class ForecastSummary:
             time_of_day_h=graph.time_of_day_h,
             conditions=conditions,
             events=events,
+            signals=graph.signals,
+            traffic=_traffic_forecast(graph) if graph.has_traffic() else None,
         )
+
+
+def _traffic_forecast(graph: WorldRoadGraph) -> TrafficForecast:
+    roads = [segment for segment in graph.get_segments() if not segment.in_junction]
+    cars = sum(segment.traffic_per_km * segment.length_m / 1000.0 for segment in roads)
+    road_km = sum(segment.length_m for segment in roads) / 1000.0
+    densities = [segment.traffic_per_km for segment in graph.get_segments()]
+    busy = {segment.junction_id for segment in graph.get_segments()
+            if segment.in_junction and segment.traffic_per_km > min(densities)}
+    return TrafficForecast(cars, cars / road_km, max(densities), tuple(sorted(busy)), graph.traffic_variability)
 
 
 def _event_forecast(graph: WorldRoadGraph, hazard_id: str) -> EventForecast:

@@ -21,8 +21,9 @@ from .models.scenario_catalog import ScenarioCatalog
 from .road_users import road_users_of
 
 KMH_PER_MPS = 3.6
-# A collision signal is 0 or 1, so the midpoint separates the two with equal margin.
+# A collision or red-entry signal is 0 or 1, so the midpoint separates the two with equal margin.
 COLLISION_THRESHOLD = 0.5
+RED_ENTRY_THRESHOLD = 0.5
 
 
 class Driver:
@@ -187,6 +188,15 @@ class Driver:
                 threshold=tolerance_mps,
                 stay_above=False,
             ),
+            SafetyRequirement(
+                name="no_red_entry",
+                unit="",
+                limit=RED_ENTRY_THRESHOLD,
+                watched=Signal.RED_ENTRY,
+                condition=signal(Signal.RED_ENTRY) <= RED_ENTRY_THRESHOLD,
+                threshold=RED_ENTRY_THRESHOLD,
+                stay_above=False,
+            ),
         ]
 
     @staticmethod
@@ -224,7 +234,9 @@ class Driver:
     def trace(telemetry: DrivingScenarioTelemetry) -> dict:
         """The run's signals as the requirements see them.
 
-        The two gap signals change in two ways, and every other signal is as recorded:
+        The two gap signals change in two ways, and every other signal is as recorded.
+        The gap ahead counts pedestrians and vehicles in the car's path, so its
+        requirement also checks the distance the car keeps when it follows.
 
         - A gap is capped at `gap_cap_m`, so that no road user at all reads as
           "at least that far" instead of the recorded placeholder `NO_GAP_M`.

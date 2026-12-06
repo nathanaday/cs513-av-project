@@ -11,6 +11,7 @@ carla:
   version: "0.9.16"
   host: "127.0.0.1"
   port: 2000
+  traffic_manager_port: 8000
   drive_timeout_s: 60.0         # client timeout while driving a scenario
   wait_timeout_s: 300.0         # how long `wait` keeps trying to reach a server
   wait_probe_timeout_s: 5.0     # client timeout of one attempt
@@ -43,6 +44,19 @@ world:
     ahead_in_junction: 0.1      # same, but in junctions (crosswalks)
     ahead_m: [8.0, 25.0]        # steps out when the car is this close, picked in this range
     give_up_s: 20.0             # crosses anyway after waiting this long
+
+  # Traffic cars, which CARLA's Traffic Manager drives.
+  traffic:
+    # Ordinary cars only: no trucks, buses, or two-wheelers.
+    blueprints: [vehicle.audi.a2, vehicle.audi.tt, vehicle.bmw.grandtourer, vehicle.citroen.c3,
+                 vehicle.lincoln.mkz_2020, vehicle.mercedes.coupe_2020, vehicle.mini.cooper_s_2021,
+                 vehicle.nissan.micra, vehicle.seat.leon, vehicle.tesla.model3, vehicle.toyota.prius]
+    speed_factor: [0.7, 0.9]    # a traffic car's cruise speed as a share of the limit, picked in this range
+    headway_m: 9.0              # no two cars start closer than this in one lane
+    end_margin_m: 5.0           # and none starts this close to either end of a segment
+  red_light_runners:
+    upstream_m: 40.0            # a runner is born this far before the junction lane it enters
+    speed_factor: [0.9, 1.0]
 
   # Named forecasts for the scenario set, from least risk to most.
   forecasts:
@@ -192,6 +206,34 @@ driver:
       # sidewalk surfaces, and other pedestrians do not block sight.
       blocking_labels: [Buildings, Walls, Fences, Vegetation, Static, Dynamic, Terrain, Ground, Bridge,
                         GuardRail, RailTrack, Car, Truck, Bus, Train, Motorcycle, Bicycle]
+    # Traffic cars, which CARLA's Traffic Manager drives, and the traffic lights.
+    traffic:
+      # Reload the map before a run with traffic. Without it the car's physics starts
+      # 1e-8 m/s apart from run to run, and the car's path differed by up to 0.3 m between
+      # two runs of one scenario; with it, two runs matched exactly. A reload took 6 s.
+      reload_world: true
+      # Behind a vehicle or before a red light, the car plans its speed with this share of
+      # its planned braking. At the full planned braking the speed control ran late behind a
+      # traffic car that slowed, and the stop that followed was harder than the comfort
+      # threshold. At 30 km/h this share keeps the car about 2.4 s behind the car ahead.
+      braking_share: 0.6
+      # The car's path for vehicles is its own half width plus this, each side: narrower
+      # than a lane, so a vehicle in the next lane is not in the path.
+      path_margin_m: 0.3
+      # A vehicle's path is predicted only where its heading is this far off the route's.
+      crossing_deg: [45.0, 135.0]
+      heading_sample_every: 5   # route headings checked before predicting a vehicle: every this many pieces
+      moving_above_mps: 0.5     # a slower vehicle is not predicted
+      stop_line_m: 3.0          # at red, the car's front stops this far before the junction lane
+      runner_clearance_m: 8.0   # a runner is not born with another vehicle this close to its birth point
+      track_every_s: 0.5        # time between the recorded positions of a traffic car
+      # Traffic Manager takes the branch that leads to its next path point. One point this far
+      # before the end of each junction lane, sent again every path_resend_s while the car is
+      # outside a junction, kept 40 of 40 cars on their itineraries (use-pyotter/measure_traffic.py).
+      path_point_before_end_m: 3.0
+      path_points_ahead: 4
+      path_resend_s: 0.5
+      lane_end_reach_m: 2.2     # a traffic car has left a lane once it comes this close to its end
     settle_ticks: 20            # ticks held still after spawning the car
     contact_gap_s: 1.0          # contacts closer than this are one collision
     report_every_s: 10.0

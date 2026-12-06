@@ -1,9 +1,10 @@
 """World road graph: pyotter's one representation of a CARLA map's drivable lanes.
 
 A segment is one directed lane span between two branch points. Event
-probabilities live on the segments, and condition forecasts and the time of day
-live on the graph, so a graph with them is one world instance and a graph
-without them is a map template.
+probabilities and traffic densities live on the segments, and condition
+forecasts, the time of day, and whether the traffic lights are in force live on
+the graph, so a graph with them is one world instance and a graph without them
+is a map template.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from typing import Iterable
 
 from ..utilities.config import CONFIG
 from ..utilities.json_file import read_json, write_json
-from .world_hazard_library import Hazard, HazardKind, hazard_id_of
+from .world_hazard_library import TRAFFIC, Hazard, HazardKind, hazard_id_of
 
 TEMPLATES = Path(__file__).resolve().parents[2] / "templates"
 OFFSET_TOLERANCE_M = 1e-6
@@ -147,6 +148,7 @@ class RoadSegment:
         junction_id: The junction the lane crosses, or None on a road.
         speed_limit_verified: Whether the limit was read from the simulator.
         successors: Ids of the segments that may be driven next.
+        traffic_per_km: The forecast density of traffic, in cars per km of lane.
     """
 
     road_id: int
@@ -159,6 +161,7 @@ class RoadSegment:
     successors: tuple[str, ...]
     centerline: tuple[CenterlinePoint, ...]
     hazard_probabilities: list[HazardProbability] = field(default_factory=list)
+    traffic_per_km: float = 0.0
 
     @property
     def id(self) -> str:
@@ -192,7 +195,7 @@ class RoadSegment:
             return assignment
         hazard, probability, *ahead = assignment
         if isinstance(hazard, Hazard) and hazard.kind is not HazardKind.EVENT:
-            raise RoadGraphError(f"{hazard.id} is a condition; set it for the whole world with set_condition")
+            raise RoadGraphError(f"{hazard.id} is not an event, so it has no chance per second on a segment")
         return HazardProbability(hazard_id_of(hazard), float(probability), float(ahead[0]) if ahead else 0.0)
 
     def hazard_probability(self, hazard: Hazard | str) -> float:
@@ -212,7 +215,9 @@ class RoadSegment:
         return 0.0
 
     def clear_hazard_probabilities(self) -> None:
+        """Remove every event probability and the traffic density."""
         self.hazard_probabilities = []
+        self.traffic_per_km = 0.0
 
     def points_between(self, start_m: float, end_m: float) -> list[tuple[float, float, float]]:
         """The centerline from one offset to another, including both ends."""
@@ -263,6 +268,11 @@ class WorldRoadGraph:
         spawn_points: The map's recommended places to start a car.
         conditions: The forecast of each condition, by hazard id.
         time_of_day_h: Hours from midnight, or None for a world with no sun model.
+        signal_lanes: Ids of the junction lanes whose traffic light is in force
+            in this world: the car stops there at red. Empty for a world
+            without signals. See `set_signals`.
+        traffic_variability: How far either side of the forecast a run's traffic
+            level may fall, as a share of it.
     """
 
     graph_id: str
@@ -276,6 +286,13 @@ class WorldRoadGraph:
     conditions: dict[str, ConditionForecast] = field(default_factory=dict)
     time_of_day_h: float | None = None
     schema_version: int = CONFIG.schema_version
+    signal_lanes: tuple[str, ...] = ()
+    traffic_variability: float = 0.0
+
+    @property
+    def signals(self) -> bool:
+        """Whether the traffic lights are in force in this world."""
+        return bool(self.signal_lanes)
 
     def get_segments(self) -> list[RoadSegment]:
         return list(self.segments.values())
@@ -287,6 +304,15 @@ class WorldRoadGraph:
 
     def successors_of(self, sid: str) -> list[RoadSegment]:
         return [self.segments[successor] for successor in self.get_segment(sid).successors]
+
+    def predecessors(self) -> dict[str, tuple[str, ...]]:
+        """For each segment id, the ids of the segments that lead into it, in order."""
+        found: dict[str, list[str]] = {sid: [] for sid in self.segments}
+        for sid in sorted(self.segments):
+            for successor in self.segments[sid].successors:
+                if sid not in found[successor]:
+                    found[successor].append(sid)
+        return {sid: tuple(ids) for sid, ids in found.items()}
 
     def get_junctions(self) -> list[Junction]:
         return list(self.junctions.values())
@@ -330,6 +356,40 @@ class WorldRoadGraph:
         _check_time(time_of_day_h)
         self.time_of_day_h = time_of_day_h
 
+    def set_signals(self, signals: bool, lanes: Iterable[str] | None = None) -> None:
+        """Put traffic lights in force, or take them out of force.
+
+        Args:
+            signals: Whether the lights are in force.
+            lanes: Ids of the junction lanes a light controls. Defaults to
+                those of this map, from the `signals.json` file beside its
+                template.
+
+        Raises:
+            RoadGraphError: If the lights are wanted and no lane is given or
+                known for this map, or a lane is not inside a junction.
+        """
+        if not signals:
+            self.signal_lanes = ()
+            return
+        lanes = tuple(lanes) if lanes is not None else _map_signal_lanes(self.map_hash)
+        if not lanes:
+            raise RoadGraphError(f"no traffic lights are known for the map {self.map_name}")
+        self.signal_lanes = lanes
+        self._check_signals()
+
+    def has_signal(self, sid: str) -> bool:
+        """Whether a traffic light in force controls the entry to this junction lane."""
+        return sid in self.signal_lanes
+
+    def signal_lanes_in(self, junction_id: int) -> list[RoadSegment]:
+        """The lanes of a junction that a traffic light controls, in order of id."""
+        lanes = [self.segments[sid] for sid in sorted(self.signal_lanes)]
+        return [segment for segment in lanes if segment.junction_id == junction_id]
+
+    def has_traffic(self) -> bool:
+        return any(segment.traffic_per_km > 0.0 for segment in self.segments.values())
+
     def event_ids(self) -> set[str]:
         """Ids of the events assigned on at least one segment."""
         ids = set()
@@ -339,8 +399,9 @@ class WorldRoadGraph:
         return ids
 
     def hazard_ids(self) -> set[str]:
-        """Ids of every hazard in the forecast, events and conditions."""
-        return self.event_ids() | set(self.conditions)
+        """Ids of every hazard in the forecast: events, conditions and traffic."""
+        traffic = {TRAFFIC} if self.has_traffic() else set()
+        return self.event_ids() | set(self.conditions) | traffic
 
     def forecast_hash(self) -> str:
         """Identifies the forecast, so that spawns and routes can name the one they were made from."""
@@ -354,14 +415,22 @@ class WorldRoadGraph:
             (forecast.hazard_id, forecast.probability, forecast.severity, forecast.variability)
             for forecast in self.conditions.values()
         ]
-        text = json.dumps([sorted(events), sorted(conditions), self.time_of_day_h])
+        parts = [sorted(events), sorted(conditions), self.time_of_day_h]
+        traffic = sorted((sid, segment.traffic_per_km) for sid, segment in self.segments.items()
+                         if segment.traffic_per_km > 0.0)
+        # added only when used, so forecasts without traffic or signals keep the same hash
+        if traffic or self.signals:
+            parts.append([traffic, self.traffic_variability, self.signals])
+        text = json.dumps(parts)
         return hashlib.sha256(text.encode()).hexdigest()
 
     def clear_hazard_probabilities(self) -> None:
-        """Remove every event probability and every condition forecast."""
+        """Remove every event probability, traffic density and condition forecast, and take the lights out of force."""
         for segment in self.segments.values():
             segment.clear_hazard_probabilities()
         self.conditions = {}
+        self.signal_lanes = ()
+        self.traffic_variability = 0.0
 
     def validate(self) -> None:
         """Check that the graph is whole and every value is in range.
@@ -381,6 +450,7 @@ class WorldRoadGraph:
         self._check_conditions()
         _check_time(self.time_of_day_h)
         self._check_spawn_points()
+        self._check_signals()
 
     def _check_junctions(self) -> None:
         used = {segment.junction_id for segment in self.segments.values()}
@@ -400,8 +470,29 @@ class WorldRoadGraph:
             if not 0.0 <= position.offset_m <= segment.length_m + OFFSET_TOLERANCE_M:
                 raise RoadGraphError(f"spawn point is off {segment.id}: offset {position.offset_m}")
 
+    def _check_signals(self) -> None:
+        for sid in self.signal_lanes:
+            if not self.get_segment(sid).in_junction:
+                raise RoadGraphError(f"{sid}: a signal lane must be inside a junction")
+        if not _is_share(self.traffic_variability):
+            raise RoadGraphError(f"traffic variability must be between 0 and 1, got {self.traffic_variability!r}")
+
     def to_dict(self) -> dict:
-        return asdict(self)
+        """The graph as plain data.
+
+        Fields added after the first files were written are left out while unset,
+        so that forecasts without them keep their saved form: a segment's traffic
+        density, the traffic variability, and the signal lanes.
+        """
+        data = asdict(self)
+        for segment in data["segments"].values():
+            if not segment["traffic_per_km"]:
+                del segment["traffic_per_km"]
+        if not data["traffic_variability"]:
+            del data["traffic_variability"]
+        if not data["signal_lanes"]:
+            del data["signal_lanes"]
+        return data
 
     @classmethod
     def from_dict(cls, data: dict) -> WorldRoadGraph:
@@ -416,6 +507,7 @@ class WorldRoadGraph:
             fields["junctions"] = {int(key): Junction(**raw) for key, raw in data.get("junctions", {}).items()}
             fields["spawn_points"] = tuple(SegmentPosition(**raw) for raw in data.get("spawn_points", ()))
             fields["conditions"] = {key: ConditionForecast(**raw) for key, raw in data.get("conditions", {}).items()}
+            fields["signal_lanes"] = tuple(data.get("signal_lanes", ()))
             graph = cls(**fields)
         except (KeyError, TypeError) as error:
             raise RoadGraphError(f"malformed road graph: {error}") from None
@@ -442,6 +534,15 @@ class WorldRoadGraph:
             known = sorted(template.name.removesuffix(".json.gz") for template in TEMPLATES.glob("*.json.gz"))
             raise RoadGraphError(f"unknown template: {name}; available: {', '.join(known) or 'none'}")
         return cls.load(path)
+
+
+def _map_signal_lanes(map_hash: str) -> tuple[str, ...]:
+    """The junction lanes that a map's traffic lights control, or none if no template lists them."""
+    for path in sorted(TEMPLATES.glob("*.signals.json")):
+        data = read_json(path)
+        if data["map_hash"] == map_hash:
+            return tuple(data["signal_lanes"])
+    return ()
 
 
 def _segment_from_dict(raw: dict) -> RoadSegment:
@@ -485,6 +586,9 @@ def _check_segment(sid: str, segment: RoadSegment, segments: dict[str, RoadSegme
         raise RoadGraphError(f"{sid}: key does not match the segment's id {segment.id}")
     if not segment.length_m > 0 or not segment.speed_limit_kmh > 0:
         raise RoadGraphError(f"{sid}: length and speed limit must be positive")
+    density = segment.traffic_per_km
+    if not isinstance(density, (int, float)) or not math.isfinite(density) or density < 0.0:
+        raise RoadGraphError(f"{sid}: traffic density must be 0 or more, got {density!r}")
     for successor in segment.successors:
         if successor not in segments:
             raise RoadGraphError(f"{sid}: unknown successor {successor}")

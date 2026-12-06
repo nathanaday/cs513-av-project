@@ -201,13 +201,13 @@ class RunCards(FigureTest):
         figure = Visualize.evaluation(run)
         requirements = [requirement.name for requirement in Driver.requirements(run.driver.safety)]
         self.assertEqual([axes.get_title(loc="left").split(":")[0] for axes in figure.axes], requirements)
-        self.assertEqual(figure.get_suptitle(), "steady\nkept all 6 safety requirements")
+        self.assertEqual(figure.get_suptitle(), "steady\nkept all 7 safety requirements")
 
     def test_the_evaluation_names_each_breach(self):
         run = steady_run("close", samples=200)
         run.signals[Signal.GAP_M][100:103] = [150.0, 1.5, 90.0]
         heading = Visualize.evaluation(run).get_suptitle()
-        self.assertEqual(heading, "close\nbreached 1 of 6 safety requirements: min_gap")
+        self.assertEqual(heading, "close\nbreached 1 of 7 safety requirements: min_gap")
         threshold = Visualize.evaluation(run, safety=DrivingSafetyReq(min_gap_m=1.0)).axes[1]
         self.assertIn("threshold 1 m", _labels(threshold))
 
@@ -280,7 +280,7 @@ class Requirements(FigureTest):
     def test_one_figure_per_requirement_with_its_threshold_and_formula(self):
         figures = Visualize.requirements(steady_run("steady"))
         self.assertEqual(list(figures), ["no_collision", "min_gap", "min_gap_ahead", "braking_comfort",
-                                         "acceleration", "speed_limit"])
+                                         "acceleration", "speed_limit", "no_red_entry"])
         axes = figures["braking_comfort"].axes[0]
         self.assertEqual(axes.get_ylabel(), "f(t) (m/s2)")
         self.assertIn("threshold -3.4 m/s2", _labels(axes))

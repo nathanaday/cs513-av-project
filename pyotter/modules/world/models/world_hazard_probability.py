@@ -11,7 +11,7 @@ import math
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from ....core.models.world_hazard_library import PEDESTRIAN
+from ....core.models.world_hazard_library import PEDESTRIAN, RED_LIGHT_RUNNER
 from ....core.models.world_road_graph import (
     ConditionForecast, RoadGraphError, RoadSegment, WorldRoadGraph, severity_of_level,
 )
@@ -38,6 +38,19 @@ class WorldHazardProbability:
         ahead_on_road: The chance that a pedestrian outside a junction waits
             for the car instead of crossing right away.
         ahead_in_junction: The same, in a junction.
+        signals: Whether the map's traffic lights are in force: the car stops
+            at red. Required with traffic or red-light runners.
+        traffic_per_km: Traffic cars per km of lane, on every lane.
+        traffic_hotspots: (junction id, factor) pairs for junctions with more
+            traffic: the factor multiplies the density on the junction's lanes
+            and on the roads into and out of it, as far as the next junction.
+        traffic_variability: A run's traffic level is drawn evenly from 1 plus
+            or minus this.
+        red_light_runs_per_junction_s: Red-light runners entering each
+            junction with traffic lights, per second. The junction's
+            light-controlled lanes share it evenly.
+        runner_hotspots: (junction id, factor) pairs for junctions with more
+            red-light runners.
     """
 
     name: str
@@ -48,6 +61,12 @@ class WorldHazardProbability:
     time_of_day_h: float | None = None
     ahead_on_road: float = PEDESTRIANS.ahead_on_road
     ahead_in_junction: float = PEDESTRIANS.ahead_in_junction
+    signals: bool = False
+    traffic_per_km: float = 0.0
+    traffic_hotspots: tuple[tuple[int, float], ...] = ()
+    traffic_variability: float = 0.0
+    red_light_runs_per_junction_s: float = 0.0
+    runner_hotspots: tuple[tuple[int, float], ...] = ()
 
     def __post_init__(self) -> None:
         factors = [self.pedestrians_per_km_s, self.junction_factor] + [factor for _, factor in self.hotspots]
@@ -55,6 +74,14 @@ class WorldHazardProbability:
             raise RoadGraphError(f"{self.name}: pedestrian rates and factors must be 0 or more")
         if not all(0.0 <= value <= 1.0 for value in (self.ahead_on_road, self.ahead_in_junction)):
             raise RoadGraphError(f"{self.name}: ahead probabilities must be between 0 and 1")
+        rates = [self.traffic_per_km, self.red_light_runs_per_junction_s]
+        rates += [factor for _, factor in self.traffic_hotspots + self.runner_hotspots]
+        if any(not math.isfinite(value) or value < 0.0 for value in rates):
+            raise RoadGraphError(f"{self.name}: traffic and red-light-runner rates and factors must be 0 or more")
+        if not 0.0 <= self.traffic_variability <= 1.0:
+            raise RoadGraphError(f"{self.name}: traffic variability must be between 0 and 1")
+        if (self.traffic_per_km > 0.0 or self.red_light_runs_per_junction_s > 0.0) and not self.signals:
+            raise RoadGraphError(f"{self.name}: traffic and red-light runners need signals")
 
     def pedestrian_probability(self, segment: RoadSegment) -> float:
         """The chance per second that a pedestrian starts on a segment.
@@ -71,27 +98,70 @@ class WorldHazardProbability:
         """The chance that a pedestrian on this segment waits for the car."""
         return self.ahead_in_junction if segment.in_junction else self.ahead_on_road
 
+    def traffic_densities(self, graph: WorldRoadGraph) -> dict[str, float]:
+        """The traffic density of each segment, in cars per km of lane, by segment id.
+
+        A hotspot's factor applies to the junction's lanes and to the roads
+        into and out of it, as far as the next junction. Where two hotspots
+        meet, the larger factor applies.
+        """
+        factors: dict[str, float] = {}
+        predecessors = graph.predecessors()
+        for junction_id, factor in self.traffic_hotspots:
+            for lane in graph.segments_in_junction(junction_id):
+                around = [lane.id]
+                around += _road_from(lane.id, lambda sid: graph.get_segment(sid).successors, graph)
+                around += _road_from(lane.id, lambda sid: predecessors[sid], graph)
+                for sid in around:
+                    factors[sid] = max(factors.get(sid, 0.0), factor)
+        return {sid: self.traffic_per_km * factors.get(sid, 1.0) for sid in graph.segments}
+
+    def runner_probability(self, graph: WorldRoadGraph, segment: RoadSegment) -> float:
+        """The chance per second that a red-light runner enters a segment.
+
+        Only a junction lane with a traffic light has one. The junction's rate
+        is shared evenly by its light-controlled lanes.
+        """
+        if not graph.has_signal(segment.id):
+            return 0.0
+        rate = self.red_light_runs_per_junction_s * dict(self.runner_hotspots).get(segment.junction_id, 1.0)
+        return 1.0 - math.exp(-rate / len(graph.signal_lanes_in(segment.junction_id)))
+
     def apply(self, graph: WorldRoadGraph) -> None:
         """Replace the graph's forecast with this one.
 
         Raises:
-            RoadGraphError: If a hotspot is not a junction of the graph, or a
-                value is out of range.
+            RoadGraphError: If a hotspot is not a junction of the graph, a
+                value is out of range, or signals are wanted on a map with no
+                known traffic lights.
         """
-        for junction_id, _ in self.hotspots:
+        for junction_id, _ in self.hotspots + self.traffic_hotspots + self.runner_hotspots:
             graph.get_junction(junction_id)
         graph.clear_hazard_probabilities()
+        graph.set_signals(self.signals)
+        densities = self.traffic_densities(graph) if self.traffic_per_km > 0.0 else {}
+        graph.traffic_variability = self.traffic_variability if densities else 0.0
         for segment in graph.get_segments():
+            segment.traffic_per_km = densities.get(segment.id, 0.0)
             probability = self.pedestrian_probability(segment)
             if probability > 0.0:
                 segment.assign_hazard_probability([(PEDESTRIAN, probability, self.ahead_probability(segment))])
+            runner = self.runner_probability(graph, segment)
+            if runner > 0.0:
+                segment.assign_hazard_probability([(RED_LIGHT_RUNNER, runner)])
         for forecast in self.conditions:
             graph.set_condition(forecast.hazard_id, probability=forecast.probability,
                                 severity=forecast.severity, variability=forecast.variability)
         graph.set_time_of_day(self.time_of_day_h)
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        """The recipe as plain data. The traffic and signal fields are left out while unset."""
+        data = asdict(self)
+        for key in ("signals", "traffic_per_km", "traffic_hotspots", "traffic_variability",
+                    "red_light_runs_per_junction_s", "runner_hotspots"):
+            if not data[key]:
+                del data[key]
+        return data
 
     @classmethod
     def from_dict(cls, data: dict) -> WorldHazardProbability:
@@ -104,6 +174,8 @@ class WorldHazardProbability:
             fields = dict(data)
             fields["hotspots"] = tuple((int(junction_id), float(factor)) for junction_id, factor in data["hotspots"])
             fields["conditions"] = tuple(ConditionForecast(**raw) for raw in data["conditions"])
+            for key in ("traffic_hotspots", "runner_hotspots"):
+                fields[key] = tuple((int(junction_id), float(factor)) for junction_id, factor in data.get(key, ()))
             return cls(**fields)
         except (KeyError, TypeError, ValueError) as error:
             raise RoadGraphError(f"malformed forecast: {error}") from None
@@ -152,6 +224,8 @@ class WorldHazardProbability:
         settings = dict(values.items())
         hotspots = settings.get("hotspots")
         conditions = settings.get("conditions")
+        traffic_hotspots = settings.get("traffic_hotspots")
+        runner_hotspots = settings.get("runner_hotspots")
         return cls(
             name=name,
             pedestrians_per_km_s=float(settings.get("pedestrians_per_km_s", 0.0)),
@@ -161,7 +235,31 @@ class WorldHazardProbability:
             time_of_day_h=settings.get("time_of_day_h"),
             ahead_on_road=float(settings.get("ahead_on_road", PEDESTRIANS.ahead_on_road)),
             ahead_in_junction=float(settings.get("ahead_in_junction", PEDESTRIANS.ahead_in_junction)),
+            signals=bool(settings.get("signals", False)),
+            traffic_per_km=float(settings.get("traffic_per_km", 0.0)),
+            traffic_hotspots=_factors(traffic_hotspots),
+            traffic_variability=float(settings.get("traffic_variability", 0.0)),
+            red_light_runs_per_junction_s=float(settings.get("red_light_runs_per_junction_s", 0.0)),
+            runner_hotspots=_factors(runner_hotspots),
         )
+
+
+def _factors(raw) -> tuple[tuple[int, float], ...]:
+    """(junction id, factor) pairs from a mapping in `config.yaml`, or none."""
+    return tuple((int(key), float(factor)) for key, factor in raw.items()) if raw else ()
+
+
+def _road_from(lane_id: str, neighbors, graph: WorldRoadGraph) -> list[str]:
+    """The road segments reached from a junction lane in one direction, as far as the next junction."""
+    found = []
+    pending = list(neighbors(lane_id))
+    while pending:
+        sid = pending.pop()
+        if sid in found or graph.get_segment(sid).in_junction:
+            continue
+        found.append(sid)
+        pending.extend(neighbors(sid))
+    return found
 
 
 def _condition(hazard_id: str, raw) -> ConditionForecast:
