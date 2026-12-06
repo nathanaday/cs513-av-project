@@ -1,7 +1,7 @@
 """Store a set of scenarios that each change one thing, on a new Town10 route.
 
 Every world uses the same route (spawn point 35 to 2) and the same pedestrian
-hotspots, so that a difference between two scenarios comes from the one thing
+rate on every lane of the map, so that a difference between two scenarios comes from the one thing
 that differs. Each world is written once per driver (naive, cautious, risk-aware).
 
     python make_scenarios.py            # stores runs/v1/scenarios/town10-r35to2-*.json
@@ -17,6 +17,7 @@ from pyotter import Driver, Planner, World
 from pyotter.core import DrivingSafetyReq, WorldHazardLibrary, WorldRoadGraph
 from pyotter.modules.driver import DriverModel, ScenarioStore
 from pyotter.modules.planner import PlannerConfig
+from pyotter.modules.world import WorldHazardProbability
 
 STORE = ScenarioStore(Path("runs"))
 ORIGIN, DESTINATION = 35, 2
@@ -24,8 +25,8 @@ DURATION_S = 300.0             # long enough for a car that crawls through thick
 MODES = ("naive", "cautious", "risk-aware")
 RISK_SCALE = 2
 PEDESTRIAN_WEIGHT = 20.0
-# Pedestrian chance per second on every lane of the first two junctions the quickest route crosses.
-HOTSPOT_PROBABILITIES = (0.03, 0.01)
+# Pedestrians start anywhere on the map, at the world's clear-noon rate (see config.yaml).
+PEDESTRIANS = WorldHazardProbability("pedestrians", pedestrians_per_km_s=0.02, junction_factor=2.0)
 
 NOON, LOW_SUN = 12.0, 17.5
 
@@ -38,25 +39,16 @@ WORLDS = {
 }
 
 
-def build_graph(hazards: WorldHazardLibrary, wet, fog, time_of_day_h: float) -> tuple[WorldRoadGraph, list[int]]:
-    """The Town10 graph with this world's forecast, and the junctions given pedestrian hotspots."""
+def build_graph(hazards: WorldHazardLibrary, wet, fog, time_of_day_h: float) -> WorldRoadGraph:
+    """The Town10 graph with this world's forecast: pedestrians on every lane, and its conditions."""
     graph = WorldRoadGraph.from_template("town10")
-    quickest = Planner.route(graph.spawn_points[ORIGIN], graph.spawn_points[DESTINATION], graph, mode="naive")
-    junctions = []
-    for step in quickest.steps:
-        junction = graph.get_segment(step.segment_id).junction_id
-        if junction is not None and junction not in junctions:
-            junctions.append(junction)
-    hotspots = junctions[:len(HOTSPOT_PROBABILITIES)]
-    for junction, probability in zip(hotspots, HOTSPOT_PROBABILITIES):
-        for lane in graph.segments_in_junction(junction):
-            lane.assign_hazard_probability([(hazards.pedestrian, probability)])
+    PEDESTRIANS.apply(graph)
     for hazard, forecast in ((hazards.wet_road, wet), (hazards.low_visibility, fog)):
         if forecast is not None:
             probability, severity, variability = forecast
             graph.set_condition(hazard, probability=probability, severity=severity, variability=variability)
     graph.set_time_of_day(time_of_day_h)
-    return graph, hotspots
+    return graph
 
 
 def main() -> int:
@@ -69,13 +61,13 @@ def main() -> int:
     config = PlannerConfig(weights={"pedestrian": PEDESTRIAN_WEIGHT})
     written = []
     for world, (wet, fog, time_of_day_h, seeds) in WORLDS.items():
-        graph, hotspots = build_graph(hazards, wet, fog, time_of_day_h)
+        graph = build_graph(hazards, wet, fog, time_of_day_h)
         origin, destination = graph.spawn_points[ORIGIN], graph.spawn_points[DESTINATION]
         for seed in seeds:
             spawns = World.roll_hazards(graph, hazards, seed=seed, duration_s=DURATION_S)
             conditions = ", ".join(f"{c.hazard_id} {c.severity:.2f}" for c in spawns.conditions) or "none"
             sun = f"sun {spawns.sun.strength:.2f}" if spawns.sun else "no sun"
-            print(f"{world:10} seed {seed:4}: hotspots {hotspots}, {conditions}, {sun}, "
+            print(f"{world:10} seed {seed:4}: {conditions}, {sun}, "
                   f"{len(spawns.events)} pedestrian starts")
             stem = f"town10-r{ORIGIN}to{DESTINATION}-{world}"
             for mode in MODES:
