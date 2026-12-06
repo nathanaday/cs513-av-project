@@ -123,7 +123,8 @@ scenarios:
       junction_factor: 3.0
       hotspots: {841: 8.0, 532: 8.0}
       signals: true
-      traffic_per_km: 4.0
+      # light traffic, as in morning-sun: a traffic car that stands in the crowd holds the car behind it
+      traffic_per_km: 2.0
   market-crowd:
     map: town03
     condition: crowds
