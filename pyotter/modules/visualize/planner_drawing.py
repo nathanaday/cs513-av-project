@@ -21,6 +21,16 @@ def draw_route_map(axes, graph: WorldRoadGraph, route: PlannerComputedWaypoints,
         if segment.hazard_probabilities:
             axes.plot([point.x for point in segment.centerline], [point.y for point in segment.centerline],
                       color=THEME.grid, linewidth=7.0, solid_capstyle="round", zorder=0.5)
+    draw_route(axes, graph, route, ramp, scale)
+    style_map(axes, route_name(route), [route_text(route), f"predicted penalty {route.predicted_penalty:.1f}"])
+
+
+def route_text(route: PlannerComputedWaypoints) -> str:
+    return f"{route.estimated_time_s:.0f} s · {route.distance_m:.0f} m · {len(route.steps)} segments"
+
+
+def draw_route(axes, graph: WorldRoadGraph, route: PlannerComputedWaypoints, ramp, scale) -> None:
+    """Draw the route's lanes shaded by target speed, with A at the origin and B at the destination."""
     for step in route.steps:
         points = graph.segments[step.segment_id].points_between(step.start_offset_m, step.end_offset_m)
         axes.plot([point[0] for point in points], [point[1] for point in points],
@@ -29,10 +39,6 @@ def draw_route_map(axes, graph: WorldRoadGraph, route: PlannerComputedWaypoints,
         x, y, _ = graph.get_segment(position.segment_id).point_at(position.offset_m)
         axes.scatter([x], [y], s=210, color=THEME.ink, edgecolors=THEME.surface, linewidths=1.6, zorder=5)
         axes.text(x, y, name, color=THEME.surface, fontsize=9, fontweight="bold", ha="center", va="center", zorder=6)
-    style_map(axes, route_name(route), [
-        f"{route.estimated_time_s:.0f} s · {route.distance_m:.0f} m · {len(route.steps)} segments",
-        f"predicted penalty {route.predicted_penalty:.1f}",
-    ])
 
 
 def draw_event_key(axes, tools) -> None:

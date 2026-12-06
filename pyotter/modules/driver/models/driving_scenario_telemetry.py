@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -9,6 +11,7 @@ from ....core.utilities.config import CONFIG
 from ....core.utilities.json_file import read_json, write_json
 from ....core.utilities.text_enum import TextEnum
 from .driver_model import DriverModel
+from .road_user_track import RoadUserTrack
 
 NO_GAP_M = 1000.0
 
@@ -66,12 +69,18 @@ class TelemetryEventKind(TextEnum):
     Attributes:
         HAZARD_STARTED: A rolled event began in the simulator.
         HAZARD_BLOCKED: A rolled event could not begin, because its place was occupied.
+        HAZARD_TRIGGERED: A started pedestrian that was waiting for the car began to move,
+            with the car's distance. `gave_up` is set if it moved because it waited too long.
+        HAZARD_SEEN: A started pedestrian came into the driver's sight after being out of it:
+            within its sight radius, with nothing solid between the driver's eye and it.
         HAZARD_ENDED: A started event finished.
     """
 
     COLLISION = "collision"
     HAZARD_STARTED = "hazard_started"
     HAZARD_BLOCKED = "hazard_blocked"
+    HAZARD_TRIGGERED = "hazard_triggered"
+    HAZARD_SEEN = "hazard_seen"
     HAZARD_ENDED = "hazard_ended"
     ARRIVED = "arrived"
 
@@ -92,15 +101,20 @@ class DrivingScenarioTelemetry:
     """The record of one run.
 
     Attributes:
-        scenario_fingerprint: The fingerprint of the scenario file that was
-            driven, or empty for a scenario that was never saved.
+        scenario_fingerprint: The fingerprint of the scenario manifest that was
+            driven, or empty for a scenario that was never stored.
+        scenario_inputs: The fingerprints of that scenario's forecast, spawns
+            and route files, by those names, or empty for one never stored.
         route_mode: The mode of the route that was driven.
         route_risk_scale: The risk scale of that route.
         driver: The driver the run was driven with.
         delta_s: The length of one simulation tick.
         conditions: The severity of each condition in the run, by name.
-        provenance: Where the run was driven: client, server and host.
+        provenance: Where the run was driven: client, server and host, and for
+            a recorded drive, under `hood_camera`, the name of the frames folder.
         signals: Equal-length columns, one value per tick.
+        road_users: The path of each other road user while it was in the run.
+            Runs recorded before road users were tracked have none.
     """
 
     scenario_name: str
@@ -116,7 +130,9 @@ class DrivingScenarioTelemetry:
     outcome: Outcome = Outcome.ERROR
     signals: dict[Signal, list[float]] = field(default_factory=_empty_signals)
     events: list[TelemetryEvent] = field(default_factory=list)
+    road_users: list[RoadUserTrack] = field(default_factory=list)
     scenario_fingerprint: str = ""
+    scenario_inputs: dict[str, str] = field(default_factory=dict)
     schema_version: int = CONFIG.schema_version
 
     def __post_init__(self) -> None:
@@ -159,6 +175,17 @@ class DrivingScenarioTelemetry:
         lengths = {len(column) for column in self.signals.values()}
         if set(self.signals) != set(Signal) or len(lengths) != 1:
             raise ValueError("telemetry needs every signal, all of the same length")
+        for column in self.signals.values():
+            if not isinstance(column, list) or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in column):
+                raise ValueError("telemetry signals must be lists of finite numbers")
+        if self.scenario_fingerprint and not re.fullmatch(r"[a-f0-9]{64}", self.scenario_fingerprint):
+            raise ValueError("invalid scenario fingerprint")
+        if self.scenario_inputs and (set(self.scenario_inputs) != {"forecast", "spawns", "route"}
+                                     or not all(re.fullmatch(r"[a-f0-9]{64}", value)
+                                                for value in self.scenario_inputs.values())):
+            raise ValueError("invalid scenario input fingerprints")
+        for track in self.road_users:
+            track.validate()
 
     def to_dict(self) -> dict:
         data = asdict(self)
@@ -172,10 +199,15 @@ class DrivingScenarioTelemetry:
     def from_dict(cls, data: dict) -> DrivingScenarioTelemetry:
         """Build and validate telemetry from the output of `to_dict`.
 
+        Data without `road_users`, written before road users were tracked,
+        reads as a run with none.
+
         Raises:
             ValueError: If a signal, outcome or event kind is unknown, or the
                 signals are incomplete.
         """
+        if data.get("schema_version") != CONFIG.schema_version:
+            raise ValueError(f"telemetry has schema version {data.get('schema_version')}, expected {CONFIG.schema_version}")
         fields = dict(data)
         fields["driver"] = DriverModel.from_dict(data["driver"])
         fields["outcome"] = Outcome(data["outcome"])
@@ -183,6 +215,7 @@ class DrivingScenarioTelemetry:
         fields["events"] = [
             TelemetryEvent(raw["time_s"], TelemetryEventKind(raw["kind"]), raw["detail"]) for raw in data["events"]
         ]
+        fields["road_users"] = [RoadUserTrack(**raw) for raw in data.get("road_users", [])]
         telemetry = cls(**fields)
         telemetry.validate()
         return telemetry

@@ -1,36 +1,47 @@
 """Command line for pyotter: drive a scenario on a CARLA server, and evaluate its telemetry.
 
-    python -m pyotter drive scenario.json.gz
+    python -m pyotter drive runs/v1/scenarios/NAME.SHORT.json
+    python -m pyotter drive runs/v1/scenarios/NAME.SHORT.json --record
+    python -m pyotter video runs/v1/scenarios/NAME.SHORT.json --hud
     python -m pyotter evaluate runs/*-telemetry.json.gz
 """
 
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
 from pathlib import Path
 
 from .core.utilities.config import CONFIG
 from .modules.driver.driver import Driver
 from .modules.driver.models.driving_safety_evaluation import DrivingSafetyEvaluation
-from .modules.driver.models.driving_scenario import DrivingScenario
 from .modules.driver.models.driving_scenario_telemetry import DrivingScenarioTelemetry
+from .modules.driver.models.scenario_manifest import SHORT
+from .modules.driver.scenario_store import ScenarioStore
 
 
 def main(argv: list[str] | None = None) -> int:
     """Run one command.
 
     Returns:
-        The exit status: 0, or 1 when `evaluate` finds a breached requirement.
+        The exit status: 0, or 1 when `evaluate` finds a breached requirement
+        or `video` finds no ffmpeg.
     """
     parser = _parser()
     args = parser.parse_args(argv)
     if args.command == "wait":
         return _wait(args)
-    if args.command == "drive":
-        if args.output and len(args.scenarios) > 1 and args.output.suffix:
+    if args.command in ("drive", "video"):
+        if args.output and len(args.scenarios) > 1 and args.output.suffix and not args.output.is_dir():
             parser.error("with several scenarios, --output must be a folder")
+        targets = [_telemetry_path(path, args.output) for path in args.scenarios]
+        if len(set(targets)) != len(targets):
+            parser.error("these scenarios share an output filename; drive each with its own --output")
+    if args.command == "drive":
         return _drive(args)
+    if args.command == "video":
+        return _video(args)
     return _evaluate(args)
 
 
@@ -40,11 +51,20 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"pyotter {CONFIG.version}")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    drive = commands.add_parser("drive", help="drive scenario files on a running CARLA server and save their telemetry")
-    drive.add_argument("scenarios", nargs="+", type=Path)
-    drive.add_argument("-o", "--output", type=Path,
-                       help="telemetry file for one scenario, or a folder (default: beside each scenario)")
+    drive = commands.add_parser("drive", help="drive stored scenarios on a running CARLA server and save their telemetry")
+    _add_scenario_options(drive)
+    drive.add_argument("--record", action="store_true",
+                       help="also record the hood camera to NAME-hood/ and NAME-hood.mp4 beside the telemetry; "
+                            "needs a server that renders")
+    _add_keep_frames_option(drive)
+    _add_hud_option(drive)
     _add_server_options(drive, CONFIG.carla.drive_timeout_s)
+
+    video = commands.add_parser("video", help="encode the hood camera frames of recorded drives to mp4; "
+                                              "takes the scenarios and --output the drive was given")
+    _add_scenario_options(video)
+    _add_keep_frames_option(video)
+    _add_hud_option(video)
 
     evaluate = commands.add_parser("evaluate", help="check telemetry files against the safety requirements")
     evaluate.add_argument("telemetry", nargs="+", type=Path)
@@ -55,6 +75,23 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _add_keep_frames_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--keep-frames", action="store_true",
+                        help="keep the hood camera's frames once the video is written")
+
+
+def _add_hud_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--hud", action="store_true",
+                        help="also write NAME-hood-hud.mp4, the video with the run's telemetry drawn over it; "
+                             "needs matplotlib, and works on a video whose frames are gone")
+
+
+def _add_scenario_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("scenarios", nargs="+", type=Path)
+    parser.add_argument("-o", "--output", type=Path,
+                        help="telemetry file for one scenario, or a folder (default: beside each scenario)")
+
+
 def _add_server_options(parser: argparse.ArgumentParser, timeout_s: float) -> None:
     parser.add_argument("--host", default=CONFIG.carla.host)
     parser.add_argument("--port", type=int, default=CONFIG.carla.port)
@@ -63,8 +100,27 @@ def _add_server_options(parser: argparse.ArgumentParser, timeout_s: float) -> No
 
 def _beside(path: Path, suffix: str) -> Path:
     """A file beside another, named after it: `run.json.gz` gives `run-telemetry.json.gz`."""
-    stem = path.name.split(".")[0]
+    stem = path.name.removesuffix(".gz").removesuffix(".json").removesuffix("-telemetry")
     return path.with_name(f"{stem}{suffix}")
+
+
+def _telemetry_path(scenario: Path, output: Path | None) -> Path:
+    """Where a scenario's telemetry goes: beside it, or at or in `--output`."""
+    stem = scenario.name.removesuffix(".gz").removesuffix(".json")
+    name, _, short = stem.rpartition(".")
+    if name and len(short) == SHORT and all(c in "0123456789abcdef" for c in short):
+        stem = name
+    path = scenario.with_name(f"{stem}-telemetry.json.gz")
+    if output and output.suffix and not output.is_dir():
+        return output
+    if output:
+        return output / path.name
+    return path
+
+
+def _recording_folder(telemetry: Path) -> Path:
+    """The hood camera's frames folder beside a telemetry file: `run-telemetry.json.gz` gives `run-hood/`."""
+    return _beside(telemetry, "-hood")
 
 
 def _wait(args: argparse.Namespace) -> int:
@@ -77,18 +133,67 @@ def _wait(args: argparse.Namespace) -> int:
 
 def _drive(args: argparse.Namespace) -> int:
     for path in args.scenarios:
-        scenario = DrivingScenario.load(path)
-        output = _beside(path, "-telemetry.json.gz")
-        if args.output and args.output.suffix:
-            output = args.output
-        elif args.output:
-            output = args.output / output.name
+        scenario = ScenarioStore.of(path).load(path)
+        output = _telemetry_path(path, args.output)
+        frames = _recording_folder(output) if args.record else None
         print(f"=== {path}")
-        telemetry = Driver.run(scenario, host=args.host, port=args.port, timeout_s=args.timeout)
+        telemetry = Driver.run(scenario, host=args.host, port=args.port, timeout_s=args.timeout, record=frames)
         telemetry.save(output)
         print(f"telemetry: {output}")
         print(Driver.evaluate(telemetry).summary())
+        if not frames:
+            continue
+        if Driver.video(frames, telemetry.delta_s, args.keep_frames):
+            _hud(telemetry, frames, args.hud)
+        else:
+            hud = " --hud" if args.hud else ""
+            print(f"or, where ffmpeg is installed: python -m pyotter video {_video_arguments(path, args.output)}{hud}")
     return 0
+
+
+def _video_arguments(scenario: Path, output: Path | None) -> str:
+    if output:
+        return f"{scenario} -o {output}"
+    return str(scenario)
+
+
+def _video(args: argparse.Namespace) -> int:
+    """Encode each recording's frames, then draw the display over its video if asked.
+
+    A recording whose frames were already encoded and removed is skipped,
+    unless `--hud` asks for its display, which is drawn over the video it left.
+    """
+    status = 0
+    for path in args.scenarios:
+        output = _telemetry_path(path, args.output)
+        telemetry = DrivingScenarioTelemetry.load(output)
+        frames = _recording_folder(output)
+        encoded_before = args.hud and Driver.video_of(frames).exists() and not Driver.has_frames(frames)
+        if not encoded_before and not Driver.video(frames, telemetry.delta_s, args.keep_frames):
+            status = 1
+            continue
+        if not _hud(telemetry, frames, args.hud):
+            status = 1
+    return status
+
+
+def _hud(telemetry: DrivingScenarioTelemetry, frames: Path, asked: bool) -> bool:
+    """Draw the run's display over the video of a frames folder, if asked.
+
+    Returns:
+        False if the display was asked for and could not be drawn.
+    """
+    if not asked:
+        return True
+    from .modules.visualize.visualize import Visualize
+
+    try:
+        output = Visualize.hud(telemetry, Driver.video_of(frames))
+    except (ImportError, FileNotFoundError, subprocess.CalledProcessError) as error:
+        print(f"no display drawn: {error}")
+        return False
+    print(f"video with display: {output}")
+    return True
 
 
 def _evaluate(args: argparse.Namespace) -> int:

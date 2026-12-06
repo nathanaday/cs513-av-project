@@ -11,7 +11,8 @@ dependencies = ["PyYAML>=6.0"]
 
 [project.optional-dependencies]
 view = ["matplotlib>=3.8"]
-notebook = ["matplotlib>=3.8", "ipykernel"]
+replay = ["rerun-sdk>=0.44; python_version >= '3.11'"]
+notebook = ["matplotlib>=3.8", "rerun-sdk>=0.44; python_version >= '3.11'", "ipykernel"]
 
 [tool.setuptools.packages.find]
 include = ["pyotter*"]

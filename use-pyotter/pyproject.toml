@@ -11,18 +11,17 @@ dependencies = [
     "pyotter",
     "huggingface_hub>=1.0",
     "rich>=13",
+    "matplotlib>=3.8",
 ]
 
 [project.optional-dependencies]
-notebook = ["matplotlib>=3.8", "ipykernel"]
+notebook = ["rerun-sdk>=0.44; python_version >= '3.11'", "ipykernel"]
 
 [project.scripts]
 carla-server = "otterlab.cli:carla_server"
 otter-drive = "otterlab.cli:otter_drive"
-otter-scenarios = "otterlab.cli:otter_scenarios"
-otter-results = "otterlab.cli:otter_results"
+otter = "otterlab.cli:otter"
 otter-check = "otterlab.cli:otter_check"
-otter-build = "otterlab.cli:otter_build"
 
 [tool.uv.sources]
 pyotter = { path = "..", editable = true }

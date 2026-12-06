@@ -5,6 +5,7 @@ from __future__ import annotations
 from ...core.models.world_hazard_library import WorldHazardLibrary
 from ...core.models.world_road_graph import RoadGraphError, WorldRoadGraph
 from ...core.utilities.config import CONFIG
+from .models.forecast_summary import ForecastSummary
 from .models.world_hazard_probability import WorldHazardProbability
 from .models.world_hazard_spawns import WorldHazardSpawns
 from .utilities import check_forecast, roll_conditions, roll_events, sun_glare
@@ -34,6 +35,31 @@ class World:
             forecast = WorldHazardProbability.from_config(forecast)
         forecast.apply(graph)
         return forecast
+
+    @staticmethod
+    def forecast_template(template: str, forecast: WorldHazardProbability | str) -> WorldRoadGraph:
+        """A map template with a forecast on it.
+
+        Args:
+            template: The template's name, such as "town10".
+            forecast: A forecast, or the name of one in `config.yaml`.
+
+        Raises:
+            RoadGraphError: If the template or the forecast is unknown, or the forecast does not fit the map.
+        """
+        graph = WorldRoadGraph.from_template(template)
+        World.forecast(graph, forecast)
+        return graph
+
+    @staticmethod
+    def identify_forecast(graph: WorldRoadGraph) -> str | None:
+        """The named forecast in `config.yaml` that a graph carries, or None if it carries none of them."""
+        return WorldHazardProbability.identify(graph)
+
+    @staticmethod
+    def summarize(graph: WorldRoadGraph) -> ForecastSummary:
+        """The forecast on a graph in a few numbers: its name if it has one, its conditions, and each event's reach."""
+        return ForecastSummary.of(graph)
 
     @staticmethod
     def check_forecast(graph: WorldRoadGraph, library: WorldHazardLibrary) -> None:

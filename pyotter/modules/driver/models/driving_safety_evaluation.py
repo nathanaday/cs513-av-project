@@ -6,6 +6,7 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from ....core.utilities.json_file import write_bytes
 from ....core.utilities.stl import Formula, Trace, always
 from .driving_scenario_telemetry import Outcome, Signal
 
@@ -138,8 +139,28 @@ class DrivingSafetyEvaluation:
             raw["satisfied"] = result.satisfied
         return data
 
+    @classmethod
+    def load(cls, path: str | Path) -> DrivingSafetyEvaluation:
+        """Read the recorded verdicts without re-evaluating them under today's requirements."""
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("expected an evaluation object")
+        verdict = data.pop("satisfied")
+        results = []
+        for raw in data.pop("requirements"):
+            stored = dict(raw)
+            satisfied = stored.pop("satisfied")
+            result = RequirementResult(**stored)
+            if result.satisfied is not satisfied:
+                raise ValueError(f"inconsistent verdict for {result.name}")
+            results.append(result)
+        data["outcome"] = Outcome(data["outcome"])
+        evaluation = cls(requirements=tuple(results), **data)
+        if not results or evaluation.satisfied is not verdict:
+            raise ValueError("inconsistent evaluation verdict")
+        return evaluation
+
     def save(self, path: str | Path) -> None:
         """Write the evaluation as indented JSON, for reading."""
-        path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(self.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        text = json.dumps(self.to_dict(), indent=2, sort_keys=True) + "\n"
+        write_bytes(Path(path), text.encode("utf-8"))

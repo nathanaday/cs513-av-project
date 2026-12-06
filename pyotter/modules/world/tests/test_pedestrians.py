@@ -9,6 +9,11 @@ from pyotter.core.utilities.config import CONFIG
 from pyotter.modules.world import WorldHazardProbability, WorldHazardSpawns
 
 
+def trigger_m(event):
+    """How close the car comes before the pedestrian moves, or None if it moves at its start time."""
+    return None if event.motion is None else event.motion.trigger_m
+
+
 class StepOut(unittest.TestCase):
     def setUp(self):
         self.hazards = WorldHazardLibrary()
@@ -31,15 +36,17 @@ class StepOut(unittest.TestCase):
         never = self.roll(replace(self.forecast, ahead_on_road=0.0, ahead_in_junction=0.0))
         often = self.roll(self.forecast)
         self.assertEqual([(e.position, e.start_s) for e in never.events], [(e.position, e.start_s) for e in often.events])
-        self.assertTrue(all(event.ahead_m is None for event in never.events))
+        self.assertTrue(all(event.motion is None for event in never.events))
 
     def test_about_the_chance_wait_and_each_within_the_distance_range(self):
         spawns = self.roll(replace(self.forecast, ahead_in_junction=0.6))
-        waiting = [event for event in spawns.events if event.ahead_m is not None]
+        waiting = [event for event in spawns.events if trigger_m(event) is not None]
         self.assertGreater(len(spawns.events), 500)
         self.assertAlmostEqual(len(waiting) / len(spawns.events), 0.6, delta=0.05)
         near_m, far_m = CONFIG.world.pedestrians.ahead_m
-        self.assertTrue(all(near_m <= event.ahead_m <= far_m for event in waiting))
+        self.assertTrue(all(near_m <= trigger_m(event) <= far_m for event in waiting))
+        give_up_s = CONFIG.world.pedestrians.give_up_s
+        self.assertTrue(all(event.motion.give_up_s == give_up_s for event in waiting))
 
     def test_the_same_seed_gives_the_same_pedestrians(self):
         self.assertEqual(self.roll(self.forecast), self.roll(self.forecast))
@@ -53,8 +60,8 @@ class StepOut(unittest.TestCase):
             self.assertEqual(WorldHazardSpawns.load(path), spawns)
         data = spawns.to_dict()
         for event in data["events"]:
-            del event["ahead_m"]
-        self.assertTrue(all(event.ahead_m is None for event in WorldHazardSpawns.from_dict(data).events))
+            event.pop("motion", None)
+        self.assertTrue(all(event.motion is None for event in WorldHazardSpawns.from_dict(data).events))
 
     def test_the_forecast_hash_counts_the_chance_of_waiting(self):
         World.forecast(self.graph, self.forecast)
