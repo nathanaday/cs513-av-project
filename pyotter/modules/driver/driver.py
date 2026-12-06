@@ -77,6 +77,18 @@ class Driver:
         return run_scenario(scenario, host=host, port=port, timeout_s=timeout_s, record=record)
 
     @staticmethod
+    def export_map(map_name: str, *, host: str = CONFIG.carla.host, port: int = CONFIG.carla.port,
+                   timeout_s: float = CONFIG.carla.load_timeout_s) -> tuple[WorldRoadGraph, tuple[str, ...]]:
+        """Read a map's road graph, and the lanes its traffic lights control, from a running CARLA server.
+
+        Args:
+            map_name: The map as CARLA names it, such as "Town05_Opt". The server loads it.
+        """
+        from .carla_runner import export_map
+
+        return export_map(map_name, host=host, port=port, timeout_s=timeout_s)
+
+    @staticmethod
     def video(frames: Path, delta_s: float, keep_frames: bool = False) -> bool:
         """Encode a recorded drive's frames to an mp4 beside their folder, playing in real time.
 

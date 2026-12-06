@@ -13,6 +13,7 @@ carla:
   port: 2000
   traffic_manager_port: 8000
   drive_timeout_s: 60.0         # client timeout while driving a scenario
+  load_timeout_s: 180.0         # client timeout while the server loads a map for `export-map`
   wait_timeout_s: 300.0         # how long `wait` keeps trying to reach a server
   wait_probe_timeout_s: 5.0     # client timeout of one attempt
   wait_retry_s: 2.0             # pause between attempts
@@ -172,6 +173,17 @@ planner:
 driver:
   tick_s: 0.05
   longest_tick_s: 0.1
+  # Reading a map's road graph from a CARLA server: `python -m pyotter export-map`.
+  map_export:
+    resolution_m: 2.0           # spacing of the points along a lane
+    end_tolerance_m: 0.02       # how closely the end of a lane section is found
+    # Every segment's limit. A new vehicle's limit is 30 km/h on every CARLA town, and a
+    # map's speed signs change it by the route driven, which a limit per segment cannot hold.
+    speed_limit_kmh: 30.0
+    same_start_m: 0.05          # starts of one lane id further apart than this are two stretches
+    same_point_m: 1.0e-7        # points closer than this are one point
+    successor_step_m: 0.5       # how far past a lane's end to look for the lanes that follow
+    join_gap_m: 1.0             # a following lane that starts further than this from a lane's end is left out
   model:
     detection_range_m: 60.0
     min_detection_range_m: 5.0

@@ -21,6 +21,26 @@ Global entities:
 - driving safety requirements (DSR) - the driving safety requirement spec (stopping distance, aceeleration)
 
 
+### Maps
+
+A map is a template in `templates/`: `NAME.json.gz`, a WRG with no forecast, and `NAME.signals.json`, the junction lanes its traffic lights control. `WorldRoadGraph.from_template(NAME)` loads one.
+
+| Template | CARLA map | Segments | Junctions | Junctions with lights |
+|---|---|---|---|---|
+| `town01` | Town01_Opt | 124 | 12 | 12 |
+| `town03` | Town03_Opt | 417 | 31 | 11 |
+| `town05` | Town05_Opt | 486 | 21 | 15 |
+| `town10` | Town10HD_Opt | 168 | 9 | 5 |
+
+`python -m pyotter export-map MAP NAME` reads a template from a running CARLA server, which loads the map first. The export of Town10HD_Opt gives the `town10` template segment for segment. `driver/map_export.py` holds the export and takes the server's world, so it imports no `carla`.
+
+Three facts of an exported map differ from the map in CARLA:
+
+- Every segment has a limit of 30 km/h (`driver.map_export.speed_limit_kmh`), the limit a new vehicle has on every CARLA town. Town01, Town03 and Town05 have speed signs of 30 to 90 km/h, which change a car's limit by the route it has driven. A limit per segment cannot hold that, and the car's braking and the planner's traffic constants were measured at 30 km/h.
+- The car obeys traffic lights and no stop sign. Town03 has 20 stop signs and Town05 has 33, so a junction without lights is uncontrolled for the car.
+- A successor that starts more than 1 m to the side of its lane's end is left out, because the car follows centerlines. Town03 has one, a lane merge from `r1608.s0.l-2` to `r1608.s1.l-1`. The export prints each one it leaves out.
+
+
 ### World module
 
 The world module handles risk modelling and world generation.
@@ -29,6 +49,8 @@ World module entities:
 - world hazard spawns (WHS) - the hazards that occur in one run, rolled from the probabilities and a seed
 
 The forecast is stored on the WRG, not in a separate entity. Event probabilities are per segment. Condition forecasts (chance, severity, variability) and the time of day are per world. `World.summarize(graph)` gives a forecast in a few numbers, and `World.identify_forecast(graph)` names the forecast in `config.yaml` that a graph carries, if any.
+
+A forecast places more pedestrians at named places. `hotspots` multiplies the rate in a junction, and `road_hotspots` multiplies it on every lane of a road outside the junctions, for people who cross mid-block. `ahead_on_road` sets the share of those who wait at the curb and step out in front of the car.
 
 A forecast can also put traffic on the map. `traffic_per_km` on a segment is the density of traffic cars there, and `signal_lanes` on the WRG lists the junction lanes whose traffic lights are in force. The lanes a map's lights control are a fact of the map, kept in `templates/MAP.signals.json`. The roll places each traffic car and draws its blueprint, its speed and every turn it takes, so a run draws nothing. A red-light runner is an event on a light-controlled junction lane that carries the car that runs the light.
 

@@ -33,6 +33,10 @@ class WorldHazardProbability:
             The crosswalks are at the junctions.
         hotspots: (junction id, factor) pairs for junctions busier still. The
             factor multiplies the junction factor.
+        road_hotspots: (road id, factor) pairs for roads outside junctions
+            with more pedestrians, as where people cross mid-block. The road
+            id is the OpenDRIVE road, the number after "r" in a segment id,
+            and the factor applies to every lane of it.
         conditions: The condition forecasts for the whole world.
         time_of_day_h: Hours from midnight, or None for a world with no sun.
         ahead_on_road: The chance that a pedestrian outside a junction waits
@@ -67,9 +71,11 @@ class WorldHazardProbability:
     traffic_variability: float = 0.0
     red_light_runs_per_junction_s: float = 0.0
     runner_hotspots: tuple[tuple[int, float], ...] = ()
+    road_hotspots: tuple[tuple[int, float], ...] = ()
 
     def __post_init__(self) -> None:
-        factors = [self.pedestrians_per_km_s, self.junction_factor] + [factor for _, factor in self.hotspots]
+        factors = [self.pedestrians_per_km_s, self.junction_factor]
+        factors += [factor for _, factor in self.hotspots + self.road_hotspots]
         if any(not math.isfinite(value) or value < 0.0 for value in factors):
             raise RoadGraphError(f"{self.name}: pedestrian rates and factors must be 0 or more")
         if not all(0.0 <= value <= 1.0 for value in (self.ahead_on_road, self.ahead_in_junction)):
@@ -92,6 +98,8 @@ class WorldHazardProbability:
         rate = self.pedestrians_per_km_s * segment.length_m / 1000.0
         if segment.in_junction:
             rate *= self.junction_factor * dict(self.hotspots).get(segment.junction_id, 1.0)
+        else:
+            rate *= dict(self.road_hotspots).get(segment.road_id, 1.0)
         return 1.0 - math.exp(-rate)
 
     def ahead_probability(self, segment: RoadSegment) -> float:
@@ -132,11 +140,16 @@ class WorldHazardProbability:
 
         Raises:
             RoadGraphError: If a hotspot is not a junction of the graph, a
-                value is out of range, or signals are wanted on a map with no
-                known traffic lights.
+                road hotspot is not a road outside its junctions, a value is
+                out of range, or signals are wanted on a map with no known
+                traffic lights.
         """
         for junction_id, _ in self.hotspots + self.traffic_hotspots + self.runner_hotspots:
             graph.get_junction(junction_id)
+        roads = {segment.road_id for segment in graph.get_segments() if not segment.in_junction}
+        for road_id, _ in self.road_hotspots:
+            if road_id not in roads:
+                raise RoadGraphError(f"{self.name}: road {road_id} is not a road outside the junctions")
         graph.clear_hazard_probabilities()
         graph.set_signals(self.signals)
         densities = self.traffic_densities(graph) if self.traffic_per_km > 0.0 else {}
@@ -155,10 +168,10 @@ class WorldHazardProbability:
         graph.set_time_of_day(self.time_of_day_h)
 
     def to_dict(self) -> dict:
-        """The recipe as plain data. The traffic and signal fields are left out while unset."""
+        """The recipe as plain data. The traffic, signal and road hotspot fields are left out while unset."""
         data = asdict(self)
         for key in ("signals", "traffic_per_km", "traffic_hotspots", "traffic_variability",
-                    "red_light_runs_per_junction_s", "runner_hotspots"):
+                    "red_light_runs_per_junction_s", "runner_hotspots", "road_hotspots"):
             if not data[key]:
                 del data[key]
         return data
@@ -174,8 +187,8 @@ class WorldHazardProbability:
             fields = dict(data)
             fields["hotspots"] = tuple((int(junction_id), float(factor)) for junction_id, factor in data["hotspots"])
             fields["conditions"] = tuple(ConditionForecast(**raw) for raw in data["conditions"])
-            for key in ("traffic_hotspots", "runner_hotspots"):
-                fields[key] = tuple((int(junction_id), float(factor)) for junction_id, factor in data.get(key, ()))
+            for key in ("traffic_hotspots", "runner_hotspots", "road_hotspots"):
+                fields[key] = tuple((int(place_id), float(factor)) for place_id, factor in data.get(key, ()))
             return cls(**fields)
         except (KeyError, TypeError, ValueError) as error:
             raise RoadGraphError(f"malformed forecast: {error}") from None
@@ -221,6 +234,16 @@ class WorldHazardProbability:
         values = dict(FORECASTS.items()).get(name)
         if values is None:
             raise RoadGraphError(f"unknown forecast: {name}; use one of {', '.join(cls.names())}")
+        return cls.from_settings(name, values)
+
+    @classmethod
+    def from_settings(cls, name: str, values) -> WorldHazardProbability:
+        """A forecast from settings written as the named forecasts of `config.yaml` are.
+
+        Args:
+            name: What to call the forecast.
+            values: A section of a settings file read by `load_config`.
+        """
         settings = dict(values.items())
         hotspots = settings.get("hotspots")
         conditions = settings.get("conditions")
@@ -241,11 +264,12 @@ class WorldHazardProbability:
             traffic_variability=float(settings.get("traffic_variability", 0.0)),
             red_light_runs_per_junction_s=float(settings.get("red_light_runs_per_junction_s", 0.0)),
             runner_hotspots=_factors(runner_hotspots),
+            road_hotspots=_factors(settings.get("road_hotspots")),
         )
 
 
 def _factors(raw) -> tuple[tuple[int, float], ...]:
-    """(junction id, factor) pairs from a mapping in `config.yaml`, or none."""
+    """(junction or road id, factor) pairs from a mapping in `config.yaml`, or none."""
     return tuple((int(key), float(factor)) for key, factor in raw.items()) if raw else ()
 
 

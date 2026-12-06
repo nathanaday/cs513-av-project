@@ -23,6 +23,7 @@ A recorded drive also writes one image per tick from a camera on the car's hood.
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import math
 import queue
@@ -42,6 +43,7 @@ from .controller import (
     walker_too_close,
 )
 from .hood_video import clear_frames, frame_path
+from .map_export import export_graph, export_signal_lanes
 from .models.driving_scenario import DrivingScenario
 from .models.driving_scenario_telemetry import NO_GAP_M, DrivingScenarioTelemetry, Outcome, TelemetryEventKind
 from .models.road_user_track import RoadUserTrack
@@ -131,6 +133,38 @@ def run_scenario(scenario: DrivingScenario, *, host: str = SERVER.host, port: in
     if run.camera is not None:
         log(f"{run.camera.count} hood camera frames in {record}")
     return run.telemetry
+
+
+def export_map(map_name: str, *, host: str = SERVER.host, port: int = SERVER.port,
+               timeout_s: float = SERVER.load_timeout_s,
+               log: Callable[[str], None] = print) -> tuple[WorldRoadGraph, tuple[str, ...]]:
+    """Load a map on a running CARLA server and read its road graph.
+
+    Args:
+        map_name: The map as CARLA names it, such as "Town05_Opt".
+        log: Receives one line for each successor the export leaves out.
+
+    Returns:
+        The graph, with no forecast, and the junction lanes its traffic lights control.
+
+    Raises:
+        RuntimeError: If the client or server is the wrong CARLA version.
+        RoadGraphError: If the map cannot be read as a road graph.
+    """
+    import carla
+
+    client = carla.Client(host, port)
+    client.set_timeout(timeout_s)
+    versions = {"client": client.get_client_version(), "server": client.get_server_version()}
+    if set(versions.values()) != {SERVER.version}:
+        raise RuntimeError(f"the client and the server must both be CARLA {SERVER.version}, got {versions}")
+    world = client.load_world(map_name)
+    world.wait_for_tick()
+    limit_kmh = CONFIG.driver.map_export.speed_limit_kmh
+    provenance = (f"read from a CARLA {SERVER.version} server by pyotter on {datetime.date.today().isoformat()}; "
+                  f"every segment has pyotter's limit of {limit_kmh:g} km/h, and the map's speed signs are not used")
+    graph = export_graph(world, provenance, log)
+    return graph, export_signal_lanes(world, graph)
 
 
 def _has_traffic(scenario: DrivingScenario) -> bool:

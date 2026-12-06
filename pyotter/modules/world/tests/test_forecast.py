@@ -81,6 +81,30 @@ class Forecast(unittest.TestCase):
         self.assertAlmostEqual(forecast.pedestrian_probability(busy), expected(busy, 6.0))
         self.assertAlmostEqual(forecast.pedestrian_probability(quiet), expected(quiet, 3.0))
 
+    def test_a_road_hotspot_raises_every_lane_of_its_road_and_no_junction(self):
+        forecast = WorldHazardProbability("test", pedestrians_per_km_s=0.1, junction_factor=3.0, road_hotspots=((15, 8.0),),
+                                          ahead_on_road=0.6)
+        expected = lambda segment, factor: 1.0 - math.exp(-0.1 * segment.length_m / 1000 * factor)
+        lanes = [segment for segment in self.graph.get_segments() if segment.road_id == 15]
+        self.assertGreater(len(lanes), 1)
+        for lane in lanes:
+            self.assertAlmostEqual(forecast.pedestrian_probability(lane), expected(lane, 8.0))
+        other = self.graph.get_segment("r17.s0.l-1")
+        junction = self.graph.segments_in_junction(841)[0]
+        self.assertAlmostEqual(forecast.pedestrian_probability(other), expected(other, 1.0))
+        self.assertAlmostEqual(forecast.pedestrian_probability(junction), expected(junction, 3.0))
+        World.forecast(self.graph, forecast)
+        self.assertEqual(WorldHazardProbability.from_dict(forecast.to_dict()), forecast)
+
+    def test_a_forecast_with_no_road_hotspot_stores_none(self):
+        self.assertNotIn("road_hotspots", WorldHazardProbability.from_config("storm-crowds").to_dict())
+
+    def test_a_road_hotspot_must_be_a_road_outside_the_junctions(self):
+        inside = self.graph.segments_in_junction(841)[0].road_id
+        for road_id in (99999, inside):
+            with self.assertRaisesRegex(RoadGraphError, "not a road outside"):
+                World.forecast(self.graph, WorldHazardProbability("x", pedestrians_per_km_s=0.1, road_hotspots=((road_id, 2.0),)))
+
     def test_no_pedestrians_assigns_no_event(self):
         wet = ConditionForecast("wet_road", 1.0, 0.5)
         forecast = WorldHazardProbability("dry", conditions=(wet,), time_of_day_h=10.0)
