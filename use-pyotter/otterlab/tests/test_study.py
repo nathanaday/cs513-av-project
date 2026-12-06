@@ -18,7 +18,7 @@ from otterlab.study import DETOUR, QUICK, Story
 
 
 def checked(scenario):
-    return admission.check(scenario, lambda graph, mode: build.plan(graph, mode, scenario.trip))
+    return admission.check(scenario, build.planner_of(scenario.name))
 
 
 class Study(unittest.TestCase):
@@ -64,7 +64,7 @@ class Admission(unittest.TestCase):
         self.assertIn("the risk-aware driver takes the detour, and the story needs the quick road", problems)
         self.assertIn("the two drivers do not drive the same lanes at the same speeds", problems)
         with self.assertRaisesRegex(LabError, "does not show its story, decoy"):
-            admission.require(scenario, lambda graph, mode: build.plan(graph, mode, scenario.trip))
+            admission.require(scenario, build.planner_of(scenario.name))
 
     def test_a_clear_run_must_not_slow_the_risk_aware_driver(self):
         quiet = study.scenario("quiet-noon")
@@ -91,10 +91,10 @@ class Build(unittest.TestCase):
     def test_a_study_scenario_is_built_on_its_map_and_trip_for_the_studys_drivers(self):
         built = build.build(["quiet-noon"], [1], self.folder)
         self.assertEqual([item.path.name.split(".")[0] for item in built],
-                         ["town01-quiet-noon-seed1-naive", "town01-quiet-noon-seed1-risk-aware"])
+                         ["town05-quiet-noon-seed1-naive", "town05-quiet-noon-seed1-risk-aware"])
         scenario = ScenarioStore(self.folder).load(built[0].path)
-        self.assertEqual(scenario.graph.map_name, "Town01_Opt")
-        self.assertEqual(scenario.route.origin, scenario.graph.spawn_points[study.trip("town01").start_spawn])
+        self.assertEqual(scenario.graph.map_name, "Town05_Opt")
+        self.assertEqual(scenario.route.origin, scenario.graph.spawn_points[study.trip("town05").start_spawn])
         self.assertEqual(build.default_seeds("quiet-noon"), study.seeds())
         self.assertEqual(len(build.default_seeds("clear-noon")), 5)
         self.assertEqual(len(build.default_modes("clear-noon")), 3)

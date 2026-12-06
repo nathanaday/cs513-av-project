@@ -99,6 +99,11 @@ def seeds() -> list[int]:
     return list(STUDY.seeds)
 
 
+def planner_settings():
+    """The planner's `risk_scale` and `hazard_weights` on the study's scenarios."""
+    return STUDY.planner
+
+
 def duration_s() -> float:
     """How many seconds of hazards a study scenario is rolled for."""
     return float(STUDY.duration_s)

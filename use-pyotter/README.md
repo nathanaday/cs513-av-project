@@ -101,7 +101,7 @@ A scenario is made only if its planned routes show its story (`otterlab/admissio
 
 Every study scenario has the signal lead of `study.yaml` (181.2 s), so in each roll every junction's traffic lights are in a phase of their own, and the mean over seeds is the mean over phases.
 
-A scenario with `same_crowd_as` must also forecast the same pedestrians as the scenario it names, so that the pair differs only in the weather or the hour. The files of a study scenario are named after its map, such as `town03-rain-tips-seed1-naive`. The planner's weights come from `build` in `otter.yaml`, as for the other forecasts. A study scenario is rolled for the `duration_s` of `study.yaml`, 480 s, because a trip through eight lights is planned at up to 290 s and a run ends when its roll does.
+A scenario with `same_crowd_as` must also forecast the same pedestrians as the scenario it names, so that the pair differs only in the weather or the hour. The files of a study scenario are named after its map, such as `town03-rain-tips-seed1-naive`. The study has its own planner settings, `planner` in `study.yaml`: a pedestrian weight of 75, where `otter.yaml` has 20 for the other forecasts. The weight is higher so that a moderate crowd is worth a detour at the detour's true cost in lights: a crowd strong enough to move the risk-aware driver at a weight of 20 stopped the naive car for minutes. A study scenario is rolled for the `duration_s` of `study.yaml`, 480 s, because a run ends when its roll does, and a trip planned at 215 s takes about 100 s more when it meets every light at red.
 
 ## Traffic
 

@@ -122,14 +122,23 @@ def duration_of(forecast: str) -> float | None:
     return study.duration_s() if study.scenario(forecast) is not None else None
 
 
-def plan(graph: WorldRoadGraph, mode: RouteMode | str, trip: Trip | None = None) -> PlannerComputedWaypoints:
-    """A trip planned one way on a forecast: the trip of `otter.yaml` unless another is given.
+def planner_settings(forecast: str):
+    """The planner's risk scale and hazard weights for a forecast: the study's for its scenarios, else `otter.yaml`'s."""
+    return study.planner_settings() if study.scenario(forecast) is not None else SETTINGS.build
+
+
+def plan(graph: WorldRoadGraph, mode: RouteMode | str, trip: Trip | None = None,
+         settings=None) -> PlannerComputedWaypoints:
+    """A trip planned one way on a forecast: the trip and planner settings of `otter.yaml` unless others are given.
 
     A hazard's weight is given to the planner only on a forecast that has the
     hazard, so a weight added to `otter.yaml` for a new hazard leaves the
     route files of the forecasts without it as they are.
+
+    Args:
+        settings: Anything with `risk_scale` and `hazard_weights`, such as `planner_settings(forecast)`.
     """
-    settings = SETTINGS.build
+    settings = settings or SETTINGS.build
     trip = trip or trip_of("")
     start, end = graph.spawn_points[trip.start_spawn], graph.spawn_points[trip.end_spawn]
     forecast = graph.hazard_ids()
@@ -161,7 +170,7 @@ def make_route(forecast: str, mode: RouteMode | str, root: Path | None = None) -
     """Store the trip planned one way on a named forecast, with its card. Returns the file's path."""
     store = ScenarioStore(root or settings.RUNS)
     graph = forecast_graph(forecast)
-    route = plan(graph, mode, trip_of(forecast))
+    route = plan(graph, mode, trip_of(forecast), planner_settings(forecast))
     path = store.path(StoredKind.ROUTE, store.save_route(route, f"{forecast_name(forecast)}-{RouteMode(mode).value}"))
     cards.ensure(path, lambda: cards.draw_route(path, graph, route))
     return path
@@ -179,8 +188,8 @@ def draw_cards(store: ScenarioStore, manifest: Path, graph: WorldRoadGraph, spaw
 
 def planner_of(forecast: str) -> admission.Plan:
     """Plans a forecast's trip on a graph, one way."""
-    trip = trip_of(forecast)
-    return lambda graph, mode: plan(graph, mode, trip)
+    trip, settings = trip_of(forecast), planner_settings(forecast)
+    return lambda graph, mode: plan(graph, mode, trip, settings)
 
 
 def admit(forecast: str) -> None:
@@ -223,7 +232,8 @@ def build(forecasts: list[str], seeds: list[int] | None = None, output: Path | N
     for forecast in forecasts:
         graph = forecast_graph(forecast)
         stem = forecast_name(forecast)
-        routes = [plan(graph, mode, trip_of(forecast)) for mode in (modes or default_modes(forecast))]
+        routes = [plan(graph, mode, trip_of(forecast), planner_settings(forecast))
+                  for mode in (modes or default_modes(forecast))]
         for seed in (seeds or default_seeds(forecast)):
             spawns = roll(graph, seed, duration_of(forecast))
             roll_name = f"{stem}-seed{seed}"
