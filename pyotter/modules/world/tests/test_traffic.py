@@ -268,23 +268,28 @@ class SignalLead(unittest.TestCase):
     def setUp(self):
         self.hazards = WorldHazardLibrary()
 
-    def test_each_run_draws_how_long_the_lights_have_run_and_nothing_else_changes(self):
+    def test_each_run_draws_how_long_each_junctions_lights_have_run_and_nothing_else_changes(self):
         plain, led = forecast(commute()), forecast(commute(signal_lead_s=180.0))
         self.assertNotEqual(plain.forecast_hash(), led.forecast_hash())
-        leads = [World.roll_hazards(led, self.hazards, seed, duration_s=30.0).signal_lead_s for seed in range(1, 9)]
-        self.assertTrue(all(0.0 <= lead <= 180.0 for lead in leads))
-        self.assertEqual(len(set(leads)), 8)
+        rolls = [World.roll_hazards(led, self.hazards, seed, duration_s=30.0) for seed in (1, 2)]
+        with_lights = sorted({led.get_segment(sid).junction_id for sid in led.signal_lanes})
+        for roll in rolls:
+            self.assertEqual([junction for junction, _ in roll.signal_leads], with_lights)
+            leads = [lead for _, lead in roll.signal_leads]
+            self.assertTrue(all(0.0 <= lead <= 180.0 for lead in leads))
+            self.assertEqual(len(set(leads)), len(with_lights))
+        self.assertNotEqual(rolls[0].signal_leads, rolls[1].signal_leads)
         again = World.roll_hazards(led, self.hazards, 1, duration_s=30.0)
-        self.assertEqual(again.signal_lead_s, leads[0])
+        self.assertEqual(again.signal_leads, rolls[0].signal_leads)
         without = World.roll_hazards(plain, self.hazards, 1, duration_s=30.0)
-        self.assertEqual((without.signal_lead_s, without.events, without.traffic), (0.0, again.events, again.traffic))
+        self.assertEqual((without.signal_leads, without.events, without.traffic), ((), again.events, again.traffic))
         self.assertEqual(WorldHazardSpawns.from_dict(json.loads(json.dumps(again.to_dict()))), again)
 
     def test_a_forecast_without_a_lead_stores_none(self):
         plain = forecast(commute())
         self.assertNotIn("signal_lead_s", commute().to_dict())
         self.assertNotIn("signal_lead_s", plain.to_dict())
-        self.assertNotIn("signal_lead_s", World.roll_hazards(plain, self.hazards, 1, duration_s=30.0).to_dict())
+        self.assertNotIn("signal_leads", World.roll_hazards(plain, self.hazards, 1, duration_s=30.0).to_dict())
         led = commute(signal_lead_s=90.0)
         self.assertEqual(WorldHazardProbability.from_dict(led.to_dict()), led)
         self.assertEqual(WorldRoadGraph.from_dict(forecast(led).to_dict()).signal_lead_s, 90.0)

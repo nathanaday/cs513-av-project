@@ -8,7 +8,7 @@ from ...core.utilities.config import CONFIG
 from .models.forecast_summary import ForecastSummary
 from .models.world_hazard_probability import WorldHazardProbability
 from .models.world_hazard_spawns import WorldHazardSpawns
-from .traffic import roll_signal_lead, roll_traffic, roll_traffic_level, with_runner_vehicles
+from .traffic import roll_signal_leads, roll_traffic, roll_traffic_level, with_runner_vehicles
 from .utilities import check_forecast, roll_conditions, roll_events, sun_glare
 
 
@@ -89,8 +89,8 @@ class World:
         the cars that start on each segment outside a junction, and for each
         car its blueprint, its speed, and every turn it takes. A red-light
         runner is an event on a junction lane that carries the car that runs
-        the light. With a signal lead in the forecast, the time the lights
-        have already run when the car starts is drawn once for the run.
+        the light. With a signal lead in the forecast, each junction draws
+        the time its lights have already run when the car starts.
 
         Each condition, each segment and event pair, each segment's traffic,
         and each traffic car has its own random stream, so changing one
@@ -127,5 +127,5 @@ class World:
             sun=sun_glare(graph, conditions),
             traffic_level=traffic_level,
             traffic=tuple(traffic),
-            signal_lead_s=roll_signal_lead(graph, seed),
+            signal_leads=roll_signal_leads(graph, seed),
         )

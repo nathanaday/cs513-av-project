@@ -273,9 +273,9 @@ class WorldRoadGraph:
             without signals. See `set_signals`.
         traffic_variability: How far either side of the forecast a run's traffic
             level may fall, as a share of it.
-        signal_lead_s: A run's traffic lights have already run for a time drawn
-            evenly from 0 to this when the car starts. 0 starts every run at
-            the start of the lights' cycles.
+        signal_lead_s: When the car starts, the traffic lights of each junction
+            have already run for a time drawn evenly from 0 to this. 0 starts
+            every junction of every run at the start of its cycle.
     """
 
     graph_id: str

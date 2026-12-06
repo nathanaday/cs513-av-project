@@ -12,6 +12,7 @@ from pyotter.core.utilities.json_file import file_fingerprint, read_json, write_
 from pyotter.modules.driver import DriverModel, DrivingScenarioTelemetry, ScenarioFile, ScenarioManifest, ScenarioStore, StoredKind
 from pyotter.modules.driver import carla_runner
 from pyotter.modules.driver.carla_runner import _ScenarioRun
+from pyotter.modules.driver.traffic_actors import TrafficLights
 from pyotter.modules.planner import PlannerComputedWaypoints
 from pyotter.modules.world import WorldHazardProbability, WorldHazardSpawns
 from pyotter.modules.driver.tests.test_driver import world
@@ -148,14 +149,22 @@ class ReadFile(Store):
         server.try_spawn_actor.side_effect = lambda *args: ticks_before_the_car.append(server.tick.call_count) or MagicMock()
         run = _ScenarioRun(MagicMock(), MagicMock(), server, scenario, {}, print)
         ticks_before_traffic_manager = []
-        with patch.object(carla_runner, "TrafficLights"), patch.object(
+        lights = MagicMock()
+        lights.by_lane = {sid: MagicMock() for sid in graph.signal_lanes}
+        lights.run_leads = lambda *args: TrafficLights.run_leads(lights, *args)
+        with patch.object(carla_runner, "TrafficLights", return_value=lights), patch.object(
                 carla_runner, "TrafficActors",
                 side_effect=lambda *args: ticks_before_traffic_manager.append(server.tick.call_count) or MagicMock()):
             run.set_up()
-        self.assertGreater(spawns.signal_lead_s, 0.0)
-        # Seeding Traffic Manager restarts the lights, so it must come before the lead.
+        leads = dict(spawns.signal_leads)
+        self.assertEqual(set(leads), {graph.get_segment(sid).junction_id for sid in graph.signal_lanes})
+        # Seeding Traffic Manager restarts the lights, so it must come before the leads.
         self.assertEqual(ticks_before_traffic_manager, [0])
-        self.assertEqual(ticks_before_the_car[0], round(spawns.signal_lead_s / scenario.delta_s))
+        longest = max(round(lead / scenario.delta_s) for lead in leads.values())
+        self.assertEqual(ticks_before_the_car[0], 1 + longest)
+        for junction, lead in leads.items():
+            light = lights.by_lane[graph.signal_lanes_in(junction)[0].id]
+            light.reset_group.assert_called_once()
 
     def test_concurrent_saves_under_different_names_keep_one_copy(self):
         with ThreadPoolExecutor(max_workers=4) as pool:

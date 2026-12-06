@@ -4,10 +4,11 @@
 modes: [naive, risk-aware]      # the drivers compared on every roll
 seeds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
 
-# Every scenario: a run's traffic lights have already run for a time drawn evenly from 0 to
-# this when the car starts. Without it every run on a map meets the lights in the same phase,
-# and one road is always the lucky one. 180 s is a whole number of the 45 s and 60 s cycles.
-signal_lead_s: 180.0
+# Every scenario: when the car starts, each junction's traffic lights have already run for a
+# time drawn evenly from 0 to this. Without it every junction of every run starts at the start
+# of its cycle, and one road is always the lucky one. 181.2 s is four of the 45.3 s cycles
+# of a junction with three lights and three of the 60.4 s cycles of one with four.
+signal_lead_s: 181.2
 
 # The admission check (otterlab/admission.py).
 noon_h: 12.0                    # a sun-on-one-road story must not move the risk-aware driver at this hour

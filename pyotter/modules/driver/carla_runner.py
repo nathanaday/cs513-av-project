@@ -454,9 +454,9 @@ class _ScenarioRun:
     def set_up(self) -> None:
         """Fix the tick, set the weather, reset the lights, and place the car, the parked vehicles and the traffic.
 
-        Before anything is placed, the lights run for the roll's signal lead
-        in the empty world. Traffic Manager is set up before that, because
-        seeding it restarts every light's cycle.
+        Before anything is placed, the lights run in the empty world until
+        each junction's has run for the lead the roll gave it. Traffic Manager
+        is set up before that, because seeding it restarts every light's cycle.
         """
         settings = self.world.get_settings()
         settings.synchronous_mode = True
@@ -470,8 +470,10 @@ class _ScenarioRun:
         if _has_traffic(self.scenario):
             self.traffic = TrafficActors(self.carla, self.client, self.world, self.scenario.graph, spawns,
                                          self.telemetry, self.lights, self.log)
-        for _ in range(round(spawns.signal_lead_s / self.scenario.delta_s)):
+        if self.lights is not None and spawns.signal_leads:
+            # Traffic Manager's restart of the lights lands on the next tick, so it gets one of its own.
             self.world.tick()
+            self.lights.run_leads(self.world, self.scenario.graph, spawns.signal_leads, self.scenario.delta_s)
         self._spawn_car()
         self._spawn_parked()
         if self.traffic is not None:

@@ -99,7 +99,7 @@ A scenario is made only if its planned routes show its story (`otterlab/admissio
 | `time-against-risk` | Naive on the detour, risk-aware on the quick road |
 | `jam-check` | Both on the detour |
 
-Every study scenario has the signal lead of `study.yaml` (180 s), so each roll meets the traffic lights in a phase of its own and the mean over seeds is the mean over phases.
+Every study scenario has the signal lead of `study.yaml` (181.2 s), so in each roll every junction's traffic lights are in a phase of their own, and the mean over seeds is the mean over phases.
 
 A scenario with `same_crowd_as` must also forecast the same pedestrians as the scenario it names, so that the pair differs only in the weather or the hour. The files of a study scenario are named after its map, such as `town03-rain-tips-seed1-naive`. The planner's weights and the roll's length come from `build` in `otter.yaml`, as for the other forecasts.
 

@@ -55,6 +55,27 @@ class TrafficLights:
                 done.update(member.id for member in light.get_group_traffic_lights())
                 light.reset_group()
 
+    def run_leads(self, world, graph: WorldRoadGraph, leads: tuple[tuple[int, float], ...], delta_s: float) -> None:
+        """Tick the world until the lights of each junction have run for that junction's lead.
+
+        The world ticks for the longest lead, and each junction's cycle is
+        restarted when its own lead is what remains. Nothing ticks with no leads.
+
+        Args:
+            world: The CARLA world, in synchronous mode, with nothing placed in it yet.
+            graph: The run's graph, which says which lanes of a junction have a light.
+            leads: (junction id, seconds) pairs.
+            delta_s: The length of a tick.
+        """
+        due: dict[int, list] = {}
+        for junction_id, lead_s in leads:
+            light = self.by_lane[graph.signal_lanes_in(junction_id)[0].id]
+            due.setdefault(round(lead_s / delta_s), []).append(light)
+        for remaining in range(max(due, default=0), 0, -1):
+            for light in due.get(remaining, ()):
+                light.reset_group()
+            world.tick()
+
     def state(self, segment_id: str) -> LightState:
         """What the light of a junction lane shows now."""
         state = self.by_lane[segment_id].state

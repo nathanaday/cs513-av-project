@@ -28,11 +28,17 @@ def roll_traffic_level(graph: WorldRoadGraph, seed: int) -> float:
     return 1.0 + (2.0 * draw - 1.0) * graph.traffic_variability
 
 
-def roll_signal_lead(graph: WorldRoadGraph, seed: int) -> float:
-    """How long a run's traffic lights have run when the car starts, drawn evenly from 0 to the forecast's lead."""
+def roll_signal_leads(graph: WorldRoadGraph, seed: int) -> tuple[tuple[int, float], ...]:
+    """How long the traffic lights of each junction have run when the car starts, as (junction id, seconds).
+
+    Each junction with lights in force draws its own time, evenly from 0 to
+    the forecast's lead, from its own stream. Empty for a forecast with no lead.
+    """
     if not graph.signal_lead_s:
-        return 0.0
-    return random_stream(seed, WORLD_SCOPE, SIGNAL_LEAD).random() * graph.signal_lead_s
+        return ()
+    junctions = sorted({graph.get_segment(sid).junction_id for sid in graph.signal_lanes})
+    return tuple((junction, random_stream(seed, f"junction {junction}", SIGNAL_LEAD).random() * graph.signal_lead_s)
+                 for junction in junctions)
 
 
 def roll_traffic(graph: WorldRoadGraph, seed: int, duration_s: float, level: float) -> list[TrafficCar]:

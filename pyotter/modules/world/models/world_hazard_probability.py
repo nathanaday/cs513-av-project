@@ -33,10 +33,11 @@ class WorldHazardProbability:
             The crosswalks are at the junctions.
         hotspots: (junction id, factor) pairs for junctions busier still. The
             factor multiplies the junction factor.
-        signal_lead_s: A run's traffic lights have already run for a time
-            drawn evenly from 0 to this when the car starts, so each run meets
-            them in a phase of its own. With 0 every run starts at the start
-            of the lights' cycles. Needs signals.
+        signal_lead_s: When the car starts, the traffic lights of each
+            junction have already run for a time drawn evenly from 0 to this,
+            so each run meets each junction in a phase of its own. With 0
+            every junction of every run starts at the start of its cycle.
+            Needs signals.
         road_hotspots: (road id, factor) pairs for roads outside junctions
             with more pedestrians, as where people cross mid-block. The road
             id is the OpenDRIVE road, the number after "r" in a segment id,

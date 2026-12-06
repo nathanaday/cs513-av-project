@@ -30,7 +30,7 @@ class Study(unittest.TestCase):
         self.assertEqual(set(Counter(scenario.condition for scenario in scenarios).values()), {2})
         self.assertEqual(set(Counter(scenario.trip.template for scenario in scenarios).values()), {3})
         self.assertTrue(all(scenario.recipe.signals for scenario in scenarios))
-        self.assertEqual({scenario.recipe.signal_lead_s for scenario in scenarios}, {180.0})
+        self.assertEqual({scenario.recipe.signal_lead_s for scenario in scenarios}, {181.2})
         self.assertEqual(set(study.names()) & set(World.forecast_names()), set())
 
     def test_each_maps_trip_names_spawn_points_and_junctions_of_the_map(self):

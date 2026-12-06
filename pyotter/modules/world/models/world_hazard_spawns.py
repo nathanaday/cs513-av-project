@@ -156,7 +156,9 @@ class WorldHazardSpawns:
         parked: Vehicles placed by hand that stand still for the whole run.
         traffic_level: The share of the forecast traffic density that this run has.
         traffic: The traffic cars, which all exist when the run starts.
-        signal_lead_s: How long the traffic lights have run when the car starts.
+        signal_leads: (junction id, seconds) pairs: how long the traffic lights
+            of each junction have run when the car starts. Empty when every
+            junction starts at the start of its cycle.
     """
 
     graph_id: str
@@ -170,7 +172,7 @@ class WorldHazardSpawns:
     schema_version: int = CONFIG.schema_version
     traffic_level: float = 1.0
     traffic: tuple[TrafficCar, ...] = ()
-    signal_lead_s: float = 0.0
+    signal_leads: tuple[tuple[int, float], ...] = ()
 
     def condition_severity(self, hazard: Hazard | str) -> float:
         """The condition's severity this run, or 0 if it is not present."""
@@ -197,11 +199,11 @@ class WorldHazardSpawns:
         Fields added after the first files were written are left out while unset,
         so that files written before them keep their saved form: an event's
         motion and vehicle, a motion's start offset and give-up time, the parked
-        vehicles, the traffic with its level, and the signal lead.
+        vehicles, the traffic with its level, and the signal leads.
         """
         data = asdict(self)
-        if not data["signal_lead_s"]:
-            del data["signal_lead_s"]
+        if not data["signal_leads"]:
+            del data["signal_leads"]
         if not data["traffic"]:
             del data["traffic"]
             del data["traffic_level"]
@@ -233,6 +235,7 @@ class WorldHazardSpawns:
             fields["sun"] = SunGlare(**data["sun"]) if data.get("sun") else None
             fields["parked"] = tuple(_parked_from_dict(raw) for raw in data.get("parked", ()))
             fields["traffic"] = tuple(_traffic_car_from_dict(raw) for raw in data.get("traffic", ()))
+            fields["signal_leads"] = tuple((int(junction), float(lead)) for junction, lead in data.get("signal_leads", ()))
             return cls(**fields)
         except (KeyError, TypeError) as error:
             raise RoadGraphError(f"malformed hazard spawns: {error}") from None
