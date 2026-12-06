@@ -1,0 +1,165 @@
+# The study: its drivers, seeds, trips and scenarios. Read through STUDY in otterlab/study.py.
+# `uv run otter study check` plans every scenario and says whether its routes show its story.
+
+modes: [naive, risk-aware]      # the drivers compared on every roll
+seeds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+
+# The admission check (otterlab/admission.py).
+noon_h: 12.0                    # a sun-on-one-road story must not move the risk-aware driver at this hour
+same_speed_kmh: 0.5             # speeds closer than this are the same speed
+
+# One trip per map: a quick road and a detour between the same two spawn points.
+# `quick` and `detour` are the junctions that only that road passes. On town01 the
+# detour leaves the quick road for one block, around the street of `jaywalk-street`.
+trips:
+  town10: {start_spawn: 135, end_spawn: 12, quick: [841, 532], detour: [895, 468, 719]}
+  town05: {start_spawn: 10, end_spawn: 60, quick: [1930, 562, 2240, 207, 1427], detour: [1882, 53, 979, 838, 1126, 1292]}
+  town03: {start_spawn: 163, end_spawn: 5, quick: [1352, 1135, 498, 576], detour: [103, 238, 861, 730, 1221]}
+  town01: {start_spawn: 73, end_spawn: 10, quick: [222], detour: [171, 306]}
+
+# Each scenario's forecast is written as the named forecasts of pyotter's config.yaml are.
+# Traffic lights are in force in every one.
+scenarios:
+  quiet-noon:
+    map: town01
+    condition: easy
+    story: clear-run
+    forecast:
+      time_of_day_h: 12.0
+      pedestrians_per_km_s: 0.02
+      junction_factor: 3.0
+      signals: true
+      traffic_per_km: 2.0
+  decoy-crowd:
+    map: town05
+    condition: easy
+    story: decoy
+    forecast:
+      time_of_day_h: 10.0
+      pedestrians_per_km_s: 0.02
+      junction_factor: 3.0
+      hotspots: {1882: 10.0, 53: 10.0, 979: 10.0, 838: 10.0, 1126: 10.0, 1292: 10.0}
+      signals: true
+      traffic_per_km: 4.0
+  jam-or-crowd:
+    map: town10
+    condition: high-traffic
+    story: time-against-risk
+    forecast:
+      time_of_day_h: 8.0
+      pedestrians_per_km_s: 0.04
+      junction_factor: 3.0
+      hotspots: {895: 10.0, 468: 10.0, 719: 10.0}
+      signals: true
+      traffic_per_km: 8.0
+      traffic_hotspots: {841: 4.0, 532: 4.0}
+      traffic_variability: 0.2
+  jammed-avenue:
+    map: town05
+    condition: high-traffic
+    story: jam-check
+    forecast:
+      time_of_day_h: 17.0
+      pedestrians_per_km_s: 0.02
+      junction_factor: 3.0
+      signals: true
+      traffic_per_km: 6.0
+      traffic_hotspots: {562: 4.0, 2240: 4.0, 207: 4.0}
+      traffic_variability: 0.2
+  night-runners:
+    map: town05
+    condition: edge-case
+    story: worth-the-detour
+    forecast:
+      time_of_day_h: 23.0
+      pedestrians_per_km_s: 0.02
+      junction_factor: 3.0
+      signals: true
+      traffic_per_km: 4.0
+      red_light_runs_per_junction_s: 0.005
+      runner_hotspots: {2240: 10.0, 207: 10.0, 1427: 10.0}   # the quick road's junctions with lights
+  jaywalk-street:
+    map: town01
+    condition: edge-case
+    story: worth-the-detour
+    forecast:
+      time_of_day_h: 15.0
+      pedestrians_per_km_s: 0.04
+      junction_factor: 3.0
+      road_hotspots: {10: 25.0}       # the street between junctions 332 and 222
+      ahead_on_road: 0.6              # six in ten wait at the curb and step out in front of the car
+      signals: true
+      traffic_per_km: 4.0
+  event-crowd:
+    map: town10
+    condition: crowds
+    story: worth-the-detour
+    forecast:
+      time_of_day_h: 13.0
+      pedestrians_per_km_s: 0.06
+      junction_factor: 3.0
+      hotspots: {841: 10.0, 532: 10.0}
+      signals: true
+      traffic_per_km: 4.0
+  market-crowd:
+    map: town03
+    condition: crowds
+    story: not-worth-it
+    forecast:
+      time_of_day_h: 13.0
+      pedestrians_per_km_s: 0.06
+      junction_factor: 3.0
+      hotspots: {1352: 6.0, 1135: 6.0, 498: 6.0, 576: 6.0}
+      signals: true
+      traffic_per_km: 4.0
+  rain-tips:
+    map: town03
+    condition: bad-weather
+    story: rain-tips-the-balance
+    same_crowd_as: market-crowd
+    forecast:
+      time_of_day_h: 13.0
+      pedestrians_per_km_s: 0.06
+      junction_factor: 3.0
+      hotspots: {1352: 6.0, 1135: 6.0, 498: 6.0, 576: 6.0}
+      signals: true
+      traffic_per_km: 4.0
+      conditions:
+        wet_road: {probability: 1.0, severity: high, variability: 0.1}
+        low_visibility: {probability: 0.9, severity: mid, variability: 0.2}
+  storm-night:
+    map: town01
+    condition: bad-weather
+    story: no-escape
+    forecast:
+      time_of_day_h: 22.0
+      pedestrians_per_km_s: 0.15
+      junction_factor: 3.0
+      signals: true
+      traffic_per_km: 4.0
+      conditions:
+        wet_road: {probability: 1.0, severity: high, variability: 0.1}
+        low_visibility: {probability: 1.0, severity: high, variability: 0.1}
+  morning-sun:
+    map: town10
+    condition: low-sun
+    story: sun-on-one-road
+    forecast:
+      time_of_day_h: 6.5
+      pedestrians_per_km_s: 0.06
+      junction_factor: 3.0
+      hotspots: {841: 7.5, 532: 7.5}
+      signals: true
+      traffic_per_km: 8.0
+  evening-sun:
+    map: town03
+    condition: low-sun
+    story: sun-on-one-road
+    same_crowd_as: market-crowd
+    forecast:
+      time_of_day_h: 17.5
+      pedestrians_per_km_s: 0.06
+      junction_factor: 3.0
+      hotspots: {1352: 6.0, 1135: 6.0, 498: 6.0, 576: 6.0}
+      signals: true
+      traffic_per_km: 4.0

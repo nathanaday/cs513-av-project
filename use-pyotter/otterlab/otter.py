@@ -3,6 +3,7 @@
     otter                                  what each kind of file is
     otter forecast|spawns|route|scenario   make, list, show, card, push, pull
     otter run                              list, show, card, push, pull
+    otter study check                      whether each study scenario's routes show its story
 
 Every file has a card beside it: a PNG of what it holds, NAME.SHORT.png.
 """
@@ -18,7 +19,7 @@ from pyotter.modules.driver import StoredKind
 from pyotter.modules.driver.scenario_store import PARTITION
 from pyotter.modules.planner import RouteMode
 
-from . import build, cards, report
+from . import admission, build, cards, report, study
 from .console import NOTE, OK, LabError, console, next_steps, plural, size_text, table
 from .library import (
     SHORT, TELEMETRY, TELEMETRY_SUFFIX, TYPES, Entry, Library, NoMatch, RunLibrary, card_for, check_file, read, type_name,
@@ -51,6 +52,7 @@ def parser() -> argparse.ArgumentParser:
     for name in TYPES:
         _add_store_type(types, name)
     _add_run_type(types)
+    _add_study_type(types)
     return top
 
 
@@ -59,13 +61,17 @@ def _add_store_type(types, name: str) -> None:
     verbs = types.add_parser(name, help=ABOUT[name]).add_subparsers(dest="verb", required=True, metavar="VERB")
     make = verbs.add_parser("make", help=VERBS["make"])
     make.add_argument("forecasts", nargs="*", metavar="FORECAST",
-                      help=f"named forecasts (default all: {', '.join(World.forecast_names())})")
+                      help=f"named forecasts (default all of pyotter's: {', '.join(World.forecast_names())}) "
+                           f"or study scenarios ({', '.join(study.names())})")
+    make.add_argument("--study", action="store_true", help="every scenario of the study in study.yaml")
     if kind in (StoredKind.SPAWNS, StoredKind.SCENARIO):
         make.add_argument("--seed", dest="seeds", nargs="+", type=int, metavar="N",
-                          help=f"seeds to roll with (default {' '.join(str(seed) for seed in SETTINGS.build.seeds)})")
+                          help=f"seeds to roll with (default {_span(SETTINGS.build.seeds)}, "
+                               f"and {_span(study.seeds())} for a study scenario)")
     if kind in (StoredKind.ROUTE, StoredKind.SCENARIO):
         make.add_argument("--mode", dest="modes", nargs="+", choices=[mode.value for mode in RouteMode],
-                          help="how to choose the route (default all three)")
+                          help="how to choose the route (default all three, and "
+                               f"{' and '.join(mode.value for mode in study.modes())} for a study scenario)")
     make.set_defaults(run=_make, kind=kind)
     listing = verbs.add_parser("list", help=VERBS["list"])
     listing.add_argument("--here", action="store_true", help="only the files in runs/, without asking the library")
@@ -104,6 +110,22 @@ def _add_run_type(types) -> None:
     pull.set_defaults(run=_run_pull)
 
 
+def _add_study_type(types) -> None:
+    verbs = types.add_parser("study", help="The study's scenarios").add_subparsers(dest="verb", required=True,
+                                                                                  metavar="VERB")
+    check = verbs.add_parser("check", help="plan each scenario and say whether its routes show its story")
+    check.add_argument("scenarios", nargs="*", metavar="SCENARIO", help=f"default all: {', '.join(study.names())}")
+    check.set_defaults(run=_study_check)
+
+
+def _span(seeds) -> str:
+    """Seeds as `1 to 5` when they are consecutive, or else listed."""
+    seeds = list(seeds)
+    if len(seeds) > 2 and seeds == list(range(seeds[0], seeds[0] + len(seeds))):
+        return f"{seeds[0]} to {seeds[-1]}"
+    return " ".join(str(seed) for seed in seeds)
+
+
 def main(argv: list[str], library: Library | None = None, runs: RunLibrary | None = None) -> int:
     """Run one `otter` command. With no arguments, say what each kind of file is."""
     if not argv:
@@ -139,10 +161,10 @@ def overview() -> None:
 
 def _make(args) -> int:
     kind = args.kind
-    forecasts = args.forecasts or World.forecast_names()
+    forecasts = args.forecasts + (study.names() if args.study else []) or World.forecast_names()
     build.require_forecasts(forecasts)
-    seeds = getattr(args, "seeds", None) or list(SETTINGS.build.seeds)
-    modes = [RouteMode(mode) for mode in (getattr(args, "modes", None) or [mode.value for mode in RouteMode])]
+    seeds = getattr(args, "seeds", None)
+    modes = [RouteMode(mode) for mode in getattr(args, "modes", None) or []] or None
     with console.status("making"):
         paths = _made(kind, forecasts, seeds, modes)
     listing = table(type_name(kind), "fingerprint", "size")
@@ -158,13 +180,17 @@ def _make(args) -> int:
     return 0
 
 
-def _made(kind: StoredKind, forecasts: list[str], seeds: list[int], modes: list[RouteMode]) -> list[Path]:
+def _made(kind: StoredKind, forecasts: list[str], seeds: list[int] | None,
+          modes: list[RouteMode] | None) -> list[Path]:
+    """Make the files of one kind. Seeds and modes not given are each forecast's defaults."""
     if kind == StoredKind.FORECAST:
         return [build.make_forecast(forecast) for forecast in forecasts]
     if kind == StoredKind.SPAWNS:
-        return [build.make_spawns(forecast, seed) for forecast in forecasts for seed in seeds]
+        return [build.make_spawns(forecast, seed)
+                for forecast in forecasts for seed in seeds or build.default_seeds(forecast)]
     if kind == StoredKind.ROUTE:
-        return [build.make_route(forecast, mode) for forecast in forecasts for mode in modes]
+        return [build.make_route(forecast, mode)
+                for forecast in forecasts for mode in modes or build.default_modes(forecast)]
     return [item.path for item in build.build(forecasts, seeds, modes=modes)]
 
 
@@ -303,6 +329,32 @@ def _local_path(library: Library, kind: StoredKind, reference: str) -> Path:
 
 def _mark(present: bool) -> str:
     return OK if present else "[dim]-[/dim]"
+
+
+# study
+
+def _study_check(args) -> int:
+    names = args.scenarios or study.names()
+    unknown = [name for name in names if study.scenario(name) is None]
+    if unknown:
+        raise LabError(f"The study has no scenario named {', '.join(unknown)}.", f"Use any of {', '.join(study.names())}.")
+    listing = table("scenario", "map", "condition", "story", "naive", "risk-aware", "shows its story")
+    failed = 0
+    with console.status("planning"):
+        for name in names:
+            found = admission.check(study.scenario(name), build.planner_of(name))
+            failed += bool(found.problems)
+            listing.add_row(f"[bold]{name}[/bold]", found.scenario.trip.template, found.scenario.condition,
+                            found.scenario.story.value, report.planned_text(found.naive, found.roads[0]),
+                            report.planned_text(found.aware, found.roads[1], found.slowed),
+                            OK if not found.problems else "\n".join(found.problems))
+    console.print(listing)
+    if failed:
+        console.print(f"{NOTE} {plural(failed, 'scenario')} would be refused. Change the forecast in study.yaml.")
+        return 1
+    console.print(f"{OK} Every scenario shows its story.")
+    next_steps([("Make", "uv run otter scenario make --study")])
+    return 0
 
 
 # run

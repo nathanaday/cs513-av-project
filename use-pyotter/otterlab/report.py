@@ -127,6 +127,12 @@ def recipe_table(catalog: ScenarioCatalog | None = None) -> Table:
     return listing
 
 
+def planned_text(route, road: str, slowed: int = 0) -> str:
+    """A planned route in a line: its road, time and predicted penalty, and how many lanes it slows on."""
+    text = f"{road}, {route.estimated_time_s:.0f} s, penalty {route.predicted_penalty:.1f}"
+    return f"{text}, slower on {slowed}" if slowed else text
+
+
 def factors_text(factors: tuple[tuple[int, float], ...]) -> str:
     """Junction factors, as `189 ×3, 841 ×2`."""
     return ", ".join(f"{junction} ×{factor:g}" for junction, factor in factors)

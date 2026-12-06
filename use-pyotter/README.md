@@ -77,6 +77,30 @@ Every file also has a card beside it, a PNG of what it holds: `NAME.SHORT.png`, 
 
 A drive job uploads its own run. If that upload fails, the job ends with status 3, the files stay in `runs/v1/telemetry/`, and `uv run otter run push` uploads them later. The library commands need no cluster, so they also work on a laptop.
 
+## The Study
+
+`study.yaml` holds the study: 12 scenarios, each a forecast on one of four maps, driven by two drivers (naive and risk-aware) on 12 seeds, which is 288 runs. Each map has one trip with two roads, a quick road and a detour. Each scenario declares a story, which says where its hazard sits relative to those roads and what the two drivers should do about it.
+
+```bash
+uv run otter study check                # plan every scenario; say whether its routes show its story
+uv run otter scenario make --study      # the 288 scenarios, in runs/
+uv run otter scenario make event-crowd --seed 1
+```
+
+A scenario is made only if its planned routes show its story (`otterlab/admission.py`). The check plans the trip for both drivers on the scenario's forecast.
+
+| Story | The planned routes must show |
+|---|---|
+| `clear-run`, `decoy` | Both drivers on the quick road, at the same speeds |
+| `worth-the-detour` | Naive on the quick road, risk-aware on the detour |
+| `rain-tips-the-balance` | The same, and risk-aware on the quick road once the weather is removed |
+| `sun-on-one-road` | The same, and risk-aware on the quick road at noon |
+| `not-worth-it`, `no-escape` | Both on the quick road, risk-aware slower on some lane |
+| `time-against-risk` | Naive on the detour, risk-aware on the quick road |
+| `jam-check` | Both on the detour |
+
+A scenario with `same_crowd_as` must also forecast the same pedestrians as the scenario it names, so that the pair differs only in the weather or the hour. The files of a study scenario are named after its map, such as `town03-rain-tips-seed1-naive`. The planner's weights and the roll's length come from `build` in `otter.yaml`, as for the other forecasts.
+
 ## Traffic
 
 A forecast with `signals: true` puts CARLA's traffic lights in force and may add traffic cars and red-light runners. The car then follows the vehicle ahead and stops at red, and each run is checked against one more requirement: no entry into a junction on red. Such a forecast is rolled for `build.signals_duration_s` in `otter.yaml`, longer than the others, because the trip takes longer and a run ends when its roll does.
@@ -100,6 +124,7 @@ The toolchain image (`carla/image/`) holds the CARLA server and a Python 3.10 wi
 | Path | Holds |
 |---|---|
 | `otter.yaml` | Every setting: the dataset, the image, the Slurm account and resources, CARLA's arguments |
+| `study.yaml` | The study: its drivers, seeds, trips and scenarios |
 | `otterlab/` | The commands |
 | `carla/` | The toolchain image, and the macOS and Docker launchers ([carla/README.md](carla/README.md)) |
 | `runs/` | The local mirror of the library, not in git |
