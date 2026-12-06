@@ -8,7 +8,9 @@ A route says where to drive and how fast. The planner reads only the forecast an
 | `cautious` | The naive trip with a lower speed cap |
 | `risk-aware` | The best trade between travel time and risk |
 
-The trip, the risk scale and the hazard weights are under `build` in `otter.yaml`.
+The trip, the risk scale and the hazard weights are under `build` in `otter.yaml`. A hazard's weight is used only on a forecast that has the hazard.
+
+On a forecast with traffic, all three modes plan with the same traffic-aware times: a road takes longer where the car is likely to be held behind traffic, and a junction with traffic lights adds a wait. A quicker route around a busy junction is therefore open to every mode, and the risk-aware route differs from the naive one only for reasons of risk.
 
 Notebook: [route.ipynb](route.ipynb)
 

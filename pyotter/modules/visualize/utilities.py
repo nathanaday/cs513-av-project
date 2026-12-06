@@ -55,7 +55,8 @@ def matplotlib_tools(caller: str):
     return pyplot, Tools
 
 
-def draw_lanes(axes, graph: WorldRoadGraph, values: dict[str, float], ramp, scale, show_junctions: bool, tools) -> None:
+def draw_lanes(axes, graph: WorldRoadGraph, values: dict[str, float], ramp, scale, show_junctions: bool, tools,
+               shaded_above: float | None = None) -> None:
     """Draw every lane: shaded by its value on the ramp, or thin and gray where it has none.
 
     Args:
@@ -66,7 +67,10 @@ def draw_lanes(axes, graph: WorldRoadGraph, values: dict[str, float], ramp, scal
         scale: The normalizer that places a value on the ramp.
         show_junctions: Whether to outline each junction's bounding box.
         tools: The namespace from `matplotlib_tools`.
+        shaded_above: Lanes with a value at or below this stay gray. None is the theme's limit.
     """
+    if shaded_above is None:
+        shaded_above = THEME.shaded_above
     axes.set_facecolor(THEME.surface)
     if show_junctions:
         for junction in graph.get_junctions():
@@ -80,7 +84,7 @@ def draw_lanes(axes, graph: WorldRoadGraph, values: dict[str, float], ramp, scal
         value = values.get(sid, 0.0)
         xs = [point.x for point in graph.segments[sid].centerline]
         ys = [point.y for point in graph.segments[sid].centerline]
-        if value > THEME.shaded_above:
+        if value > shaded_above:
             axes.plot(xs, ys, color=ramp(scale(value)), linewidth=2.8, solid_capstyle="round", zorder=2)
         else:
             axes.plot(xs, ys, color=THEME.axis, linewidth=0.8, zorder=1)

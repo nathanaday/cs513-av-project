@@ -78,17 +78,27 @@ def forecast_graph(forecast: str) -> WorldRoadGraph:
 
 
 def roll(graph: WorldRoadGraph, seed: int, duration_s: float | None = None) -> WorldHazardSpawns:
-    """The hazards of one run of a forecast, for the duration in `otter.yaml` unless another is given."""
+    """The hazards of one run of a forecast, for the duration in `otter.yaml` unless another is given.
+
+    A forecast with traffic lights is rolled for longer, because the trip takes longer.
+    """
     if duration_s is None:
-        duration_s = SETTINGS.build.duration_s
+        duration_s = SETTINGS.build.signals_duration_s if graph.signals else SETTINGS.build.duration_s
     return World.roll_hazards(graph, WorldHazardLibrary(), seed=seed, duration_s=duration_s)
 
 
 def plan(graph: WorldRoadGraph, mode: RouteMode | str) -> PlannerComputedWaypoints:
-    """The trip of `otter.yaml`, planned one way on a forecast."""
+    """The trip of `otter.yaml`, planned one way on a forecast.
+
+    A hazard's weight is given to the planner only on a forecast that has the
+    hazard, so a weight added to `otter.yaml` for a new hazard leaves the
+    route files of the forecasts without it as they are.
+    """
     settings = SETTINGS.build
     start, end = graph.spawn_points[settings.start_spawn], graph.spawn_points[settings.end_spawn]
-    config = PlannerConfig(weights=dict(settings.hazard_weights.items()))
+    forecast = graph.hazard_ids()
+    config = PlannerConfig(weights={hazard_id: weight for hazard_id, weight in settings.hazard_weights.items()
+                                    if hazard_id in forecast})
     return Planner.route(start, end, graph, mode=RouteMode(mode), risk_scale=settings.risk_scale, config=config)
 
 

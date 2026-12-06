@@ -71,11 +71,35 @@ world:
       conditions:
         wet_road: {probability: 0.7, severity: low, variability: 0.1}
         low_visibility: {probability: 0.3, severity: low, variability: 0.1}
+    # With `signals` the traffic lights are in force: the car stops at red, and the
+    # forecast may have traffic and red-light runners.
+    morning-commute:
+      time_of_day_h: 8.0
+      pedestrians_per_km_s: 0.04
+      junction_factor: 3.0
+      signals: true
+      traffic_per_km: 8.0               # traffic cars per km of lane
+      traffic_hotspots: {189: 2.5}      # lanes of, into, and out of these junctions are busier
+      traffic_variability: 0.2          # a run's level is drawn evenly from 1 plus or minus this
+      red_light_runs_per_junction_s: 0.003   # shared evenly by a junction's light-controlled lanes
     rush-hour-sunset:
       time_of_day_h: 17.5
       pedestrians_per_km_s: 0.15
       junction_factor: 3.0
       hotspots: {189: 3.0, 841: 2.0}   # junctions busier still, multiplying junction_factor
+      conditions:
+        low_visibility: {probability: 0.2, severity: low, variability: 0.1}
+    rush-hour-traffic:
+      time_of_day_h: 17.5
+      pedestrians_per_km_s: 0.1
+      junction_factor: 3.0
+      hotspots: {189: 3.0}
+      signals: true
+      traffic_per_km: 15.0
+      traffic_hotspots: {189: 2.5, 468: 1.5}
+      traffic_variability: 0.2
+      red_light_runs_per_junction_s: 0.005
+      runner_hotspots: {719: 4.0}       # junctions where red lights are run more often
       conditions:
         low_visibility: {probability: 0.2, severity: low, variability: 0.1}
     heavy-rain:
@@ -85,6 +109,17 @@ world:
       conditions:
         wet_road: {probability: 1.0, severity: high, variability: 0.1}
         low_visibility: {probability: 0.9, severity: mid, variability: 0.2}
+    wet-night-runners:
+      time_of_day_h: 23.0
+      pedestrians_per_km_s: 0.02
+      junction_factor: 3.0
+      signals: true
+      traffic_per_km: 4.0
+      traffic_variability: 0.3
+      red_light_runs_per_junction_s: 0.005
+      runner_hotspots: {719: 4.0, 23: 4.0}
+      conditions:
+        wet_road: {probability: 0.9, severity: mid, variability: 0.2}
     foggy-night:
       time_of_day_h: 22.0
       pedestrians_per_km_s: 0.04
@@ -125,6 +160,14 @@ planner:
   ahead_factor: 1.0             # extra weight for pedestrians that can step out in front of the car
   default_hazard_weight: 1.0
   hazard_weights: {}            # per hazard id; others use the default weight
+  # How traffic and traffic lights lengthen the planned time. Fit on December 5, 2026 by
+  # use-pyotter/calibrate_traffic.py from 22 drives of one Town10 route at 0 to 30 cars per km.
+  # The fit matches the mean added time at each density within 5 s; one drive differs from
+  # it by 21 s (root mean square), about half the 45 s of a light cycle.
+  traffic:
+    k_ref: 10.5                 # cars per km at which the car is held behind traffic 63% of the time
+    signal_delay_s: 9.1         # mean wait at a traffic light
+    queue_delay_s: 5.0          # added wait per traffic car expected on the road into the light
 
 driver:
   tick_s: 0.05
@@ -296,6 +339,9 @@ view:
     - ["#c0b9ef", "#6250d6", "#2a2068"]
     - ["#f4b6b6", "#e34948", "#6f1a1a"]
   shaded_above: 0.005           # lanes with a value at or below this stay gray
+  # On an event's forecast map the gray limit is also at most this share of the map's
+  # highest chance, so that an event as rare as a red-light runner is still shaded.
+  shaded_above_top_share: 0.1
   telemetry:
     width_in: 13
     height_in: 4.8
@@ -321,6 +367,7 @@ view:
     timeline: sim                       # the Rerun timeline, in seconds of simulation time
     car_half_size_m: [2.4, 1.08, 0.74]  # vehicle.tesla.model3, which the driver drives
     walker_half_size_m: [0.3, 0.3, 0.9]
+    vehicle_half_size_m: [2.3, 1.0, 0.75]   # a traffic car whose track does not give its size
     lane_color: "#6f6e68"
     junction_lane_color: "#8a7550"
     junction_color: "#eda10066"
@@ -330,6 +377,8 @@ view:
     walker_color: "#1baf7a"
     rebuilt_walker_color: "#a4dfca"
     parked_color: "#898781"
+    traffic_color: "#eda100"
+    runner_color: "#e87ba4"
     sight_color: "#9ec5f4"
     collision_color: "#e34948"
     limit_color: "#898781"

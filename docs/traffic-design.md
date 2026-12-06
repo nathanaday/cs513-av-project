@@ -1,6 +1,6 @@
 # Traffic and Red-Light Runners: Design
 
-Status: draft of December 5, 2026. Nothing here is built.
+Status: built on December 5, 2026. The design below is as approved. [Measured Answers](#measured-answers) records what the first step found, and [Build Notes](#build-notes) records where the build departs from the draft.
 
 This document proposes two new hazards for pyotter: ordinary traffic and red-light runners. It is written for the World, Planner, and Runner teams, and assumes the architecture in [`pyotter/README.md`](../pyotter/README.md). "The car" is the one pyotter drives. A "traffic car" is any other vehicle.
 
@@ -46,6 +46,18 @@ A script in `use-pyotter/`, in the style of `measure_braking.py`, answers five q
 | 3 | What do the lights do? | List the lights of each junction, the lanes each one controls, and the cycle after a reset, twice. | Store a signal flag per junction in the map template. |
 | 4 | Do traffic cars brake for the car and for walkers? | Stop the car in a lane ahead of a traffic car. Walk a pedestrian across one. | Lower the density, or keep walkers off traffic-heavy forecasts. |
 | 5 | Does a runner cross on red, and does it brake for a car crossing its path? | Spawn one upstream of a red light at speed with lights ignored. | Promote an existing traffic car instead of spawning one. |
+
+### Measured Answers
+
+Measured on December 5, 2026 with CARLA 0.9.16 on Town10, at a tick of 0.05 s. `use-pyotter/measure_traffic.py` repeats the measurements with the settings the build chose. The comparisons with other settings, which answers 1 and 2 name, came from trials during the build and are not in the script.
+
+| # | Answer | What the build does |
+|---|---|---|
+| 1 | Yes, after a map reload. With no reload, the traffic cars' tracks matched to the centimeter, but the car's own path differed by up to 0.3 m between runs. With a reload before each run, three runs with 28 traffic cars matched exactly in every signal, every track, and every event, as did two runs with 33 and with 115 traffic cars. A reload took about 6 s. | Reloads the map before every run with traffic (`driver.runner.traffic.reload_world`). |
+| 2 | Only with help. With a path point every 8 m, 9 of 12 cars kept their itineraries. With one point 0.5 m before the end of each junction lane, 28 of 40 did. With that point 3 m before the end, and the next four points sent again every 0.5 s, 40 of 40 did, and in the script's 93 s run 28 of 28 did, none further than 1.3 m from its itinerary. `set_route` turn words cannot tell apart two successors that reach the same road in different lanes. A car whose path ends drives on and chooses its own way. | Sends each car's next four points again every 0.5 s. An itinerary is long enough for the whole roll at the speed limit, so no path ends during a run. |
+| 3 | 15 lights in 5 groups, at junctions 23, 189, 468, 532, and 719, control 56 junction lanes, and each maps to one segment of the graph. Junctions 134, 664, 841, and 895 have no lights. A light is green for 10 s, yellow for 3 s, and then every light of its junction is red for 2 s. One approach is green at a time, so a junction with two approaches (468) cycles in 30 s, one with three (23, 532, 719) in 45 s, and one with four (189) in 60 s. After a reset, the 140 changes of 130 s were the same twice. | Keeps the 56 lanes in `templates/town10.signals.json`, and resets every light group at set-up. |
+| 4 | Yes to both. A traffic car stopped behind a standing car with their centers 5.8 m apart, whatever the standing car's role name. It stopped for a walker crossing its lane, 3.4 to 4.0 m away, with no collision. | Nothing. Walkers and traffic share a forecast. |
+| 5 | It crosses on red: born 40 m upstream at 7 m/s, it entered the junction at 4.6 m/s, and with lights obeyed it stopped. It also brakes for a vehicle in its path: it stopped 4.6 m short of a car standing in the junction, and it stopped for a car crossing at a constant speed, which then hit it. | Spawns the runner upstream, as designed. A runner therefore yields to a vehicle already in its path, and the danger is to a car that arrives as the runner enters. |
 
 ## Forecast
 
@@ -161,11 +173,45 @@ Every step is in scope for the report due on December 10, and none is held in re
 
 Each has the assumption this draft makes.
 
-1. **Do the naive and cautious routes use traffic-aware times?** Assumed yes. Otherwise the risk-aware driver gains time for a reason unrelated to risk.
-2. **Are some runners timed to the car's arrival, like waiting pedestrians?** Assumed no. Every runner is rolled on the clock alone. ScenarioRunner's `OppositeVehicleRunningRedLight` does stage its runner against the car, so staging has precedent if unstaged runners prove too rare to matter.
-3. **Does traffic also carry a risk price?** Assumed no. It costs time only.
-4. **Does a runner brake for a vehicle crossing its path?** Left to question 5 of the measurement. A runner that never brakes is the sharper hazard, but it may also jam a junction for the rest of a run.
-5. **Is a world reload before every run acceptable?** Needed only if question 1 says so. It adds the map's load time to each run.
+1. **Do the naive and cautious routes use traffic-aware times?** Assumed yes. Otherwise the risk-aware driver gains time for a reason unrelated to risk. Built as assumed.
+2. **Are some runners timed to the car's arrival, like waiting pedestrians?** Assumed no. Every runner is rolled on the clock alone. ScenarioRunner's `OppositeVehicleRunningRedLight` does stage its runner against the car, so staging has precedent if unstaged runners prove too rare to matter. Built as assumed.
+3. **Does traffic also carry a risk price?** Assumed no. It costs time only. Built as assumed.
+4. **Does a runner brake for a vehicle crossing its path?** Left to question 5 of the measurement. A runner that never brakes is the sharper hazard, but it may also jam a junction for the rest of a run. Measured: it brakes.
+5. **Is a world reload before every run acceptable?** Needed only if question 1 says so. It adds the map's load time to each run. Question 1 says so, and the build reloads: about 6 s per run.
+
+## Build Notes
+
+Where the build departs from the draft, and what it added.
+
+- **Signals:** the graph holds `signal_lanes`, the junction lanes whose lights are in force, and `signals` is true when there are any. The lanes a map's lights control are kept in `templates/town10.signals.json` and looked up by the map's hash. A forecast without signals stores neither field, so its bytes are unchanged.
+- **Stored files:** every new field is left out of a file while it is unset, and the forecast hash gains its traffic part only when a forecast has traffic or signals. The six earlier forecasts, their rolls, and their routes keep their bytes. The planner's three constants are read from `config.yaml` and are not stored in a route file.
+- **Placement:** the first gap on a segment is drawn from the distribution that a car standing at a random point sees, so the expected count matches the density. Segments shorter than the two end margins hold no car, which leaves the rolled count a little under the forecast.
+- **Paths:** see answer 2. Each car's next four points are sent again every 0.5 s while it is outside a junction.
+- **Gentler braking for traffic:** the car plans its stop behind a vehicle, or before a red light, with 60% of its planned braking (`driver.runner.traffic.braking_share`). At the full planned braking it followed too closely to stop within the comfort threshold when the car ahead slowed, and three of three runs with 48 to 115 traffic cars breached `braking_comfort`. With the share, the same three runs breached nothing.
+- **Runner births:** a runner is born at its rolled time, or as soon after it as the light of its junction lane is red, so every runner runs a red light. A birth is dropped if another vehicle is within 8 m of the birth point, or if the point is within the car's detection range and in a clear line of sight. In a run with 115 traffic cars, 4 of 9 rolled runners were dropped as occupied.
+- **Runners and walkers:** a runner is an event, and the walker spawner takes only the events that carry no vehicle.
+- **Planner constants:** named `k_ref`, `signal_delay_s`, and `queue_delay_s` under `planner.traffic`. `use-pyotter/calibrate_traffic.py` drives the calibration and fits them. See Calibration below.
+- **Roll length:** `otter.yaml` rolls a forecast with signals for 300 s, twice the 150 s of the others, because the trip takes longer and a run ends when its roll does.
+- **Planner weights:** `otter.yaml` gives the planner a hazard's weight only on a forecast that has the hazard, so the runner's weight leaves the earlier route files unchanged.
+
+### Calibration
+
+The calibration drove one route (spawn point 18 to 127, 498 m, four lights) 22 times: once with no lights, once with lights and no traffic, and four seeds each at 5, 10, 15, 20, and 30 cars per km. All 22 drives arrived. The drive with no lights took 62.4 s, and each observation is the time a drive added to it.
+
+| Cars per km | Drives | Mean added time (s) | Planned added time (s) |
+|---|---|---|---|
+| 0 | 1 | 36.7 | 36.6 |
+| 5 | 4 | 48.7 | 48.9 |
+| 10 | 4 | 62.8 | 59.7 |
+| 15 | 4 | 64.3 | 69.5 |
+| 20 | 4 | 81.0 | 78.8 |
+| 30 | 4 | 96.4 | 96.3 |
+
+The fitted constants are `k_ref` 10.5 cars per km, `signal_delay_s` 9.1 s, and `queue_delay_s` 5.0 s per expected car on the road into a light. The plan matches the mean at each density within 5 s. A single drive differs from the plan by 21 s (root mean square), because a drive either makes a green light or waits most of a cycle for the next: the added times cluster near 38 s, 82 s, and 124 s, one 45 s cycle apart. The planner plans for the mean and cannot say which cycle a drive will catch.
+
+The whole trip's time cannot separate `k_ref` from the two delays: in a first fit of all three constants to the trip times of 20 of the drives, every `k_ref` from 1 to 60 fit within 0.1 s of the best. The fit therefore takes `k_ref` first from the time each drive spent moving on the 22 s of road that does not lead into a light, where traffic added 0 to 12 s, and then fits the two delays to the whole trip. `k_ref` is the weakest of the three: any value from 6.5 to 16 fits those roads within 0.1 s of the best.
+
+The drives cover one route and a tick of 0.05 s. A route with other light timings, or a density above 30 cars per km, is outside what they support.
 
 ## Sources
 

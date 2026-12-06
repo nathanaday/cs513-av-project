@@ -73,9 +73,23 @@ SHORT is the first 12 characters of the file's fingerprint, the SHA-256 of its b
 
 Every file also has a card beside it, a PNG of what it holds: `NAME.SHORT.png`, or `RUN-telemetry.png` and `RUN-evaluation.png` for a run. Cards are drawn when files are made or driven, and they are uploaded and downloaded with their files. [guides/README.md](guides/README.md#cards) says when each card is drawn and what its caption records.
 
-`uv run otter scenario make` with no arguments makes the full scenario set: each named forecast in pyotter's `config.yaml`, rolled with each seed in `otter.yaml`, and planned three ways. That is 90 scenarios sharing 6 forecast files, 30 spawns files and 18 route files.
+`uv run otter scenario make` with no arguments makes the full scenario set: each named forecast in pyotter's `config.yaml`, rolled with each seed in `otter.yaml`, and planned three ways. That is 135 scenarios sharing 9 forecast files, 45 spawns files and 27 route files. Three of the nine forecasts have traffic: `morning-commute`, `rush-hour-traffic` and `wet-night-runners`.
 
 A drive job uploads its own run. If that upload fails, the job ends with status 3, the files stay in `runs/v1/telemetry/`, and `uv run otter run push` uploads them later. The library commands need no cluster, so they also work on a laptop.
+
+## Traffic
+
+A forecast with `signals: true` puts CARLA's traffic lights in force and may add traffic cars and red-light runners. The car then follows the vehicle ahead and stops at red, and each run is checked against one more requirement: no entry into a junction on red. Such a forecast is rolled for `build.signals_duration_s` in `otter.yaml`, longer than the others, because the trip takes longer and a run ends when its roll does.
+
+Two scripts support the traffic model. Both need a running CARLA server and a Python with the CARLA client.
+
+```bash
+python measure_traffic.py          # what Traffic Manager and the lights do: five questions, with numbers
+python calibrate_traffic.py drive  # 22 drives of one route at six traffic densities
+python calibrate_traffic.py fit    # the planner's three traffic constants, fit to those drives
+```
+
+`measure_traffic.py` checks that a run with traffic repeats exactly, that traffic cars keep to their rolled paths, what the lights do, and how traffic cars and red-light runners treat the car. `calibrate_traffic.py fit` prints the values for `planner.traffic` in pyotter's `config.yaml`. Run both again after a change to CARLA's version, the map, or the tick.
 
 ## How It Works
 

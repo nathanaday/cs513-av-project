@@ -30,6 +30,8 @@ World module entities:
 
 The forecast is stored on the WRG, not in a separate entity. Event probabilities are per segment. Condition forecasts (chance, severity, variability) and the time of day are per world. `World.summarize(graph)` gives a forecast in a few numbers, and `World.identify_forecast(graph)` names the forecast in `config.yaml` that a graph carries, if any.
 
+A forecast can also put traffic on the map. `traffic_per_km` on a segment is the density of traffic cars there, and `signal_lanes` on the WRG lists the junction lanes whose traffic lights are in force. The lanes a map's lights control are a fact of the map, kept in `templates/MAP.signals.json`. The roll places each traffic car and draws its blueprint, its speed and every turn it takes, so a run draws nothing. A red-light runner is an event on a light-controlled junction lane that carries the car that runs the light.
+
 
 ### Planning module
 
@@ -37,6 +39,8 @@ The planning module creates a risk-optimized waypoint route given the enviornmen
 
 Planning module entities:
 - Planner computed waypoints (PCW) - a list of navigation segments and their target speeds
+
+Traffic and traffic lights lengthen the planned time, in every route mode, and leave the predicted penalty as it is. On a road the time grows with the chance of being held behind a traffic car, and a junction lane with a light adds a mean wait and a wait for the queue before it. The three constants are `planner.traffic` in `config.yaml`, fit by `use-pyotter/calibrate_traffic.py`. On a forecast with no traffic and no lights the time is the length over the speed, as before.
 
 
 ### Driving module
@@ -47,7 +51,9 @@ Driving module entities:
 - Driving scenario telemetry (DST) - the telemetry (speed, acceleration, bounds) of a scenario run
 - Driving safety evaluation (DSE) - evaluated score based on the safety critera 
 
-Telemetry records the path of each pedestrian while it is in the run, as `road_users`. `Driver.road_users(telemetry, graph)` returns those paths. For a run recorded before pedestrians were tracked, it rebuilds them from the run's start and end events and marks them `rebuilt`. A rebuilt walker walks the straight line it was sent on, with this version's walker settings.
+In a run, CARLA's Traffic Manager drives the traffic cars along their rolled itineraries, and pyotter's controller drives the car. The car follows a vehicle ahead in its lane, stops for a vehicle about to cross its route, and stops at a red light. `driver/traffic.py` holds those rules with no simulator in them, and `driver/traffic_actors.py` holds the Traffic Manager and the lights. A run with traffic first reloads the map, because that is what makes it repeat exactly.
+
+Telemetry records the path of each pedestrian while it is in the run, as `road_users`. Traffic cars and red-light runners are recorded the same way, sampled every half second. `Driver.road_users(telemetry, graph)` returns those paths. For a run recorded before pedestrians were tracked, it rebuilds them from the run's start and end events and marks them `rebuilt`. A rebuilt walker walks the straight line it was sent on, with this version's walker settings.
 
 `ScenarioStore(root)` keeps scenarios on disk. `store.save(scenario)` writes the forecast, the spawns and the route each to a file of its own, then a small manifest that names them by fingerprint and holds the driver, and returns the manifest's path. `store.load(path)` reads a manifest and its files back into a `DrivingScenario`, and refuses one whose files are missing or changed. `ScenarioStore.of(path)` finds the store a manifest is kept in.
 
@@ -92,6 +98,8 @@ Labels, colors, layout, and plotting code belong here and nowhere else. The colo
 - Sun is a time-of-day setting whose glare is computed per lane from the lane's heading, and scaled down by rain/fog.
 - Night uses the same time-of-day setting: once the sun is below the horizon, visibility drops everywhere
 - Some pedestrians wait at the curb and step out when the car gets close. The chance is in the forecast so the planner can use it, and the distance is part of the roll
+- Traffic is a density: cars per km of lane on each segment, with a level that varies from run to run. It costs time and carries no penalty
+- A red-light runner is an event on a junction lane with a traffic light: a car that enters against a red light. It needs the traffic lights in force, and its weight in the planner is set like any event's
 - Named forecasts in config.yaml make the scenario set, from clear-noon to storm-crowds, and `otter scenario make` in use-pyotter rolls seeds of each for all three route modes
 
 ## Guidelines

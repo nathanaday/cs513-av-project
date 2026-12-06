@@ -8,10 +8,12 @@ from pyotter.core import DrivingSafetyReq, RoadGraphError, WorldHazardLibrary, W
 from pyotter.core.models.world_road_graph import SegmentPosition
 from pyotter.modules.driver import NO_GAP_M, DriverModel, DrivingScenarioTelemetry, Signal
 from pyotter.modules.driver.models.driving_scenario_telemetry import TelemetryEventKind
+from pyotter.modules.driver.models.road_user_track import RoadUserTrack
 from pyotter.modules.visualize.hud_drawing import acceleration_color, event_text, shown_events, shown_number
+from pyotter.modules.visualize.replay_drawing import _road_user_look
 from pyotter.modules.visualize.utilities import THEME
 from pyotter.modules.planner import PlanningError
-from pyotter.modules.world import ParkedVehicle
+from pyotter.modules.world import ParkedVehicle, WorldHazardProbability
 
 try:
     import matplotlib
@@ -39,6 +41,16 @@ def forecast_world():
     graph.set_condition(hazards.wet_road, probability=0.9, severity="high", variability=0.1)
     graph.set_condition(hazards.low_visibility, probability=0.5, severity="mid", variability=0.4)
     graph.set_time_of_day(17.5)
+    return hazards, graph
+
+
+def traffic_world():
+    """Town10 at 08:00 with traffic lights, traffic that is denser around junction 189, and red-light runners."""
+    hazards = WorldHazardLibrary()
+    graph = WorldRoadGraph.from_template("town10")
+    World.forecast(graph, WorldHazardProbability(
+        "trial", time_of_day_h=8.0, signals=True, traffic_per_km=12.0, traffic_hotspots=((189, 3.0),),
+        traffic_variability=0.2, red_light_runs_per_junction_s=0.01))
     return hazards, graph
 
 
@@ -125,6 +137,72 @@ class Spawns(FigureTest):
         graph.set_condition(hazards.wet_road, probability=0.2, severity="low")
         with self.assertRaises(RoadGraphError):
             Visualize.spawns(graph, hazards, spawns)
+
+
+@unittest.skipIf(matplotlib is None, "matplotlib is not installed")
+class Traffic(FigureTest):
+    def setUp(self):
+        self.hazards, self.graph = traffic_world()
+        self.spawns = World.roll_hazards(self.graph, self.hazards, 7, duration_s=120.0)
+
+    def shaded(self, axes):
+        return [line for line in axes.lines if line.get_linewidth() == 2.8]
+
+    def test_the_forecast_shades_each_lane_by_its_density(self):
+        figure = Visualize.hazards(self.graph, self.hazards)
+        titles = [axes.get_title(loc="left") for axes in maps(figure)]
+        self.assertEqual(titles, ["low_visibility", "traffic", "red_light_runner"])
+        traffic = maps(figure)[1]
+        self.assertEqual(len(self.shaded(traffic)), len(self.graph.segments))
+        self.assertIn("16 per km, up to 36", _labels(traffic)[-1])   # the busy junction raises the mean
+        self.assertIn("within 20% of that in a run", _labels(traffic)[-1])
+        scales = [axes.get_xlabel() for axes in figure.axes if axes.get_xlabel() != "x (m)"]
+        self.assertIn("traffic cars per km of lane", scales)
+
+    def test_a_chance_as_small_as_a_runners_is_still_shaded(self):
+        chance = self.graph.get_segment(self.graph.signal_lanes[0]).hazard_probability("red_light_runner")
+        self.assertLess(chance, THEME.shaded_above)
+        runners = maps(Visualize.hazards(self.graph, self.hazards))[2]
+        self.assertEqual(len(self.shaded(runners)), len(self.graph.signal_lanes))
+
+    def test_the_roll_has_one_dot_per_traffic_car_and_per_runner(self):
+        figure = Visualize.spawns(self.graph, self.hazards, self.spawns)
+        _, traffic, runners = maps(figure)
+        self.assertGreater(len(self.spawns.traffic), 20)
+        self.assertEqual(len(traffic.collections[0].get_offsets()), len(self.spawns.traffic))
+        self.assertIn(f"{len(self.spawns.traffic)} cars at the start of the run", _labels(traffic)[-1])
+        self.assertIn(f"{self.spawns.traffic_level:.2f} of the forecast", _labels(traffic)[-1])
+        self.assertEqual(len(runners.collections[0].get_offsets()), len(self.spawns.events))
+        timeline = next(axes for axes in figure.axes if axes.get_xlabel().startswith("simulation time"))
+        self.assertEqual([label.get_text() for label in timeline.get_yticklabels()], ["red_light_runner"])
+
+    def test_the_scenario_marks_where_the_traffic_starts(self):
+        route = Planner.route(self.graph.spawn_points[18], self.graph.spawn_points[127], self.graph, mode="naive")
+        figure = Visualize.scenario(self.graph, self.hazards, self.spawns, route)
+        [axes] = maps(figure)
+        sizes = [len(collection.get_offsets()) for collection in axes.collections]
+        self.assertIn(len(self.spawns.traffic), sizes)
+        key = next(axes.get_legend() for axes in figure.axes if axes.get_legend() is not None)
+        self.assertEqual([text.get_text() for text in key.get_texts()],
+                         [f"traffic: {len(self.spawns.traffic)} cars at the start",
+                          f"red_light_runner: {len(self.spawns.events)} starts"])
+
+    def test_traffic_without_events_draws_no_timeline(self):
+        graph = WorldRoadGraph.from_template("town10")
+        World.forecast(graph, WorldHazardProbability("trial", time_of_day_h=8.0, signals=True, traffic_per_km=8.0))
+        spawns = World.roll_hazards(graph, self.hazards, 7, duration_s=120.0)
+        route = Planner.route(graph.spawn_points[18], graph.spawn_points[127], graph, mode="naive")
+        figure = Visualize.scenario(graph, self.hazards, spawns, route)
+        self.assertFalse([axes for axes in figure.axes if axes.get_xlabel().startswith("simulation time")])
+
+    def test_the_replay_draws_a_vehicle_at_the_size_its_track_recorded(self):
+        replay = THEME.replay
+        car = RoadUserTrack("traffic", {"half_length_m": 2.1, "half_width_m": 0.9})
+        self.assertEqual(_road_user_look(car), ((2.1, 0.9, replay.vehicle_half_size_m[2]), replay.traffic_color))
+        runner = RoadUserTrack("red_light_runner")
+        self.assertEqual(_road_user_look(runner), (tuple(replay.vehicle_half_size_m), replay.runner_color))
+        walker = RoadUserTrack("pedestrian", rebuilt=True)
+        self.assertEqual(_road_user_look(walker), (tuple(replay.walker_half_size_m), replay.rebuilt_walker_color))
 
 
 @unittest.skipIf(matplotlib is None, "matplotlib is not installed")

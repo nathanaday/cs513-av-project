@@ -44,7 +44,7 @@ from .replay_drawing import (
     rerun_tools,
 )
 from .planner_drawing import draw_event_key, draw_route, draw_route_map, draw_speed_profiles, route_name
-from .scenario_drawing import draw_planned_arrival, draw_rolled_starts, scenario_lines
+from .scenario_drawing import draw_planned_arrival, draw_rolled_starts, draw_rolled_traffic, scenario_lines
 from .utilities import THEME, draw_lanes, hue_ramp, matplotlib_tools, scale_bar, style_map
 from .world_drawing import (
     draw_condition,
@@ -53,6 +53,7 @@ from .world_drawing import (
     draw_lane_with_arrow,
     draw_sun_arrow,
     draw_timeline,
+    draw_traffic_starts,
     forecast_map,
     label_anchor,
     shown_hazards,
@@ -115,6 +116,7 @@ class Visualize:
         An event's map shades each segment by its chance per second. A
         condition's map shades the world by expected severity. The visibility
         map adds the low sun, lane by lane, by how directly each lane faces it.
+        The traffic map shades each segment by its density.
 
         Args:
             graph: The world, with its forecast.
@@ -136,7 +138,7 @@ class Visualize:
             shown = forecast_map(graph, hazard)
             ramp = tools.LinearSegmentedColormap.from_list(hazard.id, hue_ramp(index))
             scale = tools.Normalize(vmin=0.0, vmax=shown.top)
-            draw_lanes(axes, graph, shown.values, ramp, scale, show_junctions, tools)
+            draw_lanes(axes, graph, shown.values, ramp, scale, show_junctions, tools, shown.shaded_above)
             if hazard.id == LOW_VISIBILITY:
                 draw_sun_arrow(axes, graph.time_of_day_h)
             style_map(axes, hazard.id, shown.lines)
@@ -152,7 +154,9 @@ class Visualize:
 
         On an event's map, each dot is one start. A condition's map shades the
         world by its severity this run. The visibility map adds the low sun,
-        lane by lane, by how directly each lane faces it.
+        lane by lane, by how directly each lane faces it. The traffic map
+        shades each segment by its forecast density, and each dot is where
+        one traffic car starts.
 
         Args:
             graph: The world the spawns were rolled on.
@@ -185,6 +189,8 @@ class Visualize:
             key_axes = figure.add_subplot(grid[1, column])
             if hazard.kind is HazardKind.EVENT:
                 lines = draw_event_starts(axes, key_axes, graph, spawns, hazard, index, show_junctions, tools)
+            elif hazard.kind is HazardKind.DENSITY:
+                lines = draw_traffic_starts(figure, axes, key_axes, graph, spawns, index, show_junctions, tools)
             else:
                 lines = draw_condition(figure, axes, key_axes, graph, spawns, hazard, index, show_junctions, tools)
             style_map(axes, hazard.id, lines)
@@ -247,7 +253,8 @@ class Visualize:
         """Draw one drive's route over its roll: one map, and a timeline of event starts.
 
         The route is shaded by target speed, from A to B, and each event start
-        is a dot in its event's hue. The subtitle gives the weather the roll
+        is a dot in its event's hue. A small gray dot marks where each traffic
+        car starts. The subtitle gives the weather the roll
         brought. On the timeline, a dashed line marks the planned arrival, so
         the starts that fall during the drive stand out.
 
@@ -282,11 +289,14 @@ class Visualize:
         row_heights = [7.6, 0.16]
         if events:
             row_heights.append(0.35 + 0.35 * len(events))
-        grid = figure.add_gridspec(len(row_heights), 2, height_ratios=row_heights)
+        # A key with more than two entries takes two thirds of the row from the speed scale.
+        key_share = 2 if len(events) + bool(spawns.traffic) > 2 else 1
+        grid = figure.add_gridspec(len(row_heights), 2, height_ratios=row_heights, width_ratios=(1, key_share))
         axes = figure.add_subplot(grid[0, :])
         draw_lanes(axes, graph, {}, ramp, scale, show_junctions, tools)
         draw_route(axes, graph, route, ramp, scale)
-        handles = draw_rolled_starts(axes, graph, spawns, events, tools)
+        handles = draw_rolled_traffic(axes, graph, spawns, tools)
+        handles += draw_rolled_starts(axes, graph, spawns, events, tools)
         style_map(axes, route_name(route), scenario_lines(route, spawns, graph.time_of_day_h))
         scale_bar(figure, figure.add_subplot(grid[1, 0]), scale, ramp, "target speed (km/h)", tools, own_axes=True)
         key_axes = figure.add_subplot(grid[1, 1])
@@ -294,6 +304,7 @@ class Visualize:
         if handles:
             key_axes.legend(handles=handles, loc="center", ncols=len(handles), frameon=False, fontsize=9,
                             labelcolor=THEME.ink_secondary)
+        if events:
             timeline = figure.add_subplot(grid[2, :])
             draw_timeline(timeline, spawns, events)
             draw_planned_arrival(timeline, route)

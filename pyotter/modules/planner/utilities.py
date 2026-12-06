@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import heapq
 import math
+from dataclasses import dataclass
 
 from ...core.models.world_road_graph import RoadSegment, SegmentPosition, WorldRoadGraph
 from ...core.utilities.config import CONFIG
@@ -57,6 +58,9 @@ def check_config(config: PlannerConfig) -> None:
     check_number(config.exposure_baseline, "exposure baseline")
     check_number(CONFIG.planner.exposure_length_m, "exposure length", positive=True)
     check_number(CONFIG.planner.ahead_factor, "ahead factor")
+    check_number(CONFIG.planner.traffic.k_ref, "traffic k_ref", positive=True)
+    check_number(CONFIG.planner.traffic.signal_delay_s, "signal delay")
+    check_number(CONFIG.planner.traffic.queue_delay_s, "queue delay")
     for hazard_id, value in config.weights.items():
         check_number(value, f"weight of {hazard_id}")
 
@@ -67,21 +71,95 @@ def check_limits_verified(graph: WorldRoadGraph) -> None:
         raise PlanningError(f"speed limit is not verified: {unverified[0]}")
 
 
+@dataclass(frozen=True)
+class TrafficTime:
+    """How the forecast traffic and the traffic lights lengthen the drive over one segment.
+
+    Attributes:
+        follow: The chance that the car is held behind a traffic car, from 0 to 1.
+        traffic_speed_kmh: The speed the car is held to when it is.
+        entry_delay_s: The wait before entering the segment: at a traffic
+            light, the mean wait at the light and for the queue before it.
+    """
+
+    follow: float
+    traffic_speed_kmh: float
+    entry_delay_s: float
+
+    def time_s(self, start_m: float, end_m: float, speed_kmh: float) -> float:
+        """The time to drive a stretch at a chosen speed.
+
+        Held behind traffic, the car drives at the traffic's speed where it
+        chose a higher one. The entry delay counts on a stretch that starts
+        at the start of the segment.
+        """
+        free_s = (end_m - start_m) / (speed_kmh / 3.6)
+        held = self.follow * max(0.0, speed_kmh / self.traffic_speed_kmh - 1.0)
+        delay_s = self.entry_delay_s if start_m <= OFFSET_TOLERANCE_M else 0.0
+        return free_s * (1.0 + held) + delay_s
+
+
+def traffic_times(graph: WorldRoadGraph, constants=None) -> dict[str, TrafficTime]:
+    """Each segment's `TrafficTime` from the forecast, by segment id.
+
+    On a road, the chance of being held is 1 - exp(-k / k_ref) for a forecast
+    density k. A junction lane with a traffic light in force delays the car by
+    the mean wait at a light, plus a wait per traffic car expected on the road
+    into it. With no traffic and no signals every segment has no effect, and
+    the time is the length over the speed.
+
+    Args:
+        graph: The world, with its forecast.
+        constants: Anything with `k_ref`, `signal_delay_s` and `queue_delay_s`.
+            Defaults to `planner.traffic` in `config.yaml`; the calibration
+            passes the values it tries.
+    """
+    settings = constants or CONFIG.planner.traffic
+    low, high = CONFIG.world.traffic.speed_factor
+    predecessors = graph.predecessors()
+    times = {}
+    for sid, segment in graph.segments.items():
+        follow = 0.0 if segment.in_junction else 1.0 - math.exp(-segment.traffic_per_km / settings.k_ref)
+        delay_s = 0.0
+        if graph.has_signal(sid):
+            delay_s = settings.signal_delay_s + settings.queue_delay_s * _cars_on_approach(graph, predecessors, sid)
+        times[sid] = TrafficTime(follow, 0.5 * (low + high) * segment.speed_limit_kmh, delay_s)
+    return times
+
+
+def _cars_on_approach(graph: WorldRoadGraph, predecessors: dict[str, tuple[str, ...]], sid: str) -> float:
+    """The traffic cars the forecast expects on the road into a junction lane, back to the junction before it."""
+    cars = 0.0
+    seen = set()
+    pending = list(predecessors[sid])
+    while pending:
+        here = pending.pop()
+        segment = graph.segments[here]
+        if here in seen or segment.in_junction:
+            continue
+        seen.add(here)
+        cars += segment.traffic_per_km * segment.length_m / 1000.0
+        pending.extend(predecessors[here])
+    return cars
+
+
 def price_step(segment: RoadSegment, start_m: float, end_m: float, speed_kmh: float, hazard_score: float,
-               config: PlannerConfig) -> RouteStep:
+               config: PlannerConfig, traffic: TrafficTime | None = None) -> RouteStep:
     """Price one stretch of a segment at one speed.
 
-    The penalty accrues per second at the hazard score times
-    (exposure baseline + (speed / reference speed) squared).
+    The penalty accrues per second of driving at the hazard score times
+    (exposure baseline + (speed / reference speed) squared). Traffic and
+    traffic lights lengthen the time and leave the penalty as it is.
     """
     duration_s = (end_m - start_m) / (speed_kmh / 3.6)
     speed_ratio = speed_kmh / config.reference_speed_kmh
     penalty_rate = hazard_score * (config.exposure_baseline + speed_ratio ** 2)
-    return RouteStep(segment.id, start_m, end_m, speed_kmh, duration_s, penalty_rate * duration_s, hazard_score)
+    time_s = duration_s if traffic is None else traffic.time_s(start_m, end_m, speed_kmh)
+    return RouteStep(segment.id, start_m, end_m, speed_kmh, time_s, penalty_rate * duration_s, hazard_score)
 
 
 def cheapest_step(segment: RoadSegment, start_m: float, end_m: float, hazard_score: float, risk_scale: float,
-                  config: PlannerConfig) -> RouteStep:
+                  config: PlannerConfig, traffic: TrafficTime | None = None) -> RouteStep:
     """Price a stretch at its cheapest speed. Equal costs prefer the shorter time, then the higher speed."""
     limit = segment.speed_limit_kmh
     speeds = {limit}
@@ -93,13 +171,17 @@ def cheapest_step(segment: RoadSegment, start_m: float, end_m: float, hazard_sco
         cost = step.estimated_time_s + risk_scale * step.predicted_penalty
         return cost, step.estimated_time_s, -step.target_speed_kmh
 
-    choices = [price_step(segment, start_m, end_m, speed, hazard_score, config) for speed in sorted(speeds)]
+    choices = [price_step(segment, start_m, end_m, speed, hazard_score, config, traffic) for speed in sorted(speeds)]
     return min(choices, key=preference)
 
 
 def build_edges(graph: WorldRoadGraph, origin: SegmentPosition, destination: SegmentPosition,
-                scores: dict[str, float], risk_scale: float, config: PlannerConfig) -> dict[Node, list[Edge]]:
+                scores: dict[str, float], risk_scale: float, config: PlannerConfig,
+                traffic: dict[str, TrafficTime]) -> dict[Node, list[Edge]]:
     """Build the search graph for one query.
+
+    Args:
+        traffic: Each segment's `TrafficTime`, from `traffic_times`.
 
     Returns:
         For each node, its outgoing edges as (next node, cost, the priced step
@@ -108,7 +190,7 @@ def build_edges(graph: WorldRoadGraph, origin: SegmentPosition, destination: Seg
     edges: dict[Node, list[Edge]] = {}
 
     def add_stretch(here: Node, there: Node, sid: str, start_m: float, end_m: float) -> None:
-        step = cheapest_step(graph.segments[sid], start_m, end_m, scores[sid], risk_scale, config)
+        step = cheapest_step(graph.segments[sid], start_m, end_m, scores[sid], risk_scale, config, traffic[sid])
         cost = step.estimated_time_s + risk_scale * step.predicted_penalty
         edges.setdefault(here, []).append((there, cost, step))
 
