@@ -53,7 +53,7 @@ Measured on December 5, 2026 with CARLA 0.9.16 on Town10, at a tick of 0.05 s. `
 
 | # | Answer | What the build does |
 |---|---|---|
-| 1 | Yes, after a map reload. With no reload, the traffic cars' tracks matched to the centimeter, but the car's own path differed by up to 0.3 m between runs. With a reload before each run, three runs with 28 traffic cars matched exactly in every signal, every track, and every event, as did two runs with 33 and with 115 traffic cars. A reload took about 6 s. | Reloads the map before every run with traffic (`driver.runner.traffic.reload_world`). |
+| 1 | Yes, after a map reload. With no reload, the traffic cars' tracks matched to the centimeter, but the car's own path differed by up to 0.3 m between runs. With a reload before each run, three runs with 28 traffic cars matched exactly in every signal, every track, and every event, as did two runs with 33 and with 115 traffic cars. A reload took about 6 s. | Reloads the map before every run with traffic (`driver.runner.traffic.reload_world`). With traffic and pedestrians together a run is not always exact: see Scenario Drives. |
 | 2 | Only with help. With a path point every 8 m, 9 of 12 cars kept their itineraries. With one point 0.5 m before the end of each junction lane, 28 of 40 did. With that point 3 m before the end, and the next four points sent again every 0.5 s, 40 of 40 did, and in the script's 93 s run 28 of 28 did, none further than 1.3 m from its itinerary. `set_route` turn words cannot tell apart two successors that reach the same road in different lanes. A car whose path ends drives on and chooses its own way. | Sends each car's next four points again every 0.5 s. An itinerary is long enough for the whole roll at the speed limit, so no path ends during a run. |
 | 3 | 15 lights in 5 groups, at junctions 23, 189, 468, 532, and 719, control 56 junction lanes, and each maps to one segment of the graph. Junctions 134, 664, 841, and 895 have no lights. A light is green for 10 s, yellow for 3 s, and then every light of its junction is red for 2 s. One approach is green at a time, so a junction with two approaches (468) cycles in 30 s, one with three (23, 532, 719) in 45 s, and one with four (189) in 60 s. After a reset, the 140 changes of 130 s were the same twice. | Keeps the 56 lanes in `templates/town10.signals.json`, and resets every light group at set-up. |
 | 4 | Yes to both. A traffic car stopped behind a standing car with their centers 5.8 m apart, whatever the standing car's role name. It stopped for a walker crossing its lane, 3.4 to 4.0 m away, with no collision. | Nothing. Walkers and traffic share a forecast. |
@@ -188,7 +188,7 @@ Where the build departs from the draft, and what it added.
 - **Placement:** the first gap on a segment is drawn from the distribution that a car standing at a random point sees, so the expected count matches the density. Segments shorter than the two end margins hold no car, which leaves the rolled count a little under the forecast.
 - **Paths:** see answer 2. Each car's next four points are sent again every 0.5 s while it is outside a junction.
 - **Gentler braking for traffic:** the car plans its stop behind a vehicle, or before a red light, with 60% of its planned braking (`driver.runner.traffic.braking_share`). At the full planned braking it followed too closely to stop within the comfort threshold when the car ahead slowed, and three of three runs with 48 to 115 traffic cars breached `braking_comfort`. With the share, the same three runs breached nothing.
-- **Runner births:** a runner is born at its rolled time, or as soon after it as the light of its junction lane is red, so every runner runs a red light. A birth is dropped if another vehicle is within 8 m of the birth point, or if the point is within the car's detection range and in a clear line of sight. The runner is handed to Traffic Manager one tick after it is spawned. Handed over on the tick of its spawn, 2 of about 35 runners were never taken up: each coasted in a straight line through its junction, and runs of one scenario stopped matching. With the tick between, 10 runs of the two scenarios that had shown it had no such runner. In a run with 115 traffic cars, 4 of 9 rolled runners were dropped as occupied.
+- **Runner births:** a runner is born at its rolled time, or as soon after it as the light of its junction lane is red, so every runner runs a red light. A birth is dropped if another vehicle is within 8 m of the birth point, or if the point is within the car's detection range and in a clear line of sight. The runner is handed to Traffic Manager one tick after it is spawned. Handed over on the tick of its spawn, 2 of about 35 runners were never taken up: each coasted in a straight line through its junction, and runs of one scenario stopped matching. With the tick between, none of 100 later runs had such a runner. The likely cause is in Traffic Manager's source: at each step it drops a registered vehicle that is missing from the actor list of the frame it last received. In a run with 115 traffic cars, 4 of 9 rolled runners were dropped as occupied.
 - **Removed cars:** a traffic car or runner that the simulator destroys during a run is dropped from the run, and the run logs `hazard_ended` with the reason `removed`. One run had stopped with an error on such a car before the change above.
 - **The car and a runner:** in a staged run with no traffic, a runner crossed the car's lane in junction 719 as the car arrived at 30 km/h. The car saw it 21 m away, made a full stop within a second, 14 m short of it, and drove on when the runner had passed. Nothing collided, and the stop breached `braking_comfort`.
 - **Runners and walkers:** a runner is an event, and the walker spawner takes only the events that carry no vehicle.
@@ -215,9 +215,32 @@ The whole trip's time cannot separate `k_ref` from the two delays: in a first fi
 
 The drives cover one route and a tick of 0.05 s. A route with other light timings, or a density above 30 cars per km, is outside what they support.
 
+### Scenario Drives
+
+`otter.yaml` gives the planner a weight of 1000 for a red-light runner. At that weight the risk-aware route crosses the lights of the two runner-heavy forecasts at 19 to 24 km/h, against the limit of 30, and plans 3 to 7 s more than the naive route. No mode changes its roads for runners, because every route between the two spawn points crosses three lights.
+
+All 45 scenarios of the three forecasts (five seeds, three modes) were driven twice on December 5, 2026. Every run arrived, with no collision and no entry on red.
+
+| Forecast | Mode | Mean driven time (s) | Planned time (s) | Runs that breached a requirement |
+|---|---|---|---|---|
+| `morning-commute` | naive | 107.7 | 107.7 | 2 of 5 |
+| `morning-commute` | risk-aware | 107.7 | 107.7 | 2 of 5 |
+| `morning-commute` | cautious | 148.4 | 131.8 | 1 of 5 |
+| `rush-hour-traffic` | naive | 131.2 | 133.1 | 2 of 5 |
+| `rush-hour-traffic` | risk-aware | 139.2 | 136.6 | 3 of 5 |
+| `rush-hour-traffic` | cautious | 158.5 | 154.2 | 3 of 5 |
+| `wet-night-runners` | naive | 87.2 | 98.2 | 2 of 5 |
+| `wet-night-runners` | risk-aware | 89.5 | 105.0 | 3 of 5 |
+| `wet-night-runners` | cautious | 144.7 | 124.8 | 0 of 5 |
+
+The breaches were of `braking_comfort` and, on the two forecasts with more traffic, of `min_gap_ahead`. The planned time comes from constants fit on a different route, and it is within 5 s of the mean driven time on `rush-hour-traffic` and for two modes of `morning-commute`. On `wet-night-runners`, with 4 cars per km, the fast modes arrive 11 to 16 s before the plan and the cautious mode 20 s after it. Five seeds are too few to rank the modes on runners: in the 45 scenarios the car saw a runner in its path, or about to cross it, 4 times.
+
+Of the 45 scenarios, 38 matched their repeats in every signal, event, and track. In the other 7, all on `morning-commute` or `rush-hour-traffic`, some vehicle's track differed by at most 1.6 m, the car's position by at most 0.6 m, and the run's length by at most 0.05 s. No requirement's verdict differed. The cause was not found. Traffic Manager's step is tied to the world's tick, so the order of the two is not it. A comparison of drivers on these two forecasts should therefore rest on several seeds and on verdicts, as the fallback for question 1 says, and not on a tick-by-tick match of two runs.
+
 ## Sources
 
 - [CARLA 0.9.16 Traffic Manager](https://carla.readthedocs.io/en/0.9.16/adv_traffic_manager/)
 - [CARLA 0.9.16 Traffic Manager tutorial](https://carla.readthedocs.io/en/0.9.16/tuto_G_traffic_manager/)
 - [ScenarioRunner list of supported scenarios](https://scenario-runner.readthedocs.io/en/latest/list_of_scenarios/)
+- [CARLA 0.9.16 Traffic Manager source, `ALSM.cpp`](https://github.com/carla-simulator/carla/blob/0.9.16/LibCarla/source/carla/trafficmanager/ALSM.cpp)
 - [TTI project summary 0-4196-S, red-light-running rates](https://library.ctr.utexas.edu/hostedPDFs/txdot/psr/0-4196-s.pdf)
