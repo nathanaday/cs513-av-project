@@ -149,6 +149,43 @@ class Scenarios(Lab):
         self.assertEqual(self.hub.kinds(), ["forecasts", "routes", "scenarios", "scenarios", "spawns"])
         self.hub.assert_every_file_has_its_card(self)
 
+    def test_many_scenarios_go_up_in_one_commit_with_the_library_listed_once(self):
+        paths = [scenario_file(self.folder / "store", f"town10-seed{seed}", seed=seed) for seed in (1, 2, 3)]
+        with mock.patch.object(self.hub, "upload_folder", wraps=self.hub.upload_folder) as upload, \
+                mock.patch.object(self.hub, "list_repo_tree", wraps=self.hub.list_repo_tree) as listed:
+            pushed = self.library.push_many(paths)
+        self.assertEqual(upload.call_count, 1)
+        self.assertEqual(upload.call_args.kwargs["commit_message"], "Add 3 scenario files")
+        self.assertLessEqual(listed.call_count, 4)  # once for each kind of file
+        self.assertEqual([added for _, added in pushed], [True, True, True])
+        self.assertEqual(self.hub.kinds(), ["forecasts", "routes", "scenarios", "scenarios", "scenarios",
+                                            "spawns", "spawns", "spawns"])
+        self.hub.assert_every_file_has_its_card(self)
+        with mock.patch.object(self.hub, "upload_folder") as upload:
+            again = self.library.push_many(paths)
+        upload.assert_not_called()
+        self.assertEqual([added for _, added in again], [False, False, False])
+
+    def test_a_refused_file_keeps_the_whole_batch_from_the_library(self):
+        good = scenario_file(self.folder / "store", "town10-naive")
+        bad = good.with_name("notes.000000000000.json")
+        bad.write_bytes(b"not a scenario")
+        with self.assertRaises(LabError):
+            self.library.push_many([good, bad])
+        self.assertEqual(self.hub.files, {})
+
+    def test_the_push_command_commits_in_batches(self):
+        for seed in (1, 2, 3):
+            scenario_file(self.folder / "runs", f"town10-seed{seed}", seed=seed)
+        quiet = Console(file=io.StringIO(), width=300)
+        with mock.patch.object(self.hub, "upload_folder", wraps=self.hub.upload_folder) as upload, \
+                mock.patch.object(otter.SETTINGS, "push_batch", 2), \
+                mock.patch.object(otter, "console", quiet), mock.patch.object(lab_console, "console", quiet):
+            self.assertEqual(otter.main(["scenario", "push"], library=self.library, runs=object()), 0)
+        self.assertEqual(upload.call_count, 2)
+        self.assertEqual(len([path for path in self.hub.data() if "/scenarios/" in path]), 3)
+        self.assertEqual(self.library.unpushed(SCENARIO), [])
+
     def test_a_scenario_is_found_by_name_label_fingerprint_prefix_or_part_of_its_name(self):
         entry, _ = self.library.push(scenario_file(self.folder, "town10-naive"))
         for reference in ("town10-naive", entry.label, entry.short, entry.short[:4], entry.short.upper(), "naive"):

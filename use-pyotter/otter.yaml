@@ -5,6 +5,11 @@
 # files it names, and the telemetry and evaluation of every run.
 repo: otter-usc/otter-library
 
+# `otter ... push` adds this many files to the library in one commit, each with the files
+# it names. Hugging Face allows a dataset 128 commits an hour, and a commit for each
+# scenario of the study runs into that.
+push_batch: 24
+
 # The toolchain image: the CARLA server, a Python with the CARLA client, and
 # ffmpeg for the hood camera's video.
 # .github/workflows/toolchain-image.yml builds and pushes exactly this name.
