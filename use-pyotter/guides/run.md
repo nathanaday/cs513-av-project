@@ -2,6 +2,8 @@
 
 A run is what happened when a scenario was driven. Its telemetry records the car's speed, gaps, braking and every event, tick by tick. Its evaluation checks that telemetry against seven safety requirements: no collision, a safe gap to people, a safe gap ahead, comfortable braking, gentle acceleration, the speed limit, and no entry into a junction on red.
 
+The evaluation also lists the run's close calls: the moments the car had to brake hard to stay clear of a pedestrian or a vehicle, each with a level (`yield`, `hard_stop` or `beyond_braking`) and the share of the car's braking it needed. They do not change the verdict. `pyotter/README.md` defines them under Driving module.
+
 Runs come from driving, so there is no `make`. See [scenario.md](scenario.md#drive-it).
 
 Notebook: [run.ipynb](run.ipynb)
@@ -15,10 +17,10 @@ uv run otter run show 20261205T              # one run, by the start of its id
 uv run otter run card                         # draw the cards that runs here lack
 ```
 
-`show` prints the outcome, the time and distance, the collisions, and whether each requirement held, and gives the paths of the run's two cards:
+`show` prints the outcome, the time and distance, the collisions, whether each requirement held, and each close call, and gives the paths of the run's two cards:
 
 - **`RUN-telemetry.png`:** the speed against the plan and the limit, the throttle and brake, the acceleration against its limits, the gap to the nearest road user in the car's path against the driver's sight, and the gap to the nearest road user in any direction.
-- **`RUN-evaluation.png`:** one chart per safety requirement, with its threshold and an arrow at the moment of least margin. The title names the requirements the run breached.
+- **`RUN-evaluation.png`:** one chart per safety requirement, with its threshold and an arrow at the moment of least margin. The title names the requirements the run breached. The last chart is the braking the car needed to stay clear of other road users, with each close call shaded in the color of its level.
 
 The notebook compares the three drivers on the same charts and can write a replay to watch in Rerun.
 

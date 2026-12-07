@@ -248,6 +248,22 @@ driver:
     # Gaps are capped here, so that "no road user" reads as "at least this far" (the
     # driver's clear-weather sight) instead of the 1000 m placeholder.
     gap_cap_m: 60.0
+    # A close call: a stretch in which keeping the safety's minimum gap from a road user
+    # the driver sees would take more braking than the safety's comfort threshold.
+    close_calls:
+      least_s: 0.1                # a shorter stretch is not a close call
+      merge_s: 1.0                # stretches of one kind of road user closer in time than this are one close call
+      least_room_m: 0.1           # a room counts as at least this, so that the braking needed stays finite
+      demand_cap: 2.0             # braking demand is reported up to this many times the car's braking limit
+      nearest_within_s: 3.0       # how long after a close call its road user is still looked for
+      # A close call is a false alarm when the driver braked for a predicted path that the
+      # road user did not take: the conflict lasted less than this, or no road user of its
+      # kind came this near the car's center. A vehicle is predicted along its velocity for
+      # 3 s, so one that turns can cross the route on paper for a tick or two. On December 6,
+      # 2026 a runner that turned into the next lane gave a conflict of 0.1 s, and two that
+      # crossed in front of the car gave conflicts of more than 1 s.
+      false_alarm_under_s: 0.5
+      false_alarm_beyond_m: 10.0
   controller:
     # The car speeds up at most this hard, or at the safety's acceleration limit if that is
     # lower. Asked for the limit of 3 m/s2, the car gave 3.2 m/s2 near 35 km/h.
@@ -407,6 +423,12 @@ view:
     dpi: 110
     throttle_color: "#1baf7a"
     brake_color: "#e34948"
+    # The close calls of Visualize.evaluation, by level.
+    close_call_colors:
+      yield: "#eda100"
+      hard_stop: "#eb6834"
+      beyond_braking: "#e34948"
+      false_alarm: "#898781"
     caption_size: 7.5                   # the line along the bottom that says how the card was drawn
   requirements:
     # A value axis whose range is more than this many times the limit is drawn on a

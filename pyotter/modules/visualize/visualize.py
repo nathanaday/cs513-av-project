@@ -18,6 +18,7 @@ from ..world.models.world_hazard_spawns import WorldHazardSpawns
 from .driver_drawing import (
     checked_runs,
     draw_acceleration,
+    draw_close_calls,
     draw_controls,
     draw_gap,
     draw_gap_ahead,
@@ -448,7 +449,10 @@ class Visualize:
 
         Each panel is drawn as `Visualize.requirements` draws it: the value the
         requirement limits, its threshold, and an arrow at the moment of least
-        margin. The title says which requirements were kept.
+        margin. The title says which requirements were kept. A run that
+        recorded conflicts has one more panel, the braking it needed to stay
+        clear of other road users with its close calls marked, and the title
+        counts them.
 
         Args:
             telemetry: The run.
@@ -472,7 +476,12 @@ class Visualize:
             panels.append((f"{requirement.name}: {requirement.formula}", label,
                            lambda axes, requirement=requirement: draw_requirement(axes, runs, requirement)))
         name = title or telemetry.scenario_name or "run"
-        return panel_figure(pyplot, runs, panels, f"{name}\n{verdict_text(evaluation)}")
+        heading = f"{name}\n{verdict_text(evaluation)}"
+        if evaluation.close_calls is not None:
+            panels.append(("close calls: the braking needed to avoid touching the road user the driver sees",
+                           "braking (m/s2)", lambda axes: draw_close_calls(axes, telemetry, evaluation)))
+            heading += f"\n{evaluation.close_call_summary()}"
+        return panel_figure(pyplot, runs, panels, heading)
 
     @staticmethod
     def save_card(figure: Figure, path: str | Path, caption: str) -> Path:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import asdict, dataclass, field
+from enum import IntEnum
 from pathlib import Path
 
 from ....core.utilities.config import CONFIG
@@ -35,6 +36,11 @@ class Signal(TextEnum):
         COLLISION: 1 on a tick with a contact and 0 otherwise.
         RED_ENTRY: 1 on the tick the car's front crosses a stop line whose
             light is red, and 0 otherwise.
+        CONFLICT_KIND: The nearest road user the driver sees in its path or
+            heading into it, as a `ConflictKind` code.
+        CONFLICT_ROOM_M: Meters the car's front can still travel before it
+            touches where that road user is, will be, or would stand if it
+            braked now, or `NO_GAP_M` when there is none.
     """
 
     TIME_S = "time_s"
@@ -57,6 +63,26 @@ class Signal(TextEnum):
     DETECTION_RANGE_M = "detection_range_m"
     COLLISION = "collision"
     RED_ENTRY = "red_entry"
+    CONFLICT_KIND = "conflict_kind"
+    CONFLICT_ROOM_M = "conflict_room_m"
+
+
+class ConflictKind(IntEnum):
+    """What the driver must stay clear of, as the code the `CONFLICT_KIND` signal holds.
+
+    Attributes:
+        NOT_RECORDED: The run was driven before conflicts were recorded.
+        NONE: No road user the driver sees is in its path or heading into it.
+        PEDESTRIAN: A pedestrian in the path, about to walk into it, or at arm's length of the car.
+        VEHICLE_AHEAD: A vehicle in the car's path.
+        CROSSING_VEHICLE: A vehicle about to cross the car's path.
+    """
+
+    NOT_RECORDED = -1
+    NONE = 0
+    PEDESTRIAN = 1
+    VEHICLE_AHEAD = 2
+    CROSSING_VEHICLE = 3
 
 
 class Outcome(TextEnum):
@@ -169,6 +195,11 @@ class DrivingScenarioTelemetry:
             return 0.0
         return progress[-1]
 
+    @property
+    def records_conflicts(self) -> bool:
+        """Whether the run recorded what the driver had to stay clear of. Runs driven before that did not."""
+        return ConflictKind.NOT_RECORDED not in self.signals[Signal.CONFLICT_KIND]
+
     def events_of(self, kind: TelemetryEventKind) -> list[TelemetryEvent]:
         return [event for event in self.events if event.kind == kind]
 
@@ -208,6 +239,8 @@ class DrivingScenarioTelemetry:
         Data without `road_users`, written before road users were tracked,
         reads as a run with none. Data without `red_entry`, written before
         the car stopped at red lights, reads as a run that entered on none.
+        Data without `conflict_kind`, written before conflicts were recorded,
+        reads as `ConflictKind.NOT_RECORDED` at every sample.
 
         Raises:
             ValueError: If a signal, outcome or event kind is unknown, or the
@@ -221,6 +254,10 @@ class DrivingScenarioTelemetry:
         fields["signals"] = {Signal(name): column for name, column in data["signals"].items()}
         if Signal.RED_ENTRY not in fields["signals"]:
             fields["signals"][Signal.RED_ENTRY] = [0.0] * len(fields["signals"].get(Signal.TIME_S, ()))
+        if Signal.CONFLICT_KIND not in fields["signals"]:
+            samples = len(fields["signals"].get(Signal.TIME_S, ()))
+            fields["signals"][Signal.CONFLICT_KIND] = [float(ConflictKind.NOT_RECORDED)] * samples
+            fields["signals"][Signal.CONFLICT_ROOM_M] = [NO_GAP_M] * samples
         fields["events"] = [
             TelemetryEvent(raw["time_s"], TelemetryEventKind(raw["kind"]), raw["detail"]) for raw in data["events"]
         ]

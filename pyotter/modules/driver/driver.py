@@ -11,6 +11,7 @@ from ...core.utilities.config import CONFIG
 from ...core.utilities.stl import eventually, signal
 from ..planner.models.planner_computed_waypoints import PlannerComputedWaypoints
 from ..world.models.world_hazard_spawns import WorldHazardSpawns
+from .close_calls import find_close_calls
 from .hood_video import count_frames, encode, video_path
 from .models.driver_model import DriverModel
 from .models.driving_safety_evaluation import DrivingSafetyEvaluation, RequirementResult, SafetyRequirement
@@ -231,7 +232,7 @@ class Driver:
 
         Returns:
             Whether each requirement was kept, by what margin, and when the
-            margin was least.
+            margin was least, and the run's close calls.
 
         Raises:
             ValueError: If the telemetry has no samples.
@@ -249,6 +250,7 @@ class Driver:
             collisions=len(_moving_collisions(telemetry)),
             requirements=tuple(results),
             scenario_fingerprint=telemetry.scenario_fingerprint,
+            close_calls=find_close_calls(telemetry, safety),
         )
 
     @staticmethod

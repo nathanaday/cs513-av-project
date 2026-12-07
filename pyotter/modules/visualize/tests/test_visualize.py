@@ -6,7 +6,7 @@ from pathlib import Path
 from pyotter import Driver, Planner, Visualize, World
 from pyotter.core import DrivingSafetyReq, RoadGraphError, WorldHazardLibrary, WorldRoadGraph
 from pyotter.core.models.world_road_graph import SegmentPosition
-from pyotter.modules.driver import NO_GAP_M, DriverModel, DrivingScenarioTelemetry, Signal
+from pyotter.modules.driver import NO_GAP_M, ConflictKind, DriverModel, DrivingScenarioTelemetry, Signal
 from pyotter.modules.driver.models.driving_scenario_telemetry import TelemetryEventKind
 from pyotter.modules.driver.models.road_user_track import RoadUserTrack
 from pyotter.modules.visualize.hud_drawing import acceleration_color, event_text, shown_events, shown_number
@@ -278,14 +278,34 @@ class RunCards(FigureTest):
         run = steady_run("steady")
         figure = Visualize.evaluation(run)
         requirements = [requirement.name for requirement in Driver.requirements(run.driver.safety)]
-        self.assertEqual([axes.get_title(loc="left").split(":")[0] for axes in figure.axes], requirements)
-        self.assertEqual(figure.get_suptitle(), "steady\nkept all 7 safety requirements")
+        self.assertEqual([axes.get_title(loc="left").split(":")[0] for axes in figure.axes],
+                         requirements + ["close calls"])
+        self.assertEqual(figure.get_suptitle(), "steady\nkept all 7 safety requirements\nclose calls: 0")
+
+    def test_the_evaluation_marks_each_close_call_by_its_level(self):
+        run = steady_run("sudden", samples=200)
+        run.signals[Signal.CONFLICT_KIND][100:120] = [float(ConflictKind.PEDESTRIAN)] * 20
+        run.signals[Signal.CONFLICT_ROOM_M][100:120] = [5.0] * 20      # 6.4 m/s2 to stop in, at 8 m/s
+        figure = Visualize.evaluation(run)
+        panel = figure.axes[-1]
+        self.assertIn("false alarm, pedestrian", _labels(panel))       # the run tracked no pedestrian
+        self.assertIn("comfortable braking 3.4 m/s2", _labels(panel))
+        self.assertIn("car's braking limit on this road 7 m/s2", _labels(panel))
+        self.assertAlmostEqual(max(panel.lines[0].get_ydata()), 6.4)
+        self.assertEqual(figure.get_suptitle().splitlines()[-1], "close calls: 0, and 1 false alarm")
+
+    def test_a_run_that_recorded_no_conflicts_has_no_close_call_panel(self):
+        run = steady_run("old")
+        run.signals[Signal.CONFLICT_KIND] = [float(ConflictKind.NOT_RECORDED)] * len(run)
+        figure = Visualize.evaluation(run)
+        self.assertEqual(len(figure.axes), 7)
+        self.assertEqual(figure.get_suptitle(), "old\nkept all 7 safety requirements")
 
     def test_the_evaluation_names_each_breach(self):
         run = steady_run("close", samples=200)
         run.signals[Signal.GAP_M][100:103] = [150.0, 1.5, 90.0]
         heading = Visualize.evaluation(run).get_suptitle()
-        self.assertEqual(heading, "close\nbreached 1 of 7 safety requirements: min_gap")
+        self.assertEqual(heading, "close\nbreached 1 of 7 safety requirements: min_gap\nclose calls: 0")
         threshold = Visualize.evaluation(run, safety=DrivingSafetyReq(min_gap_m=1.0)).axes[1]
         self.assertIn("threshold 1 m", _labels(threshold))
 
