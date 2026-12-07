@@ -5,6 +5,11 @@
 # files it names, and the telemetry and evaluation of every run.
 repo: otter-usc/otter-library
 
+# `otter ... push` adds this many files to the library in one commit, each with the files
+# it names. Hugging Face allows a dataset 128 commits an hour, and a commit for each
+# scenario of the study runs into that.
+push_batch: 24
+
 # The toolchain image: the CARLA server, a Python with the CARLA client, and
 # ffmpeg for the hood camera's video.
 # .github/workflows/toolchain-image.yml builds and pushes exactly this name.
@@ -35,11 +40,27 @@ slurm:
     cpus: 4
     memory: 16G
     options: []
+  shard:                        # one shard of `otter-drive --shards`: a CARLA server and the drives on it
+    partition: gpu
+    time: "02:00:00"
+    cpus: 8
+    memory: 32G
+    options: ["--gres=gpu:1"]
+
+# `otter-drive --shards`: the scenarios split into shards, each a job with its own CARLA server.
+shards:
+  size: 20                      # scenarios in one shard
+  parallel: 10                  # shards that run at once
+  # Runs a shard adds to the library in one commit. Hugging Face allows a dataset 128
+  # commits an hour, which ten shards would pass with a commit for each run.
+  upload_every: 4
+  restarts: 2                   # times a shard starts CARLA again after a failed drive
 
 carla:
   port: 2370                    # first port tried; the server moves up if it is taken
   port_step: 10
   port_attempts: 50
+  traffic_manager_offset: 5     # a shard's drives use the Traffic Manager port this far above CARLA's
   arguments: ["-nullrhi", "-nosound"]
   # With `carla-server --render`. Add -quality-level=Low for a plainer picture that renders faster.
   render_arguments: ["-nosound"]

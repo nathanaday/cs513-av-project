@@ -287,12 +287,13 @@ def _push(args) -> int:
         if not paths:
             console.print(f"{OK} The library already has every {name} file here.")
             return 0
-    for path in paths:
-        entry, added = library.push(path, kind)
-        if added:
-            console.print(f"{OK} Added [bold]{entry.name}[/bold]  {entry.short}")
-        else:
-            console.print(f"{NOTE} Already in the library: [bold]{entry.name}[/bold]  {entry.short}")
+    size = SETTINGS.push_batch
+    for start in range(0, len(paths), size):
+        for entry, added in library.push_many(paths[start:start + size], kind):
+            if added:
+                console.print(f"{OK} Added [bold]{entry.name}[/bold]  {entry.short}")
+            else:
+                console.print(f"{NOTE} Already in the library: [bold]{entry.name}[/bold]  {entry.short}")
     next_steps([("Library", web_address(library.repo))])
     return 0
 

@@ -275,12 +275,31 @@ def forecast_for(path: Path, forecast_hash: str, graph_id: str) -> WorldRoadGrap
     return None
 
 
+@dataclass(frozen=True)
+class _PushPlan:
+    """One file to add to the library, with the files it names.
+
+    Attributes:
+        root: The scenario store the files are kept in.
+        files: The file, then the files it names.
+        destinations: Each file as the library keeps it, which may be under an earlier name.
+        missing: The dataset paths the library lacks: files and cards.
+    """
+
+    kind: StoredKind
+    root: Path
+    files: list[Path]
+    destinations: list[Entry]
+    missing: list[str]
+
+
 class Library:
     """The forecasts, spawns, routes and scenarios in the library, and their copies under `runs/`."""
 
     def __init__(self, repo: str = SETTINGS.repo, api: HfApi | None = None):
         self.repo = repo
         self.api = api or HfApi()
+        self._listed: dict[str, list] | None = None
 
     def entries(self, kind: StoredKind | str) -> list[Entry]:
         """Every file of a kind in the library, sorted by label."""
@@ -375,7 +394,51 @@ class Library:
         Raises:
             LabError: If pyotter refuses the file, it is not of `kind`, or the upload fails.
         """
-        path = Path(path)
+        return self.push_many([path], kind)[0]
+
+    def push_many(self, paths: list[str | Path], kind: StoredKind | None = None) -> list[tuple[Entry, bool]]:
+        """Add stored files to the library as `push` does, in one commit for all of them.
+
+        Hugging Face allows a dataset 128 commits an hour, so many files go up
+        together. The library is listed once for the whole call.
+
+        Args:
+            paths: Files kept in one scenario store.
+            kind: The kind each file must be. Defaults to the kind of the folder each is in.
+
+        Returns:
+            For each path, its entry and whether anything of it was uploaded now.
+
+        Raises:
+            LabError: If pyotter refuses a file, one is not of `kind`, or the upload fails.
+                Nothing is uploaded then.
+        """
+        with self._listed_once():
+            plans = [self._plan(Path(path), kind) for path in paths]
+        by_root: dict[Path, set[str]] = {}
+        for plan in plans:
+            by_root.setdefault(plan.root, set()).update(plan.missing)
+        first = plans[0]
+        message = f"Add {type_name(first.kind)} {first.destinations[0].label}"
+        if len(plans) > 1:
+            message = f"Add {len(plans)} {type_name(first.kind)} files"
+        for root, missing in by_root.items():
+            if missing:
+                with _hub(self.repo):
+                    self.api.upload_folder(
+                        repo_id=self.repo, repo_type=DATASET, folder_path=str(root),
+                        allow_patterns=sorted(missing), commit_message=message,
+                    )
+        for plan in plans:
+            for source, destination in zip(plan.files, plan.destinations):
+                if source.resolve() != destination.local.resolve() and not _has_fingerprint(
+                    destination.local, destination.fingerprint, destination.short
+                ):
+                    write_bytes(destination.local, source.read_bytes())
+        return [(plan.destinations[0], bool(plan.missing)) for plan in plans]
+
+    def _plan(self, path: Path, kind: StoredKind | None) -> _PushPlan:
+        """Check a file and work out what of it the library lacks."""
         if kind is None:
             try:
                 kind = ScenarioStore.kind_of(path)
@@ -397,19 +460,16 @@ class Library:
             destinations.append(existing or local)
             if existing is None or existing.label == local.label:
                 missing += self._missing_card(source, local)
-        entry = destinations[0]
-        if missing:
-            with _hub(self.repo):
-                self.api.upload_folder(
-                    repo_id=self.repo, repo_type=DATASET, folder_path=str(store.root),
-                    allow_patterns=missing, commit_message=f"Add {type_name(kind)} {entry.label}",
-                )
-        for source, destination in zip(files, destinations):
-            if source.resolve() != destination.local.resolve() and not _has_fingerprint(
-                destination.local, destination.fingerprint, destination.short
-            ):
-                write_bytes(destination.local, source.read_bytes())
-        return entry, bool(missing)
+        return _PushPlan(kind, store.root, files, destinations, missing)
+
+    @contextmanager
+    def _listed_once(self) -> Iterator[None]:
+        """List each folder of the library at most once while the block runs."""
+        self._listed = {}
+        try:
+            yield
+        finally:
+            self._listed = None
 
     def _missing_card(self, source: Path, local: Entry) -> list[str]:
         """The card of a file to upload, as a path in the dataset, when the library lacks it and one can be drawn."""
@@ -544,11 +604,16 @@ class Library:
         return downloaded
 
     def _tree(self, folder: str) -> list:
+        if self._listed is not None and folder in self._listed:
+            return self._listed[folder]
         with _hub(self.repo):
             try:
-                return list(self.api.list_repo_tree(self.repo, folder, repo_type=DATASET))
+                files = list(self.api.list_repo_tree(self.repo, folder, repo_type=DATASET))
             except EntryNotFoundError:
-                return []
+                files = []
+        if self._listed is not None:
+            self._listed[folder] = files
+        return files
 
 
 class RunLibrary:

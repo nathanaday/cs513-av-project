@@ -8,3 +8,4 @@ CLAUDE.md
 *.egg-info/
 logs/
 .otter/
+.claude/

@@ -7,11 +7,13 @@ from pyotter import Driver, Planner, World
 from pyotter.core import DrivingSafetyReq, RoadGraphError, WorldHazardLibrary, WorldRoadGraph
 from pyotter.core.utilities.config import CONFIG
 from pyotter.modules.driver import (
-    NO_GAP_M, DriverModel, DrivingScenario, DrivingScenarioTelemetry, Outcome, Signal, TelemetryEventKind,
+    NO_GAP_M, CloseCallLevel, ConflictKind, DriverModel, DrivingSafetyEvaluation, DrivingScenario,
+    DrivingScenarioTelemetry, Outcome, RoadUserTrack, Signal, TelemetryEventKind,
 )
+from pyotter.modules.driver.close_calls import braking_limit
 from pyotter.modules.driver.controller import (
-    RouteFollower, SpeedControl, allowed_speed, anticipated, box_gap, lookahead_m, sight_speed, steer_toward,
-    walker_too_close,
+    RouteFollower, SpeedControl, allowed_speed, anticipated, box_gap, lookahead_m, nearest_conflict, road_grip,
+    sight_speed, steer_toward, walker_gap, walker_too_close,
 )
 
 
@@ -30,7 +32,8 @@ def telemetry(samples=200, **changes):
     for tick in range(samples):
         sample = {signal.value: 0.0 for signal in Signal}
         sample.update(time_s=tick * 0.05, speed_mps=8.0, speed_limit_mps=8.33, target_speed_mps=8.0,
-                      allowed_speed_mps=8.0, progress_m=tick * 0.4, gap_m=NO_GAP_M, gap_ahead_m=NO_GAP_M, detection_range_m=60.0)
+                      allowed_speed_mps=8.0, progress_m=tick * 0.4, gap_m=NO_GAP_M, gap_ahead_m=NO_GAP_M, detection_range_m=60.0,
+                      x=tick * 0.4, conflict_room_m=NO_GAP_M)
         sample.update({name: values[tick] for name, values in changes.items()})
         record.add_sample(**sample)
     return record
@@ -359,6 +362,18 @@ class Evaluation(unittest.TestCase):
         self.assertIs(loaded.outcome, Outcome.ARRIVED)
         self.assertEqual(loaded.events_of(TelemetryEventKind.HAZARD_STARTED), loaded.events_of("hazard_started"))
 
+    def test_telemetry_written_before_conflicts_were_recorded_reads_as_not_recorded(self):
+        data = telemetry().to_dict()
+        del data["signals"]["conflict_kind"], data["signals"]["conflict_room_m"]
+        old = DrivingScenarioTelemetry.from_dict(data)
+        self.assertFalse(old.records_conflicts)
+        self.assertEqual(set(old.signals[Signal.CONFLICT_KIND]), {ConflictKind.NOT_RECORDED})
+        result = Driver.evaluate(old)
+        self.assertIsNone(result.close_calls)
+        self.assertEqual(result.real_close_calls, ())
+        self.assertIn("close calls: not recorded in this run", result.summary())
+        self.assertTrue(telemetry().records_conflicts)
+
     def test_telemetry_with_uneven_or_unknown_signals_is_refused(self):
         record = telemetry()
         record.add_sample(time_s=1.0)
@@ -368,6 +383,182 @@ class Evaluation(unittest.TestCase):
             record.add_sample(altitude_m=1.0)
         with self.assertRaises(ValueError):
             DrivingScenarioTelemetry("x", "g", "Town10HD_Opt", 1, "naive", 0.0, DriverModel(), 0.05, outcome="lost")
+
+
+def conflict(first, last, room_m, kind=ConflictKind.PEDESTRIAN, samples=200):
+    """The two conflict signals of a run with one road user to stay clear of, between two samples."""
+    kinds, rooms = [0.0] * samples, [NO_GAP_M] * samples
+    kinds[first:last] = [float(kind)] * (last - first)
+    rooms[first:last] = [room_m] * (last - first)
+    return {"conflict_kind": kinds, "conflict_room_m": rooms}
+
+
+class CloseCalls(unittest.TestCase):
+    """The steady drive is at 8 m/s, so stopping in a room of r meters takes 32 / r m/s2."""
+
+    def test_an_uneventful_drive_has_none(self):
+        result = Driver.evaluate(telemetry())
+        self.assertEqual(result.close_calls, ())
+        self.assertIsNone(result.worst_close_call)
+        self.assertIn("close calls: 0", result.summary())
+
+    def test_a_road_user_the_car_can_stop_short_of_in_comfort_is_not_one(self):
+        # 32 / (12 - 2) = 3.2 m/s2 to keep the 2 m gap, under the comfort threshold of 3.4.
+        self.assertEqual(Driver.evaluate(telemetry(**conflict(100, 120, 12.0))).close_calls, ())
+
+    def test_one_is_read_when_it_begins(self):
+        signals = conflict(100, 120, 5.0)
+        signals["conflict_room_m"][110:120] = [0.5] * 10      # the room shrinks later, which does not change it
+        result = Driver.evaluate(telemetry(**signals))
+        call, = result.close_calls
+        self.assertEqual((call.kind, call.start_s, call.end_s), ("pedestrian", 100 * 0.05, 119 * 0.05))
+        self.assertEqual((call.speed_mps, call.room_m), (8.0, 5.0))
+        self.assertAlmostEqual(call.needed_deceleration_mps2, 6.4)
+        self.assertAlmostEqual(call.braking_demand, 6.4 / 7.0)
+        self.assertAlmostEqual(call.time_to_conflict_s, 0.625)
+        self.assertIs(call.level, CloseCallLevel.HARD_STOP)
+        self.assertTrue(result.satisfied)                     # a close call breaches no requirement
+
+    def test_the_level_is_the_braking_needed_to_avoid_touching(self):
+        def level(room_m, **changes):
+            call, = Driver.evaluate(telemetry(**conflict(100, 120, room_m), **changes)).close_calls
+            return call.level
+        self.assertIs(level(10.0), CloseCallLevel.YIELD)               # 3.2 m/s2, yet 4 to keep the gap
+        self.assertIs(level(6.0), CloseCallLevel.HARD_STOP)            # 5.3 m/s2
+        self.assertIs(level(4.0), CloseCallLevel.BEYOND_BRAKING)       # 8 m/s2, past the car's 7
+
+    def test_a_wet_road_lowers_what_the_car_can_brake(self):
+        record = telemetry(**conflict(100, 120, 6.0))
+        record.conditions["wet_road"] = 1.0
+        call, = Driver.evaluate(record).close_calls
+        self.assertAlmostEqual(braking_limit(record), 7.0 * 0.4)
+        self.assertIs(call.level, CloseCallLevel.BEYOND_BRAKING)
+        self.assertAlmostEqual(call.braking_demand, (32.0 / 6.0) / 2.8)
+
+    def test_braking_demand_is_reported_up_to_its_cap(self):
+        call, = Driver.evaluate(telemetry(**conflict(100, 120, 0.0))).close_calls
+        self.assertEqual(call.room_m, CONFIG.driver.evaluation.close_calls.least_room_m)
+        self.assertEqual(call.braking_demand, CONFIG.driver.evaluation.close_calls.demand_cap)
+
+    def test_stretches_of_one_kind_close_in_time_are_one(self):
+        def calls(*stretches):
+            kinds, rooms = [0.0] * 200, [NO_GAP_M] * 200
+            for first, last, kind in stretches:
+                kinds[first:last] = [float(kind)] * (last - first)
+                rooms[first:last] = [5.0] * (last - first)
+            return Driver.evaluate(telemetry(conflict_kind=kinds, conflict_room_m=rooms)).close_calls
+        walker, crossing = ConflictKind.PEDESTRIAN, ConflictKind.CROSSING_VEHICLE
+        self.assertEqual(len(calls((50, 60, walker), (70, 80, walker))), 1)       # 0.5 s apart
+        self.assertEqual(len(calls((50, 60, walker), (100, 110, walker))), 2)     # 2 s apart
+        self.assertEqual([call.kind for call in calls((50, 60, walker), (70, 80, crossing))],
+                         ["pedestrian", "crossing_vehicle"])
+        self.assertEqual(calls((50, 51, walker)), ())                             # one tick is too short
+
+    def test_a_car_standing_still_has_none(self):
+        speeds = [8.0] * 200
+        speeds[90:] = [0.0] * 110
+        self.assertEqual(Driver.evaluate(telemetry(speed_mps=speeds, **conflict(100, 120, 0.5))).close_calls, ())
+
+    def test_a_close_call_knows_how_near_its_road_user_came(self):
+        # The car drives along +x and is at x = 40 m at sample 100.
+        record = telemetry(**conflict(100, 120, 5.0))
+        record.road_users.append(RoadUserTrack("pedestrian", time_s=[4.0, 9.0], x=[48.0, 48.0], y=[6.0, 0.0],
+                                               z=[0.0, 0.0], yaw_deg=[-90.0, -90.0]))
+        record.road_users.append(RoadUserTrack("traffic", time_s=[0.0, 9.9], x=[41.0, 41.0], y=[3.0, 3.0],
+                                               z=[0.0, 0.0], yaw_deg=[0.0, 0.0]))    # a vehicle is not a pedestrian
+        call, = Driver.evaluate(record).close_calls
+        self.assertFalse(call.false_alarm)
+        self.assertLess(call.nearest_m, 5.0)
+        self.assertGreater(call.nearest_m, 1.0)
+
+    def test_a_close_call_whose_road_user_stayed_away_is_a_false_alarm(self):
+        record = telemetry(**conflict(100, 104, 1.0, ConflictKind.CROSSING_VEHICLE))
+        runner = RoadUserTrack("red_light_runner", {"half_length_m": 2.4, "half_width_m": 1.0},
+                               time_s=[0.0, 9.9], x=[40.0, 40.0], y=[45.0, 45.0], z=[0.0, 0.0], yaw_deg=[0.0, 0.0])
+        record.road_users.append(runner)
+        result = Driver.evaluate(record)
+        call, = result.close_calls
+        self.assertTrue(call.false_alarm)
+        self.assertGreater(call.nearest_m, 30.0)
+        self.assertEqual(result.real_close_calls, ())
+        self.assertIn("close calls: 0, and 1 false alarm", result.summary())
+        untracked, = Driver.evaluate(telemetry(**conflict(100, 104, 1.0))).close_calls
+        self.assertIsNone(untracked.nearest_m)
+        self.assertTrue(untracked.false_alarm)
+
+    def test_a_conflict_that_is_gone_again_at_once_is_a_false_alarm(self):
+        def call(last):
+            record = telemetry(**conflict(100, last, 5.0))
+            record.road_users.append(RoadUserTrack("pedestrian", time_s=[0.0, 9.9], x=[45.0, 45.0], y=[2.0, 2.0],
+                                                   z=[0.0, 0.0], yaw_deg=[0.0, 0.0]))
+            return Driver.evaluate(record).close_calls[0]
+        self.assertAlmostEqual(call(102).conflict_s, 0.1)
+        self.assertTrue(call(102).false_alarm)
+        self.assertAlmostEqual(call(120).conflict_s, 1.0)
+        self.assertFalse(call(120).false_alarm)
+        signals = conflict(100, 120, 5.0)
+        signals["conflict_kind"][104] = 0.0               # out of the driver's sight for one tick
+        broken, = Driver.evaluate(telemetry(**signals)).close_calls
+        self.assertAlmostEqual(broken.conflict_s, 0.95)
+
+    def test_past_the_cars_braking_a_close_call_gives_the_speed_left(self):
+        stoppable, = Driver.evaluate(telemetry(**conflict(100, 120, 6.0))).close_calls
+        self.assertEqual(stoppable.speed_left_mps, 0.0)
+        late, = Driver.evaluate(telemetry(**conflict(100, 120, 2.5))).close_calls
+        self.assertIs(late.level, CloseCallLevel.BEYOND_BRAKING)
+        self.assertAlmostEqual(late.speed_left_mps, math.sqrt(8.0 ** 2 - 2.0 * 7.0 * 2.5))
+        self.assertIn("with 19 km/h left", late.summary())
+
+    def test_a_collision_while_moving_is_marked_on_its_close_call(self):
+        record = telemetry(**conflict(100, 120, 5.0))
+        record.add_event(5.5, "collision", other="walker.pedestrian.0001")
+        call, = Driver.evaluate(record).close_calls
+        self.assertTrue(call.collided)
+        clean, = Driver.evaluate(telemetry(**conflict(100, 120, 5.0))).close_calls
+        self.assertFalse(clean.collided)
+
+    def test_an_evaluation_counts_its_close_calls_and_survives_a_save(self):
+        signals = conflict(60, 70, 10.0)
+        signals["conflict_kind"][140:150] = [float(ConflictKind.CROSSING_VEHICLE)] * 10
+        signals["conflict_room_m"][140:150] = [4.0] * 10
+        record = telemetry(**signals)
+        for kind in ("pedestrian", "traffic"):
+            record.road_users.append(RoadUserTrack(kind, time_s=[0.0, 9.9], x=[30.0, 60.0], y=[2.0, 2.0],
+                                                   z=[0.0, 0.0], yaw_deg=[0.0, 0.0]))
+        result = Driver.evaluate(record)
+        self.assertEqual([call.level for call in result.close_calls], ["yield", "beyond_braking"])
+        self.assertEqual(result.worst_close_call.kind, "crossing_vehicle")
+        self.assertEqual(len(result.close_calls_of(CloseCallLevel.YIELD)), 1)
+        self.assertIn("close calls: 2 (1 yield, 1 beyond braking), 25.1 per km, worst braking demand 114%",
+                      result.summary())
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "evaluation.json"
+            result.save(path)
+            self.assertEqual(DrivingSafetyEvaluation.load(path), result)
+
+    def test_the_driver_names_the_road_user_with_the_least_room(self):
+        walker, ahead = ConflictKind.PEDESTRIAN, ConflictKind.VEHICLE_AHEAD
+        self.assertEqual(nearest_conflict([(walker, None), (ahead, None)]), (ConflictKind.NONE, NO_GAP_M))
+        self.assertEqual(nearest_conflict([(walker, 12.0), (ahead, 7.5)]), (ahead, 7.5))
+        self.assertEqual(nearest_conflict([(walker, -1.0), (ahead, 7.5)]), (walker, 0.0))
+
+    def test_a_walkers_gap_is_measured_from_the_cars_body(self):
+        car = (0.0, 0.0, 0.0)
+        self.assertIsNone(walker_gap(car, 2.4, 1.0, []))
+        beside, ahead = (0.0, 3.0, 0.4, 0.0, 0.0), (9.0, 0.0, 0.4, 0.0, 0.0)
+        self.assertAlmostEqual(walker_gap(car, 2.4, 1.0, [beside, ahead]), 1.6)
+
+    def test_a_wet_road_keeps_less_grip(self):
+        self.assertEqual(road_grip(0.0), 1.0)
+        self.assertAlmostEqual(road_grip(1.0), 1.0 - CONFIG.driver.runner.wet_friction_loss)
+
+    def test_a_track_gives_where_its_road_user_was_between_samples(self):
+        track = RoadUserTrack("traffic", time_s=[1.0, 1.5], x=[0.0, 6.0], y=[2.0, 2.0], z=[0.0, 0.0],
+                              yaw_deg=[0.0, 10.0])
+        self.assertEqual(track.at(1.25), (3.0, 2.0, 0.0))
+        self.assertEqual(track.at(1.5), (6.0, 2.0, 0.0))
+        self.assertIsNone(track.at(0.9))
+        self.assertIsNone(track.at(1.6))
 
 
 if __name__ == "__main__":

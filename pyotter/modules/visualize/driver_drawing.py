@@ -6,6 +6,8 @@ import math
 from typing import Iterable
 
 from ...core.utilities.config import CONFIG
+from ..driver.close_calls import braking_limit, braking_needed
+from ..driver.models.close_call import CloseCall
 from ..driver.models.driving_safety_evaluation import DrivingSafetyEvaluation, SafetyRequirement
 from ..driver.models.driving_scenario_telemetry import NO_GAP_M, DrivingScenarioTelemetry, Signal, TelemetryEventKind
 from .utilities import THEME, series_color, style_chart
@@ -197,6 +199,37 @@ def draw_acceleration(axes, runs: list[DrivingScenarioTelemetry]) -> None:
                f"comfortable braking {safety.comfort_deceleration_mps2:g} m/s2")
     draw_limit(axes, -driver.max_braking_mps2, f"car's braking limit, dry road {driver.max_braking_mps2:g} m/s2")
     draw_legend(axes, len(runs))
+
+
+def draw_close_calls(axes, run: DrivingScenarioTelemetry, evaluation: DrivingSafetyEvaluation) -> None:
+    """Draw the braking one run needed to avoid touching the road user its driver saw, and mark its close calls.
+
+    The value is cut off at the cap of the braking demand. Each close call is
+    shaded over its time, in the color of its level, and named at its start.
+    """
+    limit_mps2 = braking_limit(run)
+    cap_mps2 = CONFIG.driver.evaluation.close_calls.demand_cap * limit_mps2
+    comfort_mps2 = run.driver.safety.comfort_deceleration_mps2
+    needed = [min(value, cap_mps2) for value in braking_needed(run)]
+    axes.plot(run.signals[Signal.TIME_S], needed, color=series_color(0), linewidth=1.4, label="braking needed")
+    for call in evaluation.close_calls or ():
+        draw_close_call(axes, call, min(call.needed_deceleration_mps2, cap_mps2))
+    fit_values(axes, needed + [limit_mps2], from_zero=True)
+    draw_limit(axes, comfort_mps2, f"comfortable braking {comfort_mps2:g} m/s2")
+    draw_limit(axes, limit_mps2, f"car's braking limit on this road {limit_mps2:.3g} m/s2")
+    draw_legend(axes, 1)
+
+
+def draw_close_call(axes, call: CloseCall, value: float) -> None:
+    """Shade one close call over its time and name it at its start, at the braking it needed."""
+    colors = THEME.card.close_call_colors
+    color = colors.false_alarm if call.false_alarm else getattr(colors, call.level.value)
+    name = "false alarm" if call.false_alarm else call.level.value.replace("_", " ")
+    axes.axvspan(call.start_s, call.end_s, color=color, alpha=0.25, linewidth=0)
+    axes.scatter([call.start_s], [value], s=26, color=color, edgecolors=THEME.surface, linewidths=0.8, zorder=7)
+    axes.annotate(f"{name}, {call.kind.replace('_', ' ')}", xy=(call.start_s, value), xytext=(7, 0),
+                  textcoords="offset points", color=color, fontsize=9, fontweight="bold", va="center", zorder=7,
+                  bbox={"facecolor": THEME.surface, "edgecolor": "none", "pad": 1.0, "alpha": 0.85})
 
 
 def draw_series(axes, runs: list[DrivingScenarioTelemetry], values_of, *, linewidth: float = 1.8) -> None:

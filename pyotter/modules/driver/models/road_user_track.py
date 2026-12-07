@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 from dataclasses import dataclass, field
 
 
@@ -38,6 +39,22 @@ class RoadUserTrack:
 
     def __len__(self) -> int:
         return len(self.time_s)
+
+    def at(self, time_s: float) -> tuple[float, float, float] | None:
+        """Where the road user was at a time of the run, between its samples.
+
+        Returns:
+            Its x, y and heading in degrees, or None before its first sample or after its last.
+        """
+        if not self.time_s or not self.time_s[0] <= time_s <= self.time_s[-1]:
+            return None
+        after = min(bisect.bisect_right(self.time_s, time_s), len(self.time_s) - 1)
+        before = max(after - 1, 0)
+        span_s = self.time_s[after] - self.time_s[before]
+        share = (time_s - self.time_s[before]) / span_s if span_s > 0.0 else 0.0
+        x = self.x[before] + share * (self.x[after] - self.x[before])
+        y = self.y[before] + share * (self.y[after] - self.y[before])
+        return x, y, self.yaw_deg[before]
 
     def validate(self) -> None:
         """Check that every column has one value per sample.

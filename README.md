@@ -16,14 +16,14 @@ A careful human driver does not drive the same way everywhere. They slow down in
 
 This project builds a risk-aware route planner that sets its caution from the difficulty of the road and the vehicle's current capability. The planner predicts the risk of each road segment from known hazards such as pedestrians, wet roads, rain, fog, and low sun. It then picks the route and a speed for each segment that minimize travel time plus weighted risk.
 
-We compare three drivers in the CARLA simulator on the same scenarios: a naive driver that takes the quickest route at the speed limit, an always-cautious driver that drives the same route slowly, and the risk-aware driver. We score each drive on travel time and on outcomes measured from the simulator, such as collisions, near-misses, and hard braking. The goal is to find out whether the risk-aware planner gets close to the safety of the cautious driver at close to the travel time of the naive one.
+We compare two drivers in the CARLA simulator on the same scenarios: a naive driver that takes the quickest route at the speed limit, and the risk-aware driver. Both meet the same hazards in each run. We score each drive on travel time and on outcomes measured from the simulator, such as collisions, close calls, and hard braking. The goal is to find out whether the risk-aware planner makes a drive safer, and what that safety costs in time. The planner also has an always-cautious mode, which drives the naive route slowly and is not part of the study.
 
 ## Directory
 
 | Path | Role |
 |---|---|
 | [`pyotter/`](pyotter/README.md) | The deliverable: the library's modules (world, planner, driver, visualize) and the runner that drives a scenario in CARLA and evaluates its telemetry |
-| [`use-pyotter/`](use-pyotter/README.md) | The lab that runs pyotter on real CARLA servers: notebooks, the scenario and telemetry libraries, and the launchers for CARC, macOS, and Docker |
+| [`use-pyotter/`](use-pyotter/README.md) | The lab that runs pyotter on real CARLA servers: the commands that make scenarios, the library of scenarios and runs on Hugging Face, guides with notebooks, and the launchers for CARC, macOS, and Docker |
 | [`carla-work/`](carla-work/README.md) | Intermediate work: the first-pass experiments that showed what data the project needs and how CARLA behaves. Kept for reference |
 | [`docs/`](docs/) | The project plan, the team split, and the concepts |
 
@@ -33,12 +33,13 @@ We compare three drivers in the CARLA simulator on the same scenarios: a naive d
 
 ## Status
 
-On November 22, 2026:
+On December 7, 2026:
 
 - pyotter has its world, planner, driver, and visualize modules, with an offline test suite that needs no simulator.
-- The naive, always-cautious, and risk-aware drivers each drove one Town10 scenario to arrival on a Mac's headless CARLA server and produced telemetry ([environments](use-pyotter/carla/README.md)).
-- The CARC Discovery launcher is written and rehearsed against stand-ins for the cluster. It has not yet run on Discovery ([details](use-pyotter/README.md#status)).
-- The comparison across many scenarios, which the final report needs, ran on a Mac's headless CARLA server on December 1, 2026: 2,100 drives over 10 trips, six forecasts and five seeds. Checking it on CARC is still to do.
+- The study is 13 scenarios on four CARLA towns, each rolled with 12 seeds and driven by both drivers. All 312 runs were driven on CARC Discovery, and every run reached its destination.
+- The planner chose a different road for the two drivers in 11 of the 13 scenarios. On those 132 pairs of runs, the risk-aware driver had 0.51 close calls per run and the naive driver had 1.47. The risk-aware trips were 8 s longer on average, and the 95% interval of that difference (-2 to +20 s) includes zero.
+- The scenarios and runs are in the library [otter-usc/otter-library](https://huggingface.co/datasets/otter-usc/otter-library) on Hugging Face.
+- The planner's weights are placeholders, and its open items are listed in [use-pyotter](use-pyotter/README.md#open-items-for-the-planner-team).
 
 | Date | Milestone |
 | :---- | :---- |
@@ -55,7 +56,7 @@ python -m venv .venv
 .venv/bin/python -m unittest discover -s pyotter -t .
 ```
 
-The notebooks in `use-pyotter/` then build a world, plan routes, and bundle scenarios. To drive a scenario, follow [use-pyotter](use-pyotter/README.md) for CARC or [use-pyotter/carla](use-pyotter/carla/README.md) for macOS and Docker.
+The `otter` command in [use-pyotter](use-pyotter/README.md#quick-start) then makes forecasts, routes, and scenarios, and the notebooks in [use-pyotter/guides](use-pyotter/guides/README.md) show each file type. To drive a scenario, follow [use-pyotter](use-pyotter/README.md#run-on-carc) for CARC or [use-pyotter/carla](use-pyotter/carla/README.md) for macOS and Docker.
 
 ## Plan
 
@@ -70,7 +71,8 @@ The notebooks in `use-pyotter/` then build a world, plan routes, and bundle scen
 The deliverable:
 
 - [pyotter](pyotter/README.md): the library's architecture, concepts, and guidelines.
-- [use-pyotter](use-pyotter/README.md): drive scenarios on CARC, and the scenario and telemetry libraries.
+- [use-pyotter](use-pyotter/README.md): the data flow between the modules, the library, the cards, and the commands to make scenarios and drive them on CARC.
+- [Guides](use-pyotter/guides/README.md): a page and a notebook for each file type.
 - [Driving scenarios in CARLA](use-pyotter/carla/README.md): the toolchain image, macOS, Docker, and what each hazard does in the simulator.
 
 Intermediate work in `carla-work/`. These describe the prototype, and parts of them no longer match pyotter:

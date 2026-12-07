@@ -14,6 +14,7 @@ from ...core.utilities.bends import bend_radii, bend_speed_mps
 from ...core.utilities.config import CONFIG
 from ..planner.models.planner_computed_waypoints import PlannerComputedWaypoints
 from .models.driver_model import DriverModel
+from .models.driving_scenario_telemetry import NO_GAP_M, ConflictKind
 
 SETTINGS = CONFIG.driver.controller
 KMH_PER_MPS = 3.6
@@ -275,6 +276,44 @@ def walker_too_close(car: tuple[float, float, float], half_length: float, half_w
             if gap < clearance_m:
                 return True
     return False
+
+
+def walker_gap(car: tuple[float, float, float], half_length: float, half_width: float,
+               movers: list[tuple[float, float, float, float, float]]) -> float | None:
+    """Meters between the car's body and the nearest walker now, in any direction, or None with no walker.
+
+    Args:
+        car: The car as (x, y, yaw_deg).
+        movers: Each walker now, as (x, y, radius, vx, vy).
+    """
+    x, y, yaw_deg = car
+    gaps = [box_gap(x, y, yaw_deg, half_length, half_width, walker_x, walker_y, radius)
+            for walker_x, walker_y, radius, _, _ in movers]
+    return min(gaps) if gaps else None
+
+
+def nearest_conflict(conflicts: list[tuple[ConflictKind, float | None]]) -> tuple[ConflictKind, float]:
+    """The road user the car has the least room to stay clear of.
+
+    Args:
+        conflicts: Each kind of road user with the meters the car's front can
+            still travel before touching it, or None where there is none of that kind.
+
+    Returns:
+        The kind and its room, never below 0, or `ConflictKind.NONE` and `NO_GAP_M` with no conflict.
+    """
+    nearest_kind = ConflictKind.NONE
+    nearest_room_m = NO_GAP_M
+    for kind, room_m in conflicts:
+        if room_m is not None and room_m < nearest_room_m:
+            nearest_kind = kind
+            nearest_room_m = room_m
+    return nearest_kind, max(0.0, nearest_room_m)
+
+
+def road_grip(wet_severity: float) -> float:
+    """The share of dry-road tire friction left on a road of the given wetness, from 0 (dry) to 1."""
+    return 1.0 - CONFIG.driver.runner.wet_friction_loss * wet_severity
 
 
 def _project(start: RoutePoint, end: RoutePoint, x: float, y: float) -> tuple[float, float]:

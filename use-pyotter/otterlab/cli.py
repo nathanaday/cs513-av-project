@@ -2,6 +2,7 @@
 
     carla-server [start|status|stop]      the CARLA server job on the cluster
     otter-drive SCENARIO ...              queue drives on that server
+    otter-drive SCENARIO ... --shards     queue drives in parallel shards, each with a server of its own
     otter TYPE VERB                       make, list, show, push and pull the library's files
     otter-check                           what is set up, and what is missing
 """
@@ -18,7 +19,7 @@ from huggingface_hub import HfApi
 
 from pyotter.modules.driver import StoredKind
 
-from . import build, container, drive, server, slurm, study
+from . import build, container, drive, server, shard, slurm, study
 from . import otter as files_command
 from .console import FAIL, NOTE, OK, LabError, console, next_steps, show_error, table
 from .library import TELEMETRY, Entry, Library, RunLibrary, web_address
@@ -144,8 +145,8 @@ def _server_stop() -> int:
 def otter_drive(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="otter-drive",
-        description="Queue one drive per scenario on the running CARLA server. "
-                    f"Telemetry goes to runs/{TELEMETRY}/ and to the library.",
+        description="Queue one drive per scenario on the running CARLA server, or with --shards in "
+                    f"parallel jobs that each start their own. Telemetry goes to runs/{TELEMETRY}/ and to the library.",
     )
     parser.add_argument("scenarios", nargs="*", metavar="SCENARIO",
                         help="a name or fingerprint from the library, or a stored scenario's manifest "
@@ -155,11 +156,20 @@ def otter_drive(argv: list[str]) -> int:
                              f"named ({', '.join(study.names())})")
     parser.add_argument("--new", action="store_true",
                         help="leave out the scenarios that already have a run, here or in the library")
+    parser.add_argument("--limit", type=int, metavar="N", help="queue only the first N of them, as a trial")
+    parser.add_argument("--shards", action="store_true",
+                        help="split the scenarios into shards and queue a job for each, which starts a CARLA "
+                             "server of its own and drives its scenarios one after another; needs no carla-server")
+    parser.add_argument("--shard-size", type=int, metavar="N",
+                        help=f"with --shards, the scenarios in one shard (default {SETTINGS.shards.size})")
+    parser.add_argument("--parallel", type=int, metavar="N",
+                        help=f"with --shards, the shards that run at once (default {SETTINGS.shards.parallel})")
     parser.add_argument("--time", help=f"time limit of each drive, as H:MM:SS (default {SETTINGS.slurm.drive.time}, "
-                                       f"or {SETTINGS.slurm.record.time} with --record)")
+                                       f"or {SETTINGS.slurm.record.time} with --record), or with --shards of "
+                                       f"each shard (default {SETTINGS.slurm.shard.time})")
     parser.add_argument("--record", action="store_true",
                         help="also record the hood camera to RUN-hood.mp4 beside the telemetry; "
-                             "needs a server started with `carla-server --render`")
+                             "needs a server started with `carla-server --render`, or --shards")
     parser.add_argument("--hud", action="store_true",
                         help="with --record, also write RUN-hood-hud.mp4, the video with the run's telemetry drawn over it")
     args = parser.parse_args(argv)
@@ -167,14 +177,22 @@ def otter_drive(argv: list[str]) -> int:
         parser.error("--hud needs --record")
     if not args.scenarios and args.study is None:
         parser.error("name a SCENARIO, or give --study")
+    for option, value in (("--shard-size", args.shard_size), ("--parallel", args.parallel), ("--limit", args.limit)):
+        if value is not None and value < 1:
+            parser.error(f"{option} must be 1 or more")
+    if not args.shards and (args.shard_size or args.parallel):
+        parser.error("--shard-size and --parallel need --shards")
     slurm.require()
-    job = server.live_job()
-    if job is None:
-        start = "uv run carla-server --render" if args.record else "uv run carla-server"
-        raise LabError("No CARLA server is running.", f"Start one with `{start}`.")
-    if args.record and not server.renders():
-        raise LabError(f"The CARLA server here (job {job.job_id}) does not render, and a camera would crash it.",
-                       RENDER_HINT)
+    job = None
+    if not args.shards:
+        job = server.live_job()
+        if job is None:
+            start = "uv run carla-server --render" if args.record else "uv run carla-server"
+            raise LabError("No CARLA server is running.",
+                           f"Start one with `{start}`, or give --shards to drive without one.")
+        if args.record and not server.renders():
+            raise LabError(f"The CARLA server here (job {job.job_id}) does not render, and a camera would crash it.",
+                           RENDER_HINT)
     library = Library()
     entries = [_entry_for(library, reference) for reference in args.scenarios]
     if args.study is not None:
@@ -186,6 +204,10 @@ def otter_drive(argv: list[str]) -> int:
         console.print(f"{NOTE} {asked - len(entries)} of {asked} already have a run and are left out.")
         if not entries:
             return 0
+    if args.limit is not None:
+        entries = entries[:args.limit]
+    if args.shards:
+        return _queue_shards(library, entries, args)
     with console.status("fetching the scenario files"):
         files = [library.pull(entry) for entry in entries]
 
@@ -207,6 +229,49 @@ def otter_drive(argv: list[str]) -> int:
     if args.record:
         steps.append(("Video", f"{results}/RUN-hood.mp4, and in the library"))
     steps.append(("Library", web_address(SETTINGS.repo)))
+    next_steps(steps)
+    return 0
+
+
+def _queue_shards(library: Library, entries: list[Entry], args: argparse.Namespace) -> int:
+    """Split the scenarios into shards and queue them as one array.
+
+    Raises:
+        LabError: If several shards would each fetch the toolchain image.
+    """
+    size = args.shard_size or SETTINGS.shards.size
+    parallel = args.parallel or SETTINGS.shards.parallel
+    count = -(-len(entries) // size)
+    container.prepare_storage()
+    if count > 1 and not container.image_path().exists():
+        raise LabError(
+            f"The toolchain image is not fetched yet, and {count} shards would each fetch it.",
+            f"Queue one shard first, which fetches it: add `--limit {min(3, size)}` to this command.",
+        )
+    with console.status("fetching the scenario files"):
+        files = [library.pull(entry) for entry in entries]
+    batch = shard.Batch.of([(entry.label, file) for entry, file in zip(entries, files)], size, args.record, args.hud)
+    batch.save()
+    job_id = shard.submit(batch, parallel, time=args.time)
+    at_once = f", {min(parallel, count)} at a time" if count > 1 else ""
+    console.print(f"{OK} Queued {len(entries)} scenarios in {count} {'shards' if count > 1 else 'shard'} as job "
+                  f"[bold]{job_id}[/bold]{at_once}. Each shard starts a CARLA server of its own.")
+    console.print()
+    queued = table("shard", "scenarios", "first", "last")
+    by_label = {entry.label: entry for entry in entries}
+    for number, scenarios in enumerate(batch.shards, start=1):
+        first, last = by_label[scenarios[0][0]], by_label[scenarios[-1][0]]
+        queued.add_row(f"[bold]{number}[/bold]", str(len(scenarios)), first.name, last.name)
+    console.print(queued)
+    logs = relative(slurm.log_path(f"{job_id}_1").parent)
+    steps = [
+        ("Watch", f"tail -f {logs}/{job_id}_1.log"),
+        ("Queue", "squeue --me"),
+        ("Outcome", f'grep -h "done:" {logs}/{job_id}_*.log'),
+        ("Cancel", f"scancel {job_id}"),
+        ("Results", f"{relative(RunLibrary.telemetry_path(entries[0].label, 'RUN').parent.parent)}/"),
+        ("Library", web_address(SETTINGS.repo)),
+    ]
     next_steps(steps)
     return 0
 
@@ -312,7 +377,8 @@ def _check_image() -> tuple[bool, str, str]:
     image = container.image_path()
     if image.exists():
         return True, f"Toolchain image: {image.name}", ""
-    return True, "Toolchain image: not fetched yet", "The first `uv run carla-server` fetches it, which takes a while."
+    return True, "Toolchain image: not fetched yet", \
+        "The first `uv run carla-server` or the first shard fetches it, which takes a while."
 
 
 def _check_server() -> tuple[bool, str, str]:

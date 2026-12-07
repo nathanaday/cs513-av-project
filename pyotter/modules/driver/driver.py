@@ -11,6 +11,7 @@ from ...core.utilities.config import CONFIG
 from ...core.utilities.stl import eventually, signal
 from ..planner.models.planner_computed_waypoints import PlannerComputedWaypoints
 from ..world.models.world_hazard_spawns import WorldHazardSpawns
+from .close_calls import find_close_calls
 from .hood_video import count_frames, encode, video_path
 from .models.driver_model import DriverModel
 from .models.driving_safety_evaluation import DrivingSafetyEvaluation, RequirementResult, SafetyRequirement
@@ -61,7 +62,8 @@ class Driver:
 
     @staticmethod
     def run(scenario: DrivingScenario, *, host: str = CONFIG.carla.host, port: int = CONFIG.carla.port,
-            timeout_s: float = CONFIG.carla.drive_timeout_s, record: Path | None = None) -> DrivingScenarioTelemetry:
+            timeout_s: float = CONFIG.carla.drive_timeout_s, record: Path | None = None,
+            traffic_manager_port: int = CONFIG.carla.traffic_manager_port) -> DrivingScenarioTelemetry:
         """Drive the scenario on a running CARLA server and return what was recorded.
 
         Args:
@@ -71,10 +73,13 @@ class Driver:
             timeout_s: The client's timeout for one call to the server.
             record: A folder for the hood camera's frames, one per tick, or None
                 to record nothing. Needs a server that renders.
+            traffic_manager_port: The port Traffic Manager listens on, on this machine.
+                Two drives at once on one machine need different ports.
         """
         from .carla_runner import run_scenario
 
-        return run_scenario(scenario, host=host, port=port, timeout_s=timeout_s, record=record)
+        return run_scenario(scenario, host=host, port=port, timeout_s=timeout_s, record=record,
+                            traffic_manager_port=traffic_manager_port)
 
     @staticmethod
     def export_map(map_name: str, *, host: str = CONFIG.carla.host, port: int = CONFIG.carla.port,
@@ -227,7 +232,7 @@ class Driver:
 
         Returns:
             Whether each requirement was kept, by what margin, and when the
-            margin was least.
+            margin was least, and the run's close calls.
 
         Raises:
             ValueError: If the telemetry has no samples.
@@ -245,6 +250,7 @@ class Driver:
             collisions=len(_moving_collisions(telemetry)),
             requirements=tuple(results),
             scenario_fingerprint=telemetry.scenario_fingerprint,
+            close_calls=find_close_calls(telemetry, safety),
         )
 
     @staticmethod

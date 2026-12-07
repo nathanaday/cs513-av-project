@@ -39,13 +39,15 @@ from ...core.utilities.config import CONFIG
 from ...core.utilities.sun import facing_factor
 from ..world.models.world_hazard_spawns import EventSpawn, SunGlare
 from .controller import (
-    RouteFollower, SpeedControl, allowed_speed, anticipated, box_gap, lookahead_m, sight_speed, steer_toward,
-    walker_too_close,
+    RouteFollower, SpeedControl, allowed_speed, anticipated, box_gap, lookahead_m, nearest_conflict, road_grip,
+    sight_speed, steer_toward, walker_gap, walker_too_close,
 )
 from .hood_video import clear_frames, frame_path
 from .map_export import export_graph, export_signals
 from .models.driving_scenario import DrivingScenario
-from .models.driving_scenario_telemetry import NO_GAP_M, DrivingScenarioTelemetry, Outcome, TelemetryEventKind
+from .models.driving_scenario_telemetry import (
+    NO_GAP_M, ConflictKind, DrivingScenarioTelemetry, Outcome, TelemetryEventKind,
+)
 from .models.road_user_track import RoadUserTrack
 from .road_users import (
     RayHit, SightRay, WalkerPath, car_triggers, parked_footprint, sight_blocked, walker_path, worth_sighting,
@@ -85,6 +87,7 @@ def wait_for_server(host: str = SERVER.host, port: int = SERVER.port,
 
 def run_scenario(scenario: DrivingScenario, *, host: str = SERVER.host, port: int = SERVER.port,
                  timeout_s: float = SERVER.drive_timeout_s, record: Path | None = None,
+                 traffic_manager_port: int = SERVER.traffic_manager_port,
                  log: Callable[[str], None] = print) -> DrivingScenarioTelemetry:
     """Drive a scenario on a running CARLA server.
 
@@ -100,6 +103,8 @@ def run_scenario(scenario: DrivingScenario, *, host: str = SERVER.host, port: in
         record: A folder for the hood camera to write one frame per tick of
             the drive into, or None to record nothing. Needs a server that
             renders; frames left in the folder by an earlier recording are removed.
+        traffic_manager_port: The port Traffic Manager listens on, on this machine.
+            Two drives at once on one machine need different ports.
         log: Receives one line of progress at a time.
 
     Returns:
@@ -124,7 +129,7 @@ def run_scenario(scenario: DrivingScenario, *, host: str = SERVER.host, port: in
     if record is not None:
         provenance["hood_camera"] = record.name
 
-    run = _ScenarioRun(carla, client, world, scenario, provenance, log, record)
+    run = _ScenarioRun(carla, client, world, scenario, provenance, log, record, traffic_manager_port)
     try:
         run.set_up()
         run.drive()
@@ -404,9 +409,11 @@ class _ScenarioRun:
     """One scenario on one server: set up, drive, clean up."""
 
     def __init__(self, carla, client, world, scenario: DrivingScenario, provenance: dict[str, str],
-                 log: Callable[[str], None], record: Path | None = None):
+                 log: Callable[[str], None], record: Path | None = None,
+                 traffic_manager_port: int = SERVER.traffic_manager_port):
         self.carla = carla
         self.record = record
+        self.traffic_manager_port = traffic_manager_port
         self.camera: _HoodCamera | None = None
         self.client = client
         self.world = world
@@ -421,7 +428,7 @@ class _ScenarioRun:
         spawns = scenario.spawns
         self.wet = spawns.condition_severity(WET_ROAD)
         self.fog = spawns.condition_severity(LOW_VISIBILITY)
-        self.grip = 1.0 - SETTINGS.wet_friction_loss * self.wet
+        self.grip = road_grip(self.wet)
         self.telemetry = DrivingScenarioTelemetry(
             scenario_name=scenario.name,
             graph_id=scenario.graph.graph_id,
@@ -469,7 +476,7 @@ class _ScenarioRun:
             self.lights.reset()
         if _has_traffic(self.scenario):
             self.traffic = TrafficActors(self.carla, self.client, self.world, self.scenario.graph, spawns,
-                                         self.telemetry, self.lights, self.log)
+                                         self.telemetry, self.lights, self.log, self.traffic_manager_port)
         if self.lights is not None and spawns.signal_leads:
             # Traffic Manager's restart of the lights lands on the next tick, so it gets one of its own.
             self.world.tick()
@@ -628,7 +635,7 @@ class _ScenarioRun:
         reach_m = driver.detection_range(min(1.0, self.fog + (1.0 - self.fog) * night + glare))
         # The recorded gap ahead is the road user in the path now, whether or not the driver sees it.
         ahead_m = self.follower.gap_ahead(self.progress_m, others, reach_m)
-        vehicle_gap_m, obstacle_m = self._vehicles_ahead(now_s, car, reach_m)
+        vehicle_gap_m, obstacle_m, crossing = self._vehicles_ahead(now_s, car, reach_m)
         if vehicle_gap_m is not None:
             ahead_m = vehicle_gap_m if ahead_m is None else min(ahead_m, vehicle_gap_m)
         # Drive no faster than the car can stop for a road user that appears at the edge of its sight.
@@ -668,9 +675,11 @@ class _ScenarioRun:
             blocked_m = traffic_m if blocked_m is None else min(blocked_m, traffic_m)
         # A walker at, or about to come within, the minimum gap of the car's body from any side:
         # stop as hard as the car can, and drive on once it has moved away.
-        if walker_too_close((car.x, car.y, car.yaw_deg), self.half_length, self.half_width, seen,
-                            SETTINGS.walker_lookahead_s, driver.safety.min_gap_m):
+        too_close = walker_too_close((car.x, car.y, car.yaw_deg), self.half_length, self.half_width, seen,
+                                     SETTINGS.walker_lookahead_s, driver.safety.min_gap_m)
+        if too_close:
             room_m, blocked_m = 0.0, 0.0
+        conflict_kind, conflict_room_m = self._conflict(car, seen, nearest_m, too_close, obstacle_m, crossing)
         wanted_mps = allowed_speed(target_mps, room_m, self.deceleration_mps2)
         gentle_m = remaining_m if traffic_m is None else min(traffic_m, remaining_m)
         wanted_mps = allowed_speed(wanted_mps, gentle_m, self.deceleration_mps2 * SETTINGS.traffic.braking_share)
@@ -704,6 +713,8 @@ class _ScenarioRun:
             detection_range_m=reach_m,
             collision=1.0 if self._record_collisions() else 0.0,
             red_entry=1.0 if red_entry else 0.0,
+            conflict_kind=conflict_kind,
+            conflict_room_m=conflict_room_m,
         )
         self.last_speed_mps = car.speed_mps
         if now_s >= self.next_report_s:
@@ -713,7 +724,31 @@ class _ScenarioRun:
             self.next_report_s += SETTINGS.report_every_s
         return throttle, brake, steer, remaining_m
 
-    def _vehicles_ahead(self, now_s: float, car: _CarState, reach_m: float) -> tuple[float | None, float | None]:
+    def _conflict(self, car: _CarState, seen: list[tuple[float, float, float, float, float]],
+                  nearest_m: float | None, too_close: bool, obstacle_m: float | None,
+                  crossing: bool) -> tuple[ConflictKind, float]:
+        """The road user the driver sees that the car has the least room to stay clear of.
+
+        Args:
+            seen: The walkers the driver sees, as (x, y, radius, vx, vy).
+            nearest_m: Meters along the route to the nearest of them in the path or about to enter it.
+            too_close: Whether one of them is at arm's length of the car's body.
+            obstacle_m: Meters along the route to the nearest point where a seen vehicle would stop or cross.
+            crossing: Whether that point is a crossing.
+
+        Returns:
+            The kind of road user, and the meters the car's front can still travel before touching it.
+        """
+        walker_room_m = None if nearest_m is None else nearest_m - self.half_length
+        if too_close:
+            beside_m = walker_gap((car.x, car.y, car.yaw_deg), self.half_length, self.half_width, seen)
+            walker_room_m = beside_m if walker_room_m is None else min(walker_room_m, beside_m)
+        vehicle_room_m = None if obstacle_m is None else obstacle_m - self.half_length
+        vehicle_kind = ConflictKind.CROSSING_VEHICLE if crossing else ConflictKind.VEHICLE_AHEAD
+        return nearest_conflict([(ConflictKind.PEDESTRIAN, walker_room_m), (vehicle_kind, vehicle_room_m)])
+
+    def _vehicles_ahead(self, now_s: float, car: _CarState,
+                        reach_m: float) -> tuple[float | None, float | None, bool]:
         """Keep the traffic going, and find the vehicles that matter to the car.
 
         Only a vehicle in the car's path, or about to cross it, is looked for
@@ -722,10 +757,11 @@ class _ScenarioRun:
         Returns:
             Meters along the route to the nearest vehicle in the path, seen or
             not, and to the nearest point where a seen vehicle would stop or
-            cross. Each is None when there is none.
+            cross. Each is None when there is none. Last, whether that point
+            is a crossing.
         """
         if self.traffic is None:
-            return None, None
+            return None, None, False
         driver = self.scenario.driver
         eye = (car.x, car.y, car.yaw_deg)
         arrivals: dict[int, float] = {}
@@ -741,6 +777,7 @@ class _ScenarioRun:
         braking_mps2 = self.speed_control.braking_limit_mps2()
         gap_m = None
         obstacle_m = None
+        crossing = False
         for actor, vehicle, z in self.traffic.near(eye, reach_m, now_s):
             ahead = vehicle_ahead(window, vehicle, self.vehicle_path_m)
             crossing_m = vehicle_crossing(window, vehicle, self.vehicle_path_m, driver.anticipation_s,
@@ -753,10 +790,12 @@ class _ScenarioRun:
             self.traffic.note_seen(actor, seen, now_s, math.hypot(vehicle.x - car.x, vehicle.y - car.y))
             if not seen:
                 continue
-            for distance_m in (ahead.stops_m(braking_mps2) if ahead is not None else None, crossing_m):
+            stops_m = ahead.stops_m(braking_mps2) if ahead is not None else None
+            for distance_m, crosses_path in ((stops_m, False), (crossing_m, True)):
                 if distance_m is not None and (obstacle_m is None or distance_m < obstacle_m):
                     obstacle_m = distance_m
-        return gap_m, obstacle_m
+                    crossing = crosses_path
+        return gap_m, obstacle_m, crossing
 
     def _sight_blocked(self, car: _CarState, x: float, y: float, z: float,
                        radius_m: float = SETTINGS.walker.radius_m) -> bool:

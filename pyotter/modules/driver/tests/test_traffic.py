@@ -311,6 +311,7 @@ class _FakeVehicle:
 
     def set_autopilot(self, on, port):
         self.autopilot = on
+        self.autopilot_port = port
 
 
 class _FakeLight:
@@ -375,6 +376,7 @@ class _FakeWorld:
         return _FakeVehicle(transform)
 
     def get_trafficmanager(self, port):
+        self.manager_port = port
         return self.manager
 
 
@@ -386,11 +388,11 @@ class Actors(unittest.TestCase):
         self.record = telemetry(samples=1)
         self.far = (1000.0, 1000.0, 0.0)
 
-    def actors(self, spawns=None, world=None):
+    def actors(self, spawns=None, world=None, **options):
         world = world or self.world
         lights = TrafficLights(_FakeCarla, world, self.graph)
         return TrafficActors(_FakeCarla, world, world, self.graph, spawns or self.spawns, self.record, lights,
-                             lambda line: None)
+                             lambda line: None, **options)
 
     def runner_event(self, start_s=2.0, trigger_s=None, give_up_s=None):
         lane = "r255.s0.l-1"
@@ -417,6 +419,16 @@ class Actors(unittest.TestCase):
         self.world.lights.pop()
         with self.assertRaises(RuntimeError):
             TrafficLights(_FakeCarla, self.world, self.graph)
+
+    def test_traffic_manager_is_reached_on_the_port_of_the_drive(self):
+        traffic = self.actors()
+        self.assertEqual(self.world.manager_port, CONFIG.carla.traffic_manager_port)
+        traffic = self.actors(port=2375)
+        traffic.spawn_all()
+        traffic.start()
+        traffic.release()
+        self.assertEqual(self.world.manager_port, 2375)
+        self.assertEqual({car.actor.autopilot_port for car in traffic.cars}, {2375})
 
     def test_every_car_is_placed_then_handed_over_with_its_path_and_speed(self):
         traffic = self.actors()

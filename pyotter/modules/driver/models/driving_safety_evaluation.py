@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ....core.utilities.json_file import write_bytes
 from ....core.utilities.stl import Formula, Trace, always
+from .close_call import CloseCall, CloseCallLevel
 from .driving_scenario_telemetry import Outcome, Signal
 
 
@@ -82,7 +83,13 @@ class RequirementResult:
 
 @dataclass(frozen=True)
 class DrivingSafetyEvaluation:
-    """Every requirement checked against one run."""
+    """Every requirement checked against one run, and the run's close calls.
+
+    Attributes:
+        close_calls: Where the car had to brake hard to stay clear of a road
+            user, in the order they happened. None for a run driven before
+            conflicts were recorded. Close calls do not change the verdict.
+    """
 
     scenario_name: str
     outcome: Outcome
@@ -91,6 +98,7 @@ class DrivingSafetyEvaluation:
     collisions: int
     requirements: tuple[RequirementResult, ...]
     scenario_fingerprint: str = ""
+    close_calls: tuple[CloseCall, ...] | None = None
 
     @property
     def satisfied(self) -> bool:
@@ -104,6 +112,41 @@ class DrivingSafetyEvaluation:
     def closest(self) -> RequirementResult:
         """The requirement with the least margin: the worst breach, or else the nearest miss."""
         return min(self.requirements, key=lambda result: result.margin_ratio)
+
+    @property
+    def real_close_calls(self) -> tuple[CloseCall, ...]:
+        """The close calls that were not false alarms. Empty for a run that recorded none."""
+        return tuple(call for call in self.close_calls or () if not call.false_alarm)
+
+    @property
+    def worst_close_call(self) -> CloseCall | None:
+        """The real close call that needed the most braking, or None if there was none."""
+        return max(self.real_close_calls, key=lambda call: call.needed_deceleration_mps2, default=None)
+
+    def close_calls_of(self, level: CloseCallLevel) -> tuple[CloseCall, ...]:
+        """The real close calls of one level."""
+        return tuple(call for call in self.real_close_calls if call.level == level)
+
+    def close_call_summary(self) -> str:
+        """The run's close calls as one line: how many, of which levels, and how often."""
+        if self.close_calls is None:
+            return "close calls: not recorded in this run"
+        real = self.real_close_calls
+        false_alarms = len(self.close_calls) - len(real)
+        text = f"close calls: {len(real)}"
+        if real:
+            levels = []
+            for level in CloseCallLevel:
+                count = len(self.close_calls_of(level))
+                if count:
+                    levels.append(f"{count} {level.value.replace('_', ' ')}")
+            text += f" ({', '.join(levels)})"
+            if self.distance_m > 0.0:
+                text += f", {len(real) / (self.distance_m / 1000.0):.1f} per km"
+            text += f", worst braking demand {self.worst_close_call.braking_demand:.0%}"
+        if false_alarms:
+            text += f", and {false_alarms} false alarm" + ("s" if false_alarms > 1 else "")
+        return text
 
     def get(self, name: str) -> RequirementResult:
         """The result of the requirement of that name.
@@ -129,12 +172,17 @@ class DrivingSafetyEvaluation:
                 f"  {result.name:15} {kept} margin {result.robustness:+8.2f} {result.unit:6} "
                 f"({result.margin_ratio:+7.0%}) worst at {result.worst_time_s:6.1f} s   {result.formula}"
             )
+        lines.append(f"  {self.close_call_summary()}")
+        for call in self.close_calls or ():
+            lines.append(f"    {call.summary()}")
         return "\n".join(lines)
 
     def to_dict(self) -> dict:
         data = asdict(self)
         data["outcome"] = self.outcome.value
         data["satisfied"] = self.satisfied
+        for raw in data["close_calls"] or ():
+            raw["level"] = raw["level"].value
         for raw, result in zip(data["requirements"], self.requirements):
             raw["satisfied"] = result.satisfied
         return data
@@ -155,6 +203,9 @@ class DrivingSafetyEvaluation:
                 raise ValueError(f"inconsistent verdict for {result.name}")
             results.append(result)
         data["outcome"] = Outcome(data["outcome"])
+        stored_calls = data.pop("close_calls", None)
+        if stored_calls is not None:
+            data["close_calls"] = tuple(CloseCall.from_dict(raw) for raw in stored_calls)
         evaluation = cls(requirements=tuple(results), **data)
         if not results or evaluation.satisfied is not verdict:
             raise ValueError("inconsistent evaluation verdict")

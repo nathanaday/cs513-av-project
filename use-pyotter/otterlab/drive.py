@@ -1,4 +1,7 @@
-"""The drive job: drive one scenario on the running server, evaluate it, draw its cards, and publish the result."""
+"""The drive job: drive one scenario on the running server, evaluate it, draw its cards, and publish the result.
+
+A shard (`shard.py`) drives its scenarios with `drive_once` too.
+"""
 
 from __future__ import annotations
 
@@ -63,30 +66,10 @@ def drive(scenario_file: Path, scenario_label: str, server_job_id: str,
     try:
         print(f"==> waiting for the CARLA server (job {server_job_id})", flush=True)
         status = server.wait_until_ready(server_job_id, on_change=lambda line: print(f"    {line}", flush=True))
-        run = run_id()
-        telemetry = RunLibrary.telemetry_path(scenario_label, run)
-        telemetry.parent.mkdir(parents=True, exist_ok=True)
-        print(f"==> driving {scenario_label} on {status.host}:{status.port}", flush=True)
-        arguments = ["drive", str(scenario_file), "--output", str(telemetry),
-                     "--host", status.host, "--port", str(status.port)]
-        if record:
-            arguments.append("--record")
-        if hud:
-            arguments.append("--hud")
-        done = subprocess.run(container.pyotter_command(container.image_path(), arguments))
-        if done.returncode != 0 or not telemetry.exists():
-            raise LabError(f"The drive failed with status {done.returncode}.")
-        evaluation = RunLibrary.evaluate(telemetry)
-        print(f"==> saved {telemetry}", flush=True)
+        run, files = drive_once(scenario_file, scenario_label, status.host, status.port, record, hud)
     except LabError as error:
         print(f"==> failed: {error} {error.hint}", flush=True)
         return 1
-    videos = RunLibrary.videos(telemetry)
-    for video in videos:
-        print(f"==> saved {video}", flush=True)
-    if record and not videos:
-        print("==> no video was written; the drive's own lines above say why", flush=True)
-    files = [telemetry, evaluation] + drawn_cards([telemetry, evaluation]) + videos
     try:
         address = RunLibrary().upload(files, f"Add run {run} of {scenario_label}")
     except LabError as error:
@@ -95,6 +78,44 @@ def drive(scenario_file: Path, scenario_label: str, server_job_id: str,
         return UPLOAD_FAILED
     print(f"==> uploaded to {SETTINGS.repo}: {address}", flush=True)
     return 0
+
+
+def drive_once(scenario_file: Path, scenario_label: str, host: str, port: int, record: bool = False,
+               hud: bool = False, traffic_manager_port: int | None = None) -> tuple[str, list[Path]]:
+    """Drive a scenario on a server that answers, evaluate the run, and draw its cards.
+
+    Args:
+        traffic_manager_port: The port Traffic Manager listens on where the drive runs.
+            Defaults to pyotter's own.
+
+    Returns:
+        The run's id, and its files ready to upload: telemetry, evaluation, cards and videos.
+
+    Raises:
+        LabError: If the drive fails.
+    """
+    run = run_id()
+    telemetry = RunLibrary.telemetry_path(scenario_label, run)
+    telemetry.parent.mkdir(parents=True, exist_ok=True)
+    print(f"==> driving {scenario_label} on {host}:{port}", flush=True)
+    arguments = ["drive", str(scenario_file), "--output", str(telemetry), "--host", host, "--port", str(port)]
+    if traffic_manager_port is not None:
+        arguments += ["--traffic-manager-port", str(traffic_manager_port)]
+    if record:
+        arguments.append("--record")
+    if hud:
+        arguments.append("--hud")
+    done = subprocess.run(container.pyotter_command(container.image_path(), arguments))
+    if done.returncode != 0 or not telemetry.exists():
+        raise LabError(f"The drive failed with status {done.returncode}.")
+    evaluation = RunLibrary.evaluate(telemetry)
+    print(f"==> saved {telemetry}", flush=True)
+    videos = RunLibrary.videos(telemetry)
+    for video in videos:
+        print(f"==> saved {video}", flush=True)
+    if record and not videos:
+        print("==> no video was written; the drive's own lines above say why", flush=True)
+    return run, [telemetry, evaluation] + drawn_cards([telemetry, evaluation]) + videos
 
 
 def drawn_cards(files: list[Path]) -> list[Path]:
