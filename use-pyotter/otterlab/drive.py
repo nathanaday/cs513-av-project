@@ -21,15 +21,25 @@ def job_name(server_job_id: str) -> str:
     return f"otter-drive-{server_job_id}"
 
 
-def submit(scenario_file: Path, scenario_label: str, server_job_id: str, time: str | None = None) -> str:
+def submit(scenario_file: Path, scenario_label: str, server_job_id: str, time: str | None = None,
+           record: bool = False, hud: bool = False) -> str:
     """Queue one drive behind the server job and behind the drives already queued on it.
+
+    Args:
+        record: Record the hood camera, with the resources the settings give a recorded drive.
+        hud: Also write the video with the telemetry drawn over it.
 
     Returns:
         The drive's job id.
     """
     arguments = ["drive", str(scenario_file), scenario_label, server_job_id]
+    if record:
+        arguments.append("--record")
+    if hud:
+        arguments.append("--hud")
     dependency = f"after:{server_job_id},singleton"
-    return slurm.submit(job_name(server_job_id), "drive", arguments, time=time, dependency=dependency)
+    kind = "record" if record else "drive"
+    return slurm.submit(job_name(server_job_id), kind, arguments, time=time, dependency=dependency)
 
 
 def run_id() -> str:
@@ -39,8 +49,13 @@ def run_id() -> str:
     return f"{moment}-{origin}"
 
 
-def drive(scenario_file: Path, scenario_label: str, server_job_id: str) -> int:
+def drive(scenario_file: Path, scenario_label: str, server_job_id: str,
+          record: bool = False, hud: bool = False) -> int:
     """Drive a scenario. This is the body of the drive job.
+
+    Args:
+        record: Record the hood camera to a video beside the telemetry. The server must render.
+        hud: Also write the video with the telemetry drawn over it.
 
     Returns:
         The job's exit status: 0, 1 if the drive failed, or 3 if only the upload failed.
@@ -54,6 +69,10 @@ def drive(scenario_file: Path, scenario_label: str, server_job_id: str) -> int:
         print(f"==> driving {scenario_label} on {status.host}:{status.port}", flush=True)
         arguments = ["drive", str(scenario_file), "--output", str(telemetry),
                      "--host", status.host, "--port", str(status.port)]
+        if record:
+            arguments.append("--record")
+        if hud:
+            arguments.append("--hud")
         done = subprocess.run(container.pyotter_command(container.image_path(), arguments))
         if done.returncode != 0 or not telemetry.exists():
             raise LabError(f"The drive failed with status {done.returncode}.")
@@ -62,7 +81,12 @@ def drive(scenario_file: Path, scenario_label: str, server_job_id: str) -> int:
     except LabError as error:
         print(f"==> failed: {error} {error.hint}", flush=True)
         return 1
-    files = [telemetry, evaluation] + drawn_cards([telemetry, evaluation])
+    videos = RunLibrary.videos(telemetry)
+    for video in videos:
+        print(f"==> saved {video}", flush=True)
+    if record and not videos:
+        print("==> no video was written; the drive's own lines above say why", flush=True)
+    files = [telemetry, evaluation] + drawn_cards([telemetry, evaluation]) + videos
     try:
         address = RunLibrary().upload(files, f"Add run {run} of {scenario_label}")
     except LabError as error:

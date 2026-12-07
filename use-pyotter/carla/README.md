@@ -28,9 +28,11 @@ uv run carla-server
 uv run otter-drive SCENARIO
 ```
 
+To record the hood camera there, start the server with `uv run carla-server --render` and drive with `uv run otter-drive SCENARIO --record`, with `--hud` for the display. The lab's README covers it under [Record a Drive](../README.md#record-a-drive).
+
 ## The Toolchain Image
 
-`image/` builds one image for CARC and Docker: the `carlasim/carla:0.9.16` server, a `carla-server` command that starts it without a window, and a Python 3.10 at `/opt/otter/venv` with the CARLA client and PyYAML. pyotter is not in the image. It is imported from the checkout through `PYTHONPATH`.
+`image/` builds one image for CARC and Docker: the `carlasim/carla:0.9.16` server, a `carla-server` command that starts it without a window, a Python 3.10 at `/opt/otter/venv` with the CARLA client, PyYAML and matplotlib, and ffmpeg. It also holds `nvidia_icd.json`, which names the NVIDIA driver to Vulkan when CARLA renders under Apptainer. pyotter is not in the image. It is imported from the checkout through `PYTHONPATH`.
 
 `.github/workflows/toolchain-image.yml` builds the image and pushes it to the GitHub container registry under the name in `use-pyotter/otter.yaml`.
 

@@ -386,6 +386,8 @@ def _run_show(args) -> int:
     console.print(f"  [dim]file[/dim]  {relative(run.local)}")
     for path in RunLibrary.run_files(run.local):
         _print_card(path)
+    for video in RunLibrary.videos(run.local):
+        console.print(f"  [dim]video[/dim] {relative(video)}")
     return 0
 
 

@@ -46,6 +46,6 @@ for run in runs.pull("town10-heavy-rain-seed1"):
 
 ## The Files
 
-`runs/v1/telemetry/SCENARIO/RUN-telemetry.json.gz` holds the signals and events. `RUN-evaluation.json` beside it holds the verdict for each requirement. `RUN-telemetry.png` and `RUN-evaluation.png` are their cards. SCENARIO is the scenario's name and short fingerprint. Cluster run IDs contain the UTC start time and job ID. Imported run IDs use the telemetry file’s modification time in UTC followed by `-local`.
+`runs/v1/telemetry/SCENARIO/RUN-telemetry.json.gz` holds the signals and events. `RUN-evaluation.json` beside it holds the verdict for each requirement. `RUN-telemetry.png` and `RUN-evaluation.png` are their cards. A run driven with `otter-drive --record` also has `RUN-hood.mp4`, the video from the car's hood camera, and with `--hud` it has `RUN-hood-hud.mp4`, the same video with the telemetry drawn over it. `show` prints their paths, `push` uploads them, and `pull` leaves them in the library. SCENARIO is the scenario's name and short fingerprint. Cluster run IDs contain the UTC start time and job ID. Imported run IDs use the telemetry file’s modification time in UTC followed by `-local`.
 
 Driving a stored scenario records its full manifest fingerprint in `scenario_fingerprint` and the forecast, spawns and route fingerprints in `scenario_inputs`.

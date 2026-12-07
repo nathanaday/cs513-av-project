@@ -89,8 +89,10 @@ def run_in_image(image: Path, command: list[str], gpu: bool = False) -> list[str
     return start + command
 
 
-def server_command(image: Path, port: int) -> list[str]:
-    arguments = list(SETTINGS.carla.arguments)
+def server_command(image: Path, port: int, render: bool = False) -> list[str]:
+    """The command that starts CARLA in the image, with or without rendering."""
+    settings = SETTINGS.carla
+    arguments = list(settings.render_arguments if render else settings.arguments)
     arguments.append(f"-carla-rpc-port={port}")
     return run_in_image(image, [SERVER] + arguments, gpu=True)
 

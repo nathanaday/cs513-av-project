@@ -68,7 +68,7 @@ def submit(name: str, kind: str, arguments: list[str], time: str | None = None,
 
     Args:
         name: The job's name in the queue.
-        kind: `server` or `drive`: which resources in the settings to ask for.
+        kind: `server`, `drive` or `record`: which resources in the settings to ask for.
         arguments: What the job runs, passed to `python -m otterlab.jobs`.
         time: A time limit to use in place of the configured one.
         dependency: A Slurm dependency expression, or empty.

@@ -1,8 +1,9 @@
 """The CARLA server job: what the lab knows about it, and the job itself.
 
 Two files in `.otter/` describe the server. `server.json` names the job that
-was submitted last. `server-JOB.json` is written by that job as it goes through
-its phases. Whether the job is alive is always asked of Slurm.
+was submitted last and says whether its server renders. `server-JOB.json` is
+written by that job as it goes through its phases. Whether the job is alive is
+always asked of Slurm.
 """
 
 from __future__ import annotations
@@ -54,9 +55,9 @@ def _status_path(job_id: str) -> Path:
     return STATE / f"server-{job_id}.json"
 
 
-def remember(job_id: str) -> None:
+def remember(job_id: str, render: bool = False) -> None:
     STATE.mkdir(parents=True, exist_ok=True)
-    POINTER.write_text(json.dumps({"job_id": job_id}) + "\n", encoding="utf-8")
+    POINTER.write_text(json.dumps({"job_id": job_id, "render": render}) + "\n", encoding="utf-8")
 
 
 def last_job_id() -> str:
@@ -64,6 +65,13 @@ def last_job_id() -> str:
     if not POINTER.exists():
         return ""
     return json.loads(POINTER.read_text(encoding="utf-8"))["job_id"]
+
+
+def renders() -> bool:
+    """Whether the server job submitted last renders, so that a camera works on it."""
+    if not POINTER.exists():
+        return False
+    return json.loads(POINTER.read_text(encoding="utf-8")).get("render", False)
 
 
 def read_status(job_id: str) -> ServerStatus:
@@ -186,12 +194,15 @@ def _stop(process: subprocess.Popen) -> None:
         pass
 
 
-def serve() -> int:
+def serve(render: bool = False) -> int:
     """Run the server for the life of the job. This is the body of the server job.
 
     Slurm ends a job by signalling every process in it at once, so CARLA may
     exit before this process has handled its own signal. An exit after the
     signal is therefore a stop, and only an exit without one is a failure.
+
+    Args:
+        render: Start CARLA with its renderer, which a camera needs.
 
     Returns:
         The job's exit status.
@@ -208,8 +219,8 @@ def serve() -> int:
         image = container.ensure_image()
         port = _free_port()
         write_status(job_id, ServerStatus(STARTING, host, port))
-        print(f"==> starting CARLA on {host}:{port}", flush=True)
-        server = subprocess.Popen(container.server_command(image, port), start_new_session=True)
+        print(f"==> starting CARLA on {host}:{port}{' with rendering' if render else ''}", flush=True)
+        server = subprocess.Popen(container.server_command(image, port, render), start_new_session=True)
         _await_answer(server, image, port, asked_to_stop)
         write_status(job_id, ServerStatus(READY, host, port))
         print(f"==> ready on {host}:{port}", flush=True)

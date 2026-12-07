@@ -5,9 +5,10 @@
 # files it names, and the telemetry and evaluation of every run.
 repo: otter-usc/otter-library
 
-# The toolchain image: the CARLA server and a Python with the CARLA client.
+# The toolchain image: the CARLA server, a Python with the CARLA client, and
+# ffmpeg for the hood camera's video.
 # .github/workflows/toolchain-image.yml builds and pushes exactly this name.
-image: ghcr.io/nathanaday/cs513-av-project/carla-toolchain:0.9.16-1
+image: ghcr.io/nathanaday/cs513-av-project/carla-toolchain:0.9.16-2
 
 # Where the converted image is kept on the cluster, and where Apptainer unpacks
 # it while converting. The OTTER_HOME environment variable overrides it.
@@ -28,12 +29,20 @@ slurm:
     cpus: 2
     memory: 8G
     options: []
+  record:                       # a drive with --record, which also writes and encodes a frame per tick
+    partition: main
+    time: "01:00:00"
+    cpus: 4
+    memory: 16G
+    options: []
 
 carla:
   port: 2370                    # first port tried; the server moves up if it is taken
   port_step: 10
   port_attempts: 50
   arguments: ["-nullrhi", "-nosound"]
+  # With `carla-server --render`. Add -quality-level=Low for a plainer picture that renders faster.
+  render_arguments: ["-nosound"]
   start_timeout_s: 600          # from launch until the server must answer
 
 watch:
