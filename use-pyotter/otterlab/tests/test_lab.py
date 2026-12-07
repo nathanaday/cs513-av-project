@@ -13,7 +13,8 @@ from pyotter.modules.driver import ScenarioStore, StoredKind
 
 from rich.console import Console
 
-from otterlab import build, container, drive, library, report, server, slurm
+from otterlab import build, cli, container, drive, jobs, library, otter, report, server, settings, slurm, study
+from otterlab import console as lab_console
 from otterlab.console import LabError
 from otterlab.library import Entry, Library, RunLibrary
 from otterlab.settings import REPO, SETTINGS
@@ -27,6 +28,12 @@ def stored_telemetry(samples=3):
     record.scenario_fingerprint = "abc123abc123" + "0" * 52
     record.scenario_inputs = {"forecast": "1" * 64, "spawns": "2" * 64, "route": "3" * 64}
     return record
+
+
+def write_video(path: Path) -> Path:
+    """Write a file that starts like an mp4."""
+    path.write_bytes(b"\x00\x00\x00\x20ftypisom" + b"\x00" * 24)
+    return path
 
 
 def scenario_file(folder: Path, name: str, seed: int = 5) -> Path:
@@ -289,6 +296,30 @@ class Results(Lab):
         self.assertEqual([(run.scenario, run.run_id) for run in runs], [("town10.abc123abc123", "20261122T000000Z-1")])
         self.assertEqual(results.runs("other"), [])
 
+    def test_a_recorded_runs_videos_are_uploaded_with_it_and_pending_until_then(self):
+        results = RunLibrary("team/library", self.hub)
+        run = results.telemetry_path("town10.abc123abc123", "20261122T000000Z-1")
+        stored_telemetry().save(run)
+        self.assertEqual(results.videos(run), [])
+        video = write_video(run.with_name("20261122T000000Z-1-hood.mp4"))
+        display = write_video(run.with_name("20261122T000000Z-1-hood-hud.mp4"))
+        self.assertEqual(results.videos(run), [video, display])
+        self.assertEqual(results.pending(), [run, video, display])
+        results.upload([run, video, display], "one")
+        self.assertIn(f"{library.PARTITION}/telemetry/town10.abc123abc123/{video.name}", self.hub.files)
+        self.assertEqual(results.pending(), [])
+        self.assertEqual([entry.run_id for entry in results.runs()], ["20261122T000000Z-1"])
+
+    def test_a_video_that_is_not_an_mp4_is_refused(self):
+        results = RunLibrary("team/library", self.hub)
+        run = results.telemetry_path("town10.abc123abc123", "20261122T000000Z-1")
+        stored_telemetry().save(run)
+        video = run.with_name("20261122T000000Z-1-hood.mp4")
+        video.write_bytes(b"an interrupted encoding")
+        with self.assertRaises(LabError):
+            results.upload([run, video], "one")
+        self.assertEqual(self.hub.files, {})
+
 
 class Server(Lab):
     def test_the_job_reports_its_phases_and_slurm_says_whether_it_lives(self):
@@ -308,6 +339,52 @@ class Server(Lab):
             with self.assertRaises(LabError):
                 server.wait_until_ready("41")
 
+    def test_the_lab_remembers_whether_the_server_renders(self):
+        self.assertFalse(server.renders())
+        server.remember("41")
+        self.assertFalse(server.renders())
+        server.remember("42", render=True)
+        self.assertEqual(server.last_job_id(), "42")
+        self.assertTrue(server.renders())
+        server.POINTER.write_text('{"job_id": "40"}\n', encoding="utf-8")  # written before servers could render
+        self.assertFalse(server.renders())
+
+    def test_a_second_server_start_cannot_turn_rendering_on(self):
+        running = slurm.Job("41", "RUNNING", "a01", "None", "0:30", "1:59:30")
+        server.remember("41")
+        with mock.patch.object(slurm, "require"), mock.patch.object(slurm, "find", return_value=running), \
+                mock.patch.object(slurm, "submit") as submit:
+            with self.assertRaises(LabError) as raised:
+                cli.carla_server.__wrapped__(["--render"])
+        self.assertIn("does not render", str(raised.exception))
+        submit.assert_not_called()
+
+    def test_a_rendering_server_is_queued_and_remembered_as_one(self):
+        ready = server.ServerStatus(server.READY, "a01", 2370)
+        running = slurm.Job("52", "RUNNING", "a01", "None", "0:30", "1:59:30")
+        quiet = Console(file=io.StringIO())
+        with mock.patch.object(slurm, "require"), mock.patch.object(container, "prepare_storage"), \
+                mock.patch.object(slurm, "find", side_effect=[None, running]), \
+                mock.patch.object(slurm, "submit", return_value="52") as submit, \
+                mock.patch.object(server, "wait_until_ready", return_value=ready), \
+                mock.patch.object(cli, "console", quiet), mock.patch.object(lab_console, "console", quiet):
+            server.remember("41")
+            self.assertEqual(cli.carla_server.__wrapped__(["--render", "--time", "1:00:00"]), 0)
+        submit.assert_called_once_with("otter-carla", "server", ["serve", "--render"], time="1:00:00")
+        self.assertEqual(server.last_job_id(), "52")
+        self.assertTrue(server.renders())
+
+    def test_a_recorded_drive_is_refused_on_a_server_that_does_not_render(self):
+        running = slurm.Job("41", "RUNNING", "a01", "None", "0:30", "1:59:30")
+        server.remember("41")
+        with mock.patch.object(slurm, "require"), mock.patch.object(slurm, "find", return_value=running), \
+                mock.patch.object(drive, "submit") as submit:
+            with self.assertRaises(LabError) as raised:
+                cli.otter_drive.__wrapped__(["town10-naive", "--record"])
+        self.assertIn("does not render", str(raised.exception))
+        self.assertIn("carla-server --render", raised.exception.hint)
+        submit.assert_not_called()
+
     def test_a_failed_server_says_why(self):
         server.write_status("41", server.ServerStatus(server.FAILED, "a01", detail="CARLA exited with status 1."))
         running = slurm.Job("41", "RUNNING", "a01", "None", "0:30", "1:59:30")
@@ -315,6 +392,120 @@ class Server(Lab):
             with self.assertRaises(LabError) as raised:
                 server.wait_until_ready("41")
         self.assertIn("CARLA exited", str(raised.exception))
+
+
+class PinnedStudy(Lab):
+    """The study pinned to scenario files, and drives queued from the pin."""
+
+    def setUp(self):
+        super().setUp()
+        self.quiet = Console(file=io.StringIO(), width=300)
+        patches = [
+            mock.patch.object(study, "LOCK", self.folder / "study.lock"),
+            mock.patch.object(settings, "RUNS", self.folder / "made"),
+            mock.patch.object(study, "names", return_value=["night-runners"]),
+            mock.patch.object(study, "seeds", return_value=[1, 2]),
+            mock.patch.object(library, "HfApi", return_value=self.hub),
+            mock.patch.object(cli, "Library", return_value=self.library),
+            mock.patch.object(cli, "console", self.quiet),
+            mock.patch.object(otter, "console", self.quiet),
+            mock.patch.object(lab_console, "console", self.quiet),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def lock(self) -> list[str]:
+        """Pin the study, which here is one scenario on two seeds, and return the labels."""
+        self.assertEqual(otter.main(["study", "lock"], library=self.library, runs=object()), 0)
+        return study.locked()
+
+    def queue(self, *arguments: str) -> list[str]:
+        """Run `otter-drive` on a live server and return the labels it queued."""
+        running = slurm.Job("41", "RUNNING", "a01", "None", "0:30", "1:59:30")
+        server.remember("41")
+        with mock.patch.object(slurm, "require"), mock.patch.object(slurm, "find", return_value=running), \
+                mock.patch.object(drive, "submit", side_effect=range(100, 200)) as submit:
+            cli.otter_drive.__wrapped__(list(arguments))
+        return [call.args[1] for call in submit.call_args_list]
+
+    def test_the_lock_names_each_scenario_file_the_study_makes(self):
+        labels = self.lock()
+        self.assertEqual(len(labels), 4)
+        self.assertTrue(all(label.startswith("town01-night-runners-seed") for label in labels))
+        made = sorted(path.name.removesuffix(".json") for path in (self.folder / "made").glob("v1/scenarios/*.json"))
+        self.assertEqual(labels, made)
+        self.assertTrue(study.LOCK.read_text().startswith("#"))
+
+    def test_a_study_that_was_never_pinned_says_how_to_pin_it(self):
+        with self.assertRaises(LabError) as raised:
+            self.queue("--study")
+        self.assertIn("study lock", raised.exception.hint)
+
+    def test_the_study_is_not_driven_until_the_library_has_its_files(self):
+        self.lock()
+        with self.assertRaises(LabError) as raised:
+            self.queue("--study")
+        self.assertIn("lacks 4 of the 4", str(raised.exception))
+        self.assertIn("scenario push", raised.exception.hint)
+
+    def test_the_pinned_files_are_queued_and_those_with_a_run_can_be_left_out(self):
+        labels = self.lock()
+        for manifest in sorted((self.folder / "made").glob("v1/scenarios/*.json")):
+            self.library.push(manifest)
+        self.assertEqual(self.queue("--study"), labels)
+        self.assertEqual(self.queue("--study", "night-runners", "--new"), labels)
+        with self.assertRaises(LabError):
+            self.queue("--study", "sunny-mars")
+        results = RunLibrary("team/library", self.hub)
+        here = results.telemetry_path(labels[0], "20261122T000000Z-1")
+        there = results.telemetry_path(labels[1], "20261122T000000Z-2")
+        for run in (here, there):
+            run.parent.mkdir(parents=True, exist_ok=True)
+            run.write_bytes(b"a run")
+        self.hub.files[there.relative_to(self.folder / "runs").as_posix()] = b"a run"
+        there.unlink()
+        self.assertEqual(self.queue("--study", "--new"), labels[2:])
+
+
+class DriveJob(Lab):
+    """The body of a drive job, with stand-ins for the server, Apptainer and the hub."""
+
+    def run_job(self, **options) -> tuple[int, list[str]]:
+        """Run the job. The stand-in for pyotter writes telemetry, and a video when asked to record."""
+        seen = []
+
+        def pyotter(command):
+            seen.extend(command)
+            output = Path(command[command.index("--output") + 1])
+            stored_telemetry().save(output)
+            if "--record" in command:
+                write_video(output.with_name(output.name.removesuffix("-telemetry.json.gz") + "-hood.mp4"))
+            return SimpleNamespace(returncode=0)
+
+        ready = server.ServerStatus(server.READY, "a01", 2370)
+        with mock.patch.object(server, "wait_until_ready", return_value=ready), \
+                mock.patch.object(drive.subprocess, "run", side_effect=pyotter), \
+                mock.patch.object(drive, "drawn_cards", return_value=[]), \
+                mock.patch.object(library, "HfApi", return_value=self.hub), \
+                mock.patch("builtins.print"):
+            status = drive.drive(Path("/x/scenario.json"), "town10.abc123abc123", "41", **options)
+        return status, seen
+
+    def test_a_recorded_drive_uploads_its_video_with_its_telemetry(self):
+        status, command = self.run_job(record=True)
+        self.assertEqual(status, 0)
+        self.assertIn("--record", command)
+        self.assertNotIn("--hud", command)
+        self.assertEqual(sorted(path.rpartition("-")[2] for path in self.hub.files),
+                         ["evaluation.json", "hood.mp4", "telemetry.json.gz"])
+
+    def test_an_unrecorded_drive_asks_for_no_camera(self):
+        status, command = self.run_job()
+        self.assertEqual(status, 0)
+        self.assertNotIn("--record", command)
+        self.assertEqual(sorted(path.rpartition("-")[2] for path in self.hub.files),
+                         ["evaluation.json", "telemetry.json.gz"])
 
 
 class Jobs(unittest.TestCase):
@@ -331,6 +522,30 @@ class Jobs(unittest.TestCase):
         self.assertIn(f"--partition={SETTINGS.slurm.drive.partition}", command)
         self.assertEqual(command[-4:], ["drive", "/x/scenario.json.gz", "town10.abc123abc123", "41"])
         self.assertTrue(os.path.isabs(run.call_args.kwargs["env"]["OTTER_PYTHON"]))
+
+    def test_a_recorded_drive_asks_for_its_own_resources_and_passes_the_flags_on(self):
+        done = SimpleNamespace(returncode=0, stdout="78\n", stderr="")
+        with mock.patch.object(slurm.subprocess, "run", return_value=done) as run, \
+                mock.patch.object(slurm, "LOGS", Path(tempfile.gettempdir()) / "otter-test-logs"):
+            drive.submit(Path("/x/scenario.json.gz"), "town10.abc123abc123", "41", record=True, hud=True)
+        command = run.call_args.args[0]
+        self.assertIn(f"--time={SETTINGS.slurm.record.time}", command)
+        self.assertIn(f"--cpus-per-task={SETTINGS.slurm.record.cpus}", command)
+        self.assertIn("--job-name=otter-drive-41", command)
+        self.assertEqual(command[-6:], ["drive", "/x/scenario.json.gz", "town10.abc123abc123", "41", "--record", "--hud"])
+
+    def test_a_job_reads_what_it_was_submitted_with(self):
+        with mock.patch.object(server, "serve", return_value=0) as serve:
+            jobs.main(["serve"])
+            jobs.main(["serve", "--render"])
+        self.assertEqual([call.args for call in serve.call_args_list], [(False,), (True,)])
+        with mock.patch.object(drive, "drive", return_value=0) as driven:
+            jobs.main(["drive", "/x/scenario.json", "town10.abc123abc123", "41"])
+            jobs.main(["drive", "/x/scenario.json", "town10.abc123abc123", "41", "--record", "--hud"])
+        self.assertEqual([call.args for call in driven.call_args_list], [
+            (Path("/x/scenario.json"), "town10.abc123abc123", "41", False, False),
+            (Path("/x/scenario.json"), "town10.abc123abc123", "41", True, True),
+        ])
 
     def test_a_refused_job_is_reported_with_slurms_words(self):
         done = SimpleNamespace(returncode=1, stdout="", stderr="sbatch: error: Invalid account\n")
@@ -349,9 +564,14 @@ class Jobs(unittest.TestCase):
         self.assertEqual(client[-5:], [container.PYTHON, "-u", "-m", "pyotter", "wait"])
         game = container.server_command(image, 2010)
         self.assertIn("--nv", game)
+        self.assertIn("-nullrhi", game)
         self.assertEqual(game[-1], "-carla-rpc-port=2010")
+        rendering = container.server_command(image, 2010, render=True)
+        self.assertIn("--nv", rendering)
+        self.assertNotIn("-nullrhi", rendering)
+        self.assertEqual(rendering[-1], "-carla-rpc-port=2010")
         with mock.patch.dict(os.environ, {"OTTER_HOME": "/somewhere"}):
-            self.assertEqual(container.image_path(), Path("/somewhere/images/carla-toolchain-0.9.16-1.sif"))
+            self.assertEqual(container.image_path(), Path("/somewhere/images/carla-toolchain-0.9.16-2.sif"))
 
     def test_the_image_is_unpacked_beside_it_and_the_build_folder_removed(self):
         seen = {}

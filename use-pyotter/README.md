@@ -36,10 +36,33 @@ The token must belong to a member of the `otter-usc` organization on Hugging Fac
 |---|---|
 | `uv run carla-server` | Queue a server and wait until it answers. With one already queued or running, wait for that one |
 | `uv run carla-server --time 4:00:00` | The same, kept for four hours in place of the default two |
+| `uv run carla-server --render` | The same, with CARLA's renderer on, so that drives can be recorded |
 | `uv run carla-server status` | Say where the server stands |
 | `uv run carla-server stop` | End it and free the GPU |
 
 Ctrl-C during the wait stops the watching and leaves the job in the queue. One server drives one scenario at a time, so drives queued on it run in order. Stop the server when the queue is empty: it holds a GPU until its time runs out.
+
+### Record a Drive
+
+A drive can be recorded from a camera on the car's hood, to replay the scenario and check its conditions by eye. The camera needs a server that renders, so start the server with `--render` and add `--record` to the drive:
+
+```bash
+uv run carla-server --render
+uv run otter-drive heavy-rain-seed1-naive --record          # writes RUN-hood.mp4
+uv run otter-drive heavy-rain-seed1-naive --record --hud    # and RUN-hood-hud.mp4, with the telemetry drawn over it
+```
+
+The video plays in real time. It is written beside the run's telemetry in `runs/v1/telemetry/SCENARIO/` and uploaded to the library with it, so it plays in the browser from the dataset's page on Hugging Face. `uv run otter run show RUN` prints its path on the cluster. `otter run pull` leaves videos out. To get one on another machine, download it from the dataset's page, or copy it from Discovery:
+
+```bash
+scp NETID@discovery.usc.edu:cs513-av-project/use-pyotter/runs/v1/telemetry/SCENARIO/RUN-hood.mp4 .
+```
+
+Rendering is set when the server starts and holds for the life of its job. A server started without `--render` runs with `-nullrhi`, which computes the physics and draws nothing, and a camera would crash it. `otter-drive --record` therefore refuses to queue on such a server and says how to replace it. A server that renders also drives scenarios without `--record`. The camera only renders, so the telemetry is the same either way, and each drive takes longer.
+
+A recorded drive is slower than a plain one. The server draws every tick, and the drive job writes each tick's image as a PNG and encodes them when the drive ends. It gets the `slurm.record` resources in `otter.yaml` in place of `slurm.drive`: one hour, four CPUs and 16 GB. Pass `--time` for a longer drive. Each frame takes on the order of a megabyte and a simulated second has 20 of them, so a 300 s drive holds about 6 GB in `RUN-hood/` until the video is written, after which the frames are deleted. Check `myquota` before recording many drives.
+
+CARLA renders at its default quality. To change that, edit `carla.render_arguments` in `otter.yaml`: `-quality-level=Low` gives a plainer picture that renders faster. The camera's mount, image size and field of view are under `driver.runner.camera` in `pyotter/config.yaml`. [carla/README.md](carla/README.md#recording-a-hood-camera-video) says what the display of `--hud` shows.
 
 ## Schema Versions
 
@@ -85,7 +108,24 @@ A drive job uploads its own run. If that upload fails, the job ends with status 
 uv run otter study check                # plan every scenario; say whether its routes show its story
 uv run otter scenario make --study      # the 312 scenarios, in runs/
 uv run otter scenario make event-crowd --seed 1
+uv run otter study lock                 # make the 312 scenarios and pin the study to them, in study.lock
 ```
+
+### Driving the Study
+
+`study.lock` lists the 312 scenario files the study is pinned to, one `NAME.SHORT` per line. It exists because the same study gives files with other fingerprints on another kind of machine. On December 6, 2026 two scenarios made in a Linux x86-64 container differed from the ones made on an Apple Silicon Mac in every file: a forecast probability differed in its thirteenth digit, and every fingerprint after it followed. Make the study's scenarios on one machine, pin them, and drive them everywhere from the library:
+
+```bash
+uv run otter study lock                 # on the machine that makes the scenarios
+uv run otter scenario push              # their files, to the library
+git add study.lock && git commit        # the list, to the checkout on CARC
+
+uv run otter-drive --study              # on CARC: queue every file the lock names
+uv run otter-drive --study night-runners event-crowd    # only those of two scenarios
+uv run otter-drive --study --new        # only those that have no run yet, here or in the library
+```
+
+`otter-drive --study` takes the files from the library and refuses to start while the library lacks one. It never makes a scenario. After a change to `study.yaml` or to the planner, `otter study lock` says how many files are new, and `--new` then drives exactly those, because a changed scenario has a new fingerprint and its runs go to a folder of their own. A change to the driver's code alone leaves every fingerprint as it was. Drive the study again without `--new` then, and tell the batches apart by their run IDs, which start with the time of the drive.
 
 A scenario is made only if its planned routes show its story (`otterlab/admission.py`). The check plans the trip for both drivers on the scenario's forecast.
 
@@ -125,9 +165,9 @@ python calibrate_lights.py drive --maps town01 town10 --seeds 1 2 3 4   # a shor
 
 ## How It Works
 
-`carla-server` submits a GPU job that runs CARLA from the toolchain image under Apptainer and writes its node and port to `.otter/`. `otter-drive` submits one small CPU job per scenario. Each waits for the server, runs `python -m pyotter drive` in the same image against the server's node, evaluates the telemetry, and uploads it. The drive jobs of one server share a job name and the `singleton` dependency, which is how Slurm is told to run them one at a time.
+`carla-server` submits a GPU job that runs CARLA from the toolchain image under Apptainer and writes its node and port to `.otter/`. With `--render` the job starts CARLA with its renderer in place of `-nullrhi`, and `.otter/server.json` records that, which is how `otter-drive --record` knows whether the server can carry a camera. `otter-drive` submits one small CPU job per scenario. Each waits for the server, runs `python -m pyotter drive` in the same image against the server's node, evaluates the telemetry, and uploads it. The drive jobs of one server share a job name and the `singleton` dependency, which is how Slurm is told to run them one at a time.
 
-The toolchain image (`carla/image/`) holds the CARLA server and a Python 3.10 with the CARLA client. Its client runs there because the client's wheel needs glibc 2.31, which we expect Discovery's own system to lack (not yet checked on the cluster). Imports of pyotter come from this checkout, so a change to pyotter takes effect on the next drive without a new image.
+The toolchain image (`carla/image/`) holds the CARLA server, a Python 3.10 with the CARLA client, and ffmpeg, which encodes a recorded drive's frames. Its client runs there because the client's wheel needs glibc 2.31, which we expect Discovery's own system to lack (not yet checked on the cluster). Imports of pyotter come from this checkout, so a change to pyotter takes effect on the next drive without a new image.
 
 | Path | Holds |
 |---|---|
@@ -142,11 +182,13 @@ The converted image is kept in `~/otter-toolchain`, the `storage` folder in `ott
 
 ## Status
 
-On November 22, 2026 the commands ran from end to end against stand-ins for Slurm, Apptainer, and Hugging Face. The image's Python layer was built that day and ran pyotter with the CARLA client. Nothing has run on Discovery yet. These points rest on assumptions and are the first to check there:
+On November 22, 2026 the commands ran from end to end against stand-ins for Slurm, Apptainer, and Hugging Face. The image's Python layer was built that day and ran pyotter with the CARLA client. On December 6, 2026 the rendering server and the recorded drive were tested the same way. The image's new layers were built on plain Ubuntu 20.04, where they encoded a video from frames and drew the display over it. Nothing has run on Discovery yet. These points rest on assumptions and are the first to check there:
 
 - A drive job on the `main` partition can reach CARLA's port on a `gpu` node. If it cannot, add `--nodelist` for the server's node to `slurm.drive.options`.
 - Compute nodes can reach `ghcr.io` and `huggingface.co`.
-- CARLA 0.9.16 starts under Apptainer with `--nv` and `-RenderOffScreen` on Discovery's GPUs.
+- CARLA 0.9.16 starts under Apptainer with `--nv` on Discovery's GPUs.
+- With `--render`, CARLA finds the GPU through Vulkan. The course's instructions render CARLA 0.9.15 on Discovery this way, with `--nv` and `-RenderOffScreen`, from an image that names the NVIDIA Vulkan driver in `/etc/vulkan/icd.d/nvidia_icd.json`. The 0.9.16 base image has no such file, and we expect Apptainer's `--nv` to add the driver's libraries without one, so the toolchain image carries its own copy. If a server started with `--render` exits before it answers, look for Vulkan's error in its log.
+- A recorded drive of a study scenario (480 s of hazards) finishes within the hour that `slurm.record` gives it.
 - The GitHub Actions runner has room to build the image.
 
 ## Maintainer Setup

@@ -16,6 +16,12 @@ from .settings import LAB
 
 STUDY = load_config(LAB / "study.yaml")
 
+# The study's scenario files, pinned: one `NAME.SHORT` per line. The same study gives files
+# with other fingerprints on another kind of machine, so the list names the ones to drive.
+LOCK = LAB / "study.lock"
+LOCK_HEADER = ("# The study's scenarios as `uv run otter study lock` made them, one NAME.SHORT per line.\n"
+               "# `uv run otter-drive --study` drives exactly these files, from the library.\n")
+
 QUICK = "quick"
 DETOUR = "detour"
 OTHER = "other"
@@ -89,6 +95,24 @@ class StudyScenario:
         graph = WorldRoadGraph.from_template(self.trip.template)
         World.forecast(graph, recipe or self.recipe)
         return graph
+
+
+def write_lock(labels: list[str]) -> None:
+    """Pin the study to these scenario files."""
+    LOCK.write_text(LOCK_HEADER + "".join(f"{label}\n" for label in sorted(labels)), encoding="utf-8")
+
+
+def locked() -> list[str]:
+    """The labels of the scenario files the study is pinned to.
+
+    Raises:
+        LabError: If the study was never pinned.
+    """
+    if not LOCK.is_file():
+        raise LabError("The study is not pinned to scenario files yet: there is no study.lock.",
+                       "On the machine that makes the scenarios, run `uv run otter study lock` and commit the file.")
+    lines = [line.strip() for line in LOCK.read_text(encoding="utf-8").splitlines()]
+    return [line for line in lines if line and not line.startswith("#")]
 
 
 def modes() -> list[RouteMode]:

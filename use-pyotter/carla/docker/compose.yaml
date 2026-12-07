@@ -7,7 +7,7 @@
 #   docker compose down
 services:
   carla:
-    image: ghcr.io/nathanaday/cs513-av-project/carla-toolchain:0.9.16-1
+    image: ghcr.io/nathanaday/cs513-av-project/carla-toolchain:0.9.16-2
     build: ../image
     command: carla-server -quality-level=Low
     deploy:
@@ -19,7 +19,7 @@ services:
               capabilities: [gpu]
 
   otter:
-    image: ghcr.io/nathanaday/cs513-av-project/carla-toolchain:0.9.16-1
+    image: ghcr.io/nathanaday/cs513-av-project/carla-toolchain:0.9.16-2
     build: ../image
     user: root
     entrypoint: ["python", "-m", "pyotter"]

@@ -10,9 +10,11 @@ The dataset is laid out as a pyotter `ScenarioStore`, with runs beside it:
 
 N is pyotter's schema version and SHORT the first 12 characters of a file's
 fingerprint. Each file has its card beside it: `NAME.SHORT.png`, and for a
-run `RUN-telemetry.png` and `RUN-evaluation.png` (see `cards`). The lab's `runs/` folder mirrors the
-dataset. Every file is read and checked with pyotter before it is uploaded and
-after it is downloaded, and every card is checked to be a PNG.
+run `RUN-telemetry.png` and `RUN-evaluation.png` (see `cards`). A recorded run
+also has its hood camera video, `RUN-hood.mp4`, and `RUN-hood-hud.mp4` when the
+display was drawn over it. The lab's `runs/` folder mirrors the dataset. Every
+file is read and checked with pyotter before it is uploaded and after it is
+downloaded, every card is checked to be a PNG, and every video to be an mp4.
 """
 
 from __future__ import annotations
@@ -50,6 +52,9 @@ DATASET = "dataset"
 TELEMETRY = f"{PARTITION}/telemetry"
 TELEMETRY_SUFFIX = "-telemetry.json.gz"
 EVALUATION_SUFFIX = "-evaluation.json"
+# The hood camera's video of a recorded run, and that video with the display drawn over it.
+VIDEO_SUFFIXES = ("-hood.mp4", "-hood-hud.mp4")
+MP4_SIGNATURE = b"ftyp"
 SHORTEST_PREFIX = 4
 
 # The file types of the store, by the name the commands use.
@@ -575,6 +580,29 @@ class RunLibrary:
         return [telemetry_file, sidecar] if sidecar.is_file() else [telemetry_file]
 
     @staticmethod
+    def videos(telemetry_file: Path) -> list[Path]:
+        """The hood camera videos a recorded run has beside its telemetry."""
+        stem = telemetry_file.name.removesuffix(TELEMETRY_SUFFIX)
+        videos = [telemetry_file.with_name(stem + suffix) for suffix in VIDEO_SUFFIXES]
+        return [video for video in videos if video.is_file()]
+
+    @staticmethod
+    def check_video(path: Path) -> None:
+        """Refuse a video that is not an mp4.
+
+        Raises:
+            LabError: If the file is missing or does not start like an mp4.
+        """
+        try:
+            with open(path, "rb") as file:
+                start = file.read(8)
+        except OSError as error:
+            raise LabError(f"Cannot read the video {path} ({error}).") from error
+        if start[4:] != MP4_SIGNATURE:
+            raise LabError(f"{path} is not an mp4 video.",
+                           "Encode the drive's frames again with `python -m pyotter video`.")
+
+    @staticmethod
     def check(path: Path) -> DrivingScenarioTelemetry:
         """Read and check a telemetry file with pyotter.
 
@@ -632,17 +660,20 @@ class RunLibrary:
         local = sorted((RUNS / TELEMETRY).glob(f"*/*{TELEMETRY_SUFFIX}"))
         local += sorted((RUNS / TELEMETRY).glob(f"*/*{EVALUATION_SUFFIX}"))
         local += sorted((RUNS / TELEMETRY).glob(f"*/*{cards.CARD_SUFFIX}"))
+        for suffix in VIDEO_SUFFIXES:
+            local += sorted((RUNS / TELEMETRY).glob(f"*/*{suffix}"))
         return [path for path in local if path.relative_to(RUNS).as_posix() not in remote]
 
     def upload(self, files: list[Path], message: str) -> str:
         """Check result files and add them to the library in one commit. Returns the commit's address.
 
         Args:
-            files: Files under the telemetry folder of `runs/`: telemetry, evaluations and their cards.
+            files: Files under the telemetry folder of `runs/`: telemetry, evaluations, their cards,
+                and hood camera videos.
 
         Raises:
-            LabError: If pyotter refuses a telemetry file, a card is not a PNG, or the upload fails.
-                The files stay where they are.
+            LabError: If pyotter refuses a telemetry file, a card is not a PNG, a video is not an
+                mp4, or the upload fails. The files stay where they are.
         """
         if not files:
             raise LabError("No run files to upload.")
@@ -652,6 +683,8 @@ class RunLibrary:
                 raise LabError(f"{path} is outside {RUNS / TELEMETRY}")
             if path.name.endswith(cards.CARD_SUFFIX):
                 cards.check_card(path)
+            elif path.name.endswith(VIDEO_SUFFIXES):
+                self.check_video(path)
             else:
                 self.read_result(path)
         patterns = [escape(path.relative_to(RUNS.resolve()).as_posix()) for path in files]
