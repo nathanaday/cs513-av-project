@@ -108,7 +108,24 @@ A drive job uploads its own run. If that upload fails, the job ends with status 
 uv run otter study check                # plan every scenario; say whether its routes show its story
 uv run otter scenario make --study      # the 312 scenarios, in runs/
 uv run otter scenario make event-crowd --seed 1
+uv run otter study lock                 # make the 312 scenarios and pin the study to them, in study.lock
 ```
+
+### Driving the Study
+
+`study.lock` lists the 312 scenario files the study is pinned to, one `NAME.SHORT` per line. It exists because the same study gives files with other fingerprints on another kind of machine. On December 6, 2026 two scenarios made in a Linux x86-64 container differed from the ones made on an Apple Silicon Mac in every file: a forecast probability differed in its thirteenth digit, and every fingerprint after it followed. Make the study's scenarios on one machine, pin them, and drive them everywhere from the library:
+
+```bash
+uv run otter study lock                 # on the machine that makes the scenarios
+uv run otter scenario push              # their files, to the library
+git add study.lock && git commit        # the list, to the checkout on CARC
+
+uv run otter-drive --study              # on CARC: queue every file the lock names
+uv run otter-drive --study night-runners event-crowd    # only those of two scenarios
+uv run otter-drive --study --new        # only those that have no run yet, here or in the library
+```
+
+`otter-drive --study` takes the files from the library and refuses to start while the library lacks one. It never makes a scenario. After a change to `study.yaml` or to the planner, `otter study lock` says how many files are new, and `--new` then drives exactly those, because a changed scenario has a new fingerprint and its runs go to a folder of their own. A change to the driver's code alone leaves every fingerprint as it was. Drive the study again without `--new` then, and tell the batches apart by their run IDs, which start with the time of the drive.
 
 A scenario is made only if its planned routes show its story (`otterlab/admission.py`). The check plans the trip for both drivers on the scenario's forecast.
 

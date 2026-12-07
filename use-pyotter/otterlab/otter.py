@@ -116,6 +116,9 @@ def _add_study_type(types) -> None:
     check = verbs.add_parser("check", help="plan each scenario and say whether its routes show its story")
     check.add_argument("scenarios", nargs="*", metavar="SCENARIO", help=f"default all: {', '.join(study.names())}")
     check.set_defaults(run=_study_check)
+    lock = verbs.add_parser("lock", help="make every scenario of the study and pin the study to those files, "
+                                         "in study.lock")
+    lock.set_defaults(run=_study_lock)
 
 
 def _span(seeds) -> str:
@@ -354,6 +357,20 @@ def _study_check(args) -> int:
         return 1
     console.print(f"{OK} Every scenario shows its story.")
     next_steps([("Make", "uv run otter scenario make --study")])
+    return 0
+
+
+def _study_lock(args) -> int:
+    before = set(study.locked()) if study.LOCK.is_file() else set()
+    with console.status("making"):
+        labels = [Entry.parse(StoredKind.SCENARIO, item.path.name).label for item in build.build(study.names())]
+    study.write_lock(labels)
+    changed = len(set(labels) - before)
+    console.print(f"{OK} Pinned the study to {plural(len(labels), 'scenario')} in {relative(study.LOCK)}: "
+                  f"{changed} new, {len(labels) - changed} as before.")
+    next_steps([("Share the files", "uv run otter scenario push"),
+                ("Share the list", f"git add {relative(study.LOCK)} && git commit && git push"),
+                ("Drive, on CARC", "uv run otter-drive --study --new")])
     return 0
 
 

@@ -18,7 +18,7 @@ from huggingface_hub import HfApi
 
 from pyotter.modules.driver import StoredKind
 
-from . import container, drive, server, slurm
+from . import build, container, drive, server, slurm, study
 from . import otter as files_command
 from .console import FAIL, NOTE, OK, LabError, console, next_steps, show_error, table
 from .library import TELEMETRY, Entry, Library, RunLibrary, web_address
@@ -147,9 +147,14 @@ def otter_drive(argv: list[str]) -> int:
         description="Queue one drive per scenario on the running CARLA server. "
                     f"Telemetry goes to runs/{TELEMETRY}/ and to the library.",
     )
-    parser.add_argument("scenarios", nargs="+", metavar="SCENARIO",
+    parser.add_argument("scenarios", nargs="*", metavar="SCENARIO",
                         help="a name or fingerprint from the library, or a stored scenario's manifest "
                              "(added to the library first)")
+    parser.add_argument("--study", nargs="*", metavar="NAME",
+                        help="the scenario files study.lock names: all of them, or those of the study scenarios "
+                             f"named ({', '.join(study.names())})")
+    parser.add_argument("--new", action="store_true",
+                        help="leave out the scenarios that already have a run, here or in the library")
     parser.add_argument("--time", help=f"time limit of each drive, as H:MM:SS (default {SETTINGS.slurm.drive.time}, "
                                        f"or {SETTINGS.slurm.record.time} with --record)")
     parser.add_argument("--record", action="store_true",
@@ -160,6 +165,8 @@ def otter_drive(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     if args.hud and not args.record:
         parser.error("--hud needs --record")
+    if not args.scenarios and args.study is None:
+        parser.error("name a SCENARIO, or give --study")
     slurm.require()
     job = server.live_job()
     if job is None:
@@ -170,7 +177,17 @@ def otter_drive(argv: list[str]) -> int:
                        RENDER_HINT)
     library = Library()
     entries = [_entry_for(library, reference) for reference in args.scenarios]
-    files = [library.pull(entry) for entry in entries]
+    if args.study is not None:
+        entries += _study_entries(library, args.study)
+    if args.new:
+        driven = _driven()
+        asked = len(entries)
+        entries = [entry for entry in entries if entry.label not in driven]
+        console.print(f"{NOTE} {asked - len(entries)} of {asked} already have a run and are left out.")
+        if not entries:
+            return 0
+    with console.status("fetching the scenario files"):
+        files = [library.pull(entry) for entry in entries]
 
     queued = table("job", "scenario", "fingerprint")
     job_ids = []
@@ -192,6 +209,35 @@ def otter_drive(argv: list[str]) -> int:
     steps.append(("Library", web_address(SETTINGS.repo)))
     next_steps(steps)
     return 0
+
+
+def _study_entries(library: Library, names: list[str]) -> list[Entry]:
+    """The scenario files `study.lock` names, as the library keeps them: all, or those of the study scenarios named.
+
+    Raises:
+        LabError: If the study has no scenario of a name, or the library lacks a file the lock names.
+    """
+    unknown = [name for name in names if study.scenario(name) is None]
+    if unknown:
+        raise LabError(f"The study has no scenario named {', '.join(unknown)}.", f"Use any of {', '.join(study.names())}.")
+    labels = study.locked()
+    if names:
+        starts = tuple(f"{build.forecast_name(name)}-seed" for name in names)
+        labels = [label for label in labels if label.startswith(starts)]
+    kept = {entry.label: entry for entry in library.entries(StoredKind.SCENARIO)}
+    missing = [label for label in labels if label not in kept]
+    if missing:
+        raise LabError(
+            f"The library lacks {len(missing)} of the {len(labels)} scenario files study.lock names, such as {missing[0]}.",
+            "On the machine that made them, run `uv run otter scenario push`.",
+        )
+    return [kept[label] for label in labels]
+
+
+def _driven() -> set[str]:
+    """The labels of the scenarios that have a run, here or in the library."""
+    runs = RunLibrary()
+    return {run.scenario for run in runs.local() + runs.runs()}
 
 
 def _entry_for(library: Library, reference: str) -> Entry:

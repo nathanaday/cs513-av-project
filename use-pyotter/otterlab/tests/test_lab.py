@@ -13,7 +13,7 @@ from pyotter.modules.driver import ScenarioStore, StoredKind
 
 from rich.console import Console
 
-from otterlab import build, cli, container, drive, jobs, library, report, server, slurm
+from otterlab import build, cli, container, drive, jobs, library, otter, report, server, settings, slurm, study
 from otterlab import console as lab_console
 from otterlab.console import LabError
 from otterlab.library import Entry, Library, RunLibrary
@@ -392,6 +392,80 @@ class Server(Lab):
             with self.assertRaises(LabError) as raised:
                 server.wait_until_ready("41")
         self.assertIn("CARLA exited", str(raised.exception))
+
+
+class PinnedStudy(Lab):
+    """The study pinned to scenario files, and drives queued from the pin."""
+
+    def setUp(self):
+        super().setUp()
+        self.quiet = Console(file=io.StringIO(), width=300)
+        patches = [
+            mock.patch.object(study, "LOCK", self.folder / "study.lock"),
+            mock.patch.object(settings, "RUNS", self.folder / "made"),
+            mock.patch.object(study, "names", return_value=["night-runners"]),
+            mock.patch.object(study, "seeds", return_value=[1, 2]),
+            mock.patch.object(library, "HfApi", return_value=self.hub),
+            mock.patch.object(cli, "Library", return_value=self.library),
+            mock.patch.object(cli, "console", self.quiet),
+            mock.patch.object(otter, "console", self.quiet),
+            mock.patch.object(lab_console, "console", self.quiet),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def lock(self) -> list[str]:
+        """Pin the study, which here is one scenario on two seeds, and return the labels."""
+        self.assertEqual(otter.main(["study", "lock"], library=self.library, runs=object()), 0)
+        return study.locked()
+
+    def queue(self, *arguments: str) -> list[str]:
+        """Run `otter-drive` on a live server and return the labels it queued."""
+        running = slurm.Job("41", "RUNNING", "a01", "None", "0:30", "1:59:30")
+        server.remember("41")
+        with mock.patch.object(slurm, "require"), mock.patch.object(slurm, "find", return_value=running), \
+                mock.patch.object(drive, "submit", side_effect=range(100, 200)) as submit:
+            cli.otter_drive.__wrapped__(list(arguments))
+        return [call.args[1] for call in submit.call_args_list]
+
+    def test_the_lock_names_each_scenario_file_the_study_makes(self):
+        labels = self.lock()
+        self.assertEqual(len(labels), 4)
+        self.assertTrue(all(label.startswith("town01-night-runners-seed") for label in labels))
+        made = sorted(path.name.removesuffix(".json") for path in (self.folder / "made").glob("v1/scenarios/*.json"))
+        self.assertEqual(labels, made)
+        self.assertTrue(study.LOCK.read_text().startswith("#"))
+
+    def test_a_study_that_was_never_pinned_says_how_to_pin_it(self):
+        with self.assertRaises(LabError) as raised:
+            self.queue("--study")
+        self.assertIn("study lock", raised.exception.hint)
+
+    def test_the_study_is_not_driven_until_the_library_has_its_files(self):
+        self.lock()
+        with self.assertRaises(LabError) as raised:
+            self.queue("--study")
+        self.assertIn("lacks 4 of the 4", str(raised.exception))
+        self.assertIn("scenario push", raised.exception.hint)
+
+    def test_the_pinned_files_are_queued_and_those_with_a_run_can_be_left_out(self):
+        labels = self.lock()
+        for manifest in sorted((self.folder / "made").glob("v1/scenarios/*.json")):
+            self.library.push(manifest)
+        self.assertEqual(self.queue("--study"), labels)
+        self.assertEqual(self.queue("--study", "night-runners", "--new"), labels)
+        with self.assertRaises(LabError):
+            self.queue("--study", "sunny-mars")
+        results = RunLibrary("team/library", self.hub)
+        here = results.telemetry_path(labels[0], "20261122T000000Z-1")
+        there = results.telemetry_path(labels[1], "20261122T000000Z-2")
+        for run in (here, there):
+            run.parent.mkdir(parents=True, exist_ok=True)
+            run.write_bytes(b"a run")
+        self.hub.files[there.relative_to(self.folder / "runs").as_posix()] = b"a run"
+        there.unlink()
+        self.assertEqual(self.queue("--study", "--new"), labels[2:])
 
 
 class DriveJob(Lab):
