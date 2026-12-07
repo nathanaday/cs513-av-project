@@ -63,15 +63,17 @@ def log_path(job_id: str) -> Path:
 
 
 def submit(name: str, kind: str, arguments: list[str], time: str | None = None,
-           dependency: str = "") -> str:
+           dependency: str = "", array: str = "") -> str:
     """Queue the lab's job script and return the job id.
 
     Args:
         name: The job's name in the queue.
-        kind: `server`, `drive` or `record`: which resources in the settings to ask for.
+        kind: `server`, `drive`, `record` or `shard`: which resources in the settings to ask for.
         arguments: What the job runs, passed to `python -m otterlab.jobs`.
         time: A time limit to use in place of the configured one.
         dependency: A Slurm dependency expression, or empty.
+        array: A Slurm array expression such as `1-16%10`, or empty. Each task of an
+            array is one such job, and its log is named JOB_TASK.
 
     Raises:
         LabError: If Slurm refuses the job.
@@ -87,11 +89,13 @@ def submit(name: str, kind: str, arguments: list[str], time: str | None = None,
         f"--cpus-per-task={resources.cpus}",
         f"--mem={resources.memory}",
         f"--time={time or resources.time}",
-        f"--output={LOGS}/%j.log",
+        f"--output={LOGS}/{'%A_%a' if array else '%j'}.log",
         f"--chdir={LAB}",
     ]
     if dependency:
         command.append(f"--dependency={dependency}")
+    if array:
+        command.append(f"--array={array}")
     command.extend(resources.options)
     command.append(str(JOB_SCRIPT))
     command.extend(arguments)

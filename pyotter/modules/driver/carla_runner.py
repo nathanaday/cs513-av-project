@@ -85,6 +85,7 @@ def wait_for_server(host: str = SERVER.host, port: int = SERVER.port,
 
 def run_scenario(scenario: DrivingScenario, *, host: str = SERVER.host, port: int = SERVER.port,
                  timeout_s: float = SERVER.drive_timeout_s, record: Path | None = None,
+                 traffic_manager_port: int = SERVER.traffic_manager_port,
                  log: Callable[[str], None] = print) -> DrivingScenarioTelemetry:
     """Drive a scenario on a running CARLA server.
 
@@ -100,6 +101,8 @@ def run_scenario(scenario: DrivingScenario, *, host: str = SERVER.host, port: in
         record: A folder for the hood camera to write one frame per tick of
             the drive into, or None to record nothing. Needs a server that
             renders; frames left in the folder by an earlier recording are removed.
+        traffic_manager_port: The port Traffic Manager listens on, on this machine.
+            Two drives at once on one machine need different ports.
         log: Receives one line of progress at a time.
 
     Returns:
@@ -124,7 +127,7 @@ def run_scenario(scenario: DrivingScenario, *, host: str = SERVER.host, port: in
     if record is not None:
         provenance["hood_camera"] = record.name
 
-    run = _ScenarioRun(carla, client, world, scenario, provenance, log, record)
+    run = _ScenarioRun(carla, client, world, scenario, provenance, log, record, traffic_manager_port)
     try:
         run.set_up()
         run.drive()
@@ -404,9 +407,11 @@ class _ScenarioRun:
     """One scenario on one server: set up, drive, clean up."""
 
     def __init__(self, carla, client, world, scenario: DrivingScenario, provenance: dict[str, str],
-                 log: Callable[[str], None], record: Path | None = None):
+                 log: Callable[[str], None], record: Path | None = None,
+                 traffic_manager_port: int = SERVER.traffic_manager_port):
         self.carla = carla
         self.record = record
+        self.traffic_manager_port = traffic_manager_port
         self.camera: _HoodCamera | None = None
         self.client = client
         self.world = world
@@ -469,7 +474,7 @@ class _ScenarioRun:
             self.lights.reset()
         if _has_traffic(self.scenario):
             self.traffic = TrafficActors(self.carla, self.client, self.world, self.scenario.graph, spawns,
-                                         self.telemetry, self.lights, self.log)
+                                         self.telemetry, self.lights, self.log, self.traffic_manager_port)
         if self.lights is not None and spawns.signal_leads:
             # Traffic Manager's restart of the lights lands on the next tick, so it gets one of its own.
             self.world.tick()

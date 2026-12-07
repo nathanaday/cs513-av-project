@@ -13,7 +13,7 @@ from pyotter.modules.driver import ScenarioStore, StoredKind
 
 from rich.console import Console
 
-from otterlab import build, cli, container, drive, jobs, library, otter, report, server, settings, slurm, study
+from otterlab import build, cli, container, drive, jobs, library, otter, report, server, settings, shard, slurm, study
 from otterlab import console as lab_console
 from otterlab.console import LabError
 from otterlab.library import Entry, Library, RunLibrary
@@ -109,6 +109,7 @@ class Lab(unittest.TestCase):
             mock.patch.object(library, "RUNS", self.folder / "runs"),
             mock.patch.object(server, "STATE", self.folder / ".otter"),
             mock.patch.object(server, "POINTER", self.folder / ".otter" / "server.json"),
+            mock.patch.object(shard, "BATCHES", self.folder / ".otter" / "batches"),
             mock.patch.object(library, "hf_hub_download", side_effect=download_from(self.hub)),
         ]
         for patch in patches:
@@ -505,6 +506,168 @@ class PinnedStudy(Lab):
         self.assertEqual(self.queue("--study", "--new"), labels[2:])
 
 
+    def queue_shards(self, *arguments: str, image: bool = True) -> tuple[shard.Batch | None, mock.Mock]:
+        """Run `otter-drive --shards` with no server, and return the batch it saved and the stand-in for sbatch."""
+        fetched = self.folder / "toolchain.sif"
+        if image:
+            fetched.touch()
+        with mock.patch.object(slurm, "require"), mock.patch.object(slurm, "find", return_value=None), \
+                mock.patch.object(container, "prepare_storage"), \
+                mock.patch.object(container, "image_path", return_value=fetched), \
+                mock.patch.object(slurm, "submit", return_value="900") as submit:
+            try:
+                cli.otter_drive.__wrapped__(list(arguments) + ["--shards"])
+            finally:
+                fetched.unlink(missing_ok=True)
+        saved = sorted(shard.BATCHES.glob("*.json"))
+        return (shard.Batch.load(saved[-1].stem) if saved else None), submit
+
+    def push_study(self) -> list[str]:
+        labels = self.lock()
+        for manifest in sorted((self.folder / "made").glob("v1/scenarios/*.json")):
+            self.library.push(manifest)
+        return labels
+
+    def test_shards_are_queued_as_one_array_without_a_server(self):
+        labels = self.push_study()
+        batch, submit = self.queue_shards("--study", "--shard-size", "3", "--parallel", "5", "--time", "0:40:00")
+        self.assertEqual([[label for label, _ in scenarios] for scenarios in batch.shards], [labels[:3], labels[3:]])
+        self.assertTrue(all(Path(file).is_file() for scenarios in batch.shards for _, file in scenarios))
+        submit.assert_called_once_with(f"otter-shards-{batch.name}", "shard", ["shard", batch.name],
+                                       time="0:40:00", array="1-2%5")
+        self.assertIn("2 shards as job 900, 2 at a time", self.quiet.file.getvalue())
+
+    def test_a_trial_shard_takes_the_first_scenarios_and_may_fetch_the_image(self):
+        labels = self.push_study()
+        with self.assertRaises(LabError) as raised:
+            self.queue_shards("--study", "--shard-size", "2", image=False)
+        self.assertIn("--limit", raised.exception.hint)
+        self.assertEqual(list(shard.BATCHES.glob("*.json")), [])
+        batch, submit = self.queue_shards("--study", "--limit", "2", "--record", "--hud", image=False)
+        self.assertEqual([[label for label, _ in scenarios] for scenarios in batch.shards], [labels[:2]])
+        self.assertTrue(batch.record and batch.hud)
+        self.assertEqual(submit.call_args.kwargs["array"], f"1-1%{SETTINGS.shards.parallel}")
+
+    def test_shard_options_need_shards(self):
+        with mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+            cli.otter_drive.__wrapped__(["--study", "--parallel", "4"])
+        with mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+            cli.otter_drive.__wrapped__(["--study", "--shards", "--shard-size", "0"])
+
+
+class ShardJob(Lab):
+    """The body of a shard job, with stand-ins for CARLA, Apptainer and the hub."""
+
+    def setUp(self):
+        super().setUp()
+        self.started = []
+        self.commands = []
+        self.fail = set()
+        self.exited = False
+        self.batch = shard.Batch("20261207T000000Z", [
+            [(f"town10-seed{seed}.abc123abc123", f"/x/seed{seed}.json") for seed in (1, 2, 3, 4, 5)],
+            [("town10-seed6.abc123abc123", "/x/seed6.json")],
+        ])
+        self.batch.save()
+
+    def pyotter(self, command):
+        self.commands.append(command)
+        output = Path(command[command.index("--output") + 1])
+        if any(name in command[command.index("drive") + 1] for name in self.fail):
+            return SimpleNamespace(returncode=1)
+        stored_telemetry().save(output)
+        return SimpleNamespace(returncode=0)
+
+    def carla(self, command, start_new_session):
+        process = mock.Mock(pid=len(self.started) + 1, returncode=1 if self.exited else None)
+        process.poll.return_value = process.returncode
+        self.started.append((process, command))
+        return process
+
+    def run_shard(self, number: int | None = 1, upload_error: Exception | None = None) -> tuple[int, str]:
+        """Run the job, and return its status and what it printed. Each drive's run id is its number."""
+        printed = io.StringIO()
+        runs = (f"20261207T0000{count:02d}Z-900" for count in range(1, 50))
+        patches = [
+            mock.patch.object(container, "image_path", return_value=Path(__file__)),
+            mock.patch.object(container, "ensure_image", return_value=Path(__file__)),
+            mock.patch.object(server, "free_port", side_effect=lambda first_attempt: 2370 + 10 * first_attempt),
+            mock.patch.object(server, "await_answer"),
+            mock.patch.object(server, "stop"),
+            mock.patch.object(shard.subprocess, "Popen", side_effect=self.carla),
+            mock.patch.object(shard.signal, "signal"),
+            mock.patch.object(shard.time, "sleep"),
+            mock.patch.object(drive, "run_id", side_effect=lambda: next(runs)),
+            mock.patch.object(drive.subprocess, "run", side_effect=self.pyotter),
+            mock.patch.object(drive, "drawn_cards", return_value=[]),
+            mock.patch.object(library, "HfApi", return_value=self.hub),
+            mock.patch("builtins.print", side_effect=lambda *words, **options: printed.write(" ".join(words) + "\n")),
+        ]
+        if upload_error is not None:
+            patches.append(mock.patch.object(self.hub, "upload_folder", side_effect=upload_error))
+        for patch in patches:
+            patch.start()
+        try:
+            status = shard.run(self.batch.name, number)
+        finally:
+            for patch in reversed(patches):
+                patch.stop()
+        return status, printed.getvalue()
+
+    def uploaded_runs(self) -> list[str]:
+        return sorted(path.split("/")[2] for path in self.hub.files if path.endswith("-telemetry.json.gz"))
+
+    def test_a_shard_drives_its_scenarios_on_its_own_server_and_uploads_them_in_few_commits(self):
+        with mock.patch.object(self.hub, "upload_folder", wraps=self.hub.upload_folder) as upload:
+            status, printed = self.run_shard()
+        self.assertEqual(status, 0)
+        self.assertEqual(len(self.started), 1)
+        self.assertIn("-carla-rpc-port=2380", self.started[0][1])
+        self.assertIn("-nullrhi", self.started[0][1])
+        for command in self.commands:
+            self.assertEqual(command[command.index("--port") + 1], "2380")
+            self.assertEqual(command[command.index("--traffic-manager-port") + 1],
+                             str(2380 + SETTINGS.carla.traffic_manager_offset))
+        self.assertEqual(self.uploaded_runs(), [f"town10-seed{seed}.abc123abc123" for seed in (1, 2, 3, 4, 5)])
+        self.assertEqual([len(call.kwargs["allow_patterns"]) for call in upload.call_args_list], [8, 2])
+        self.assertIn("shard 1 done: 5 driven, 0 failed, 0 not tried, 0 runs not uploaded", printed)
+
+    def test_the_array_task_says_which_shard(self):
+        with mock.patch.dict(os.environ, {"SLURM_ARRAY_TASK_ID": "2"}):
+            status, printed = self.run_shard(number=None)
+        self.assertEqual(status, 0)
+        self.assertEqual(self.uploaded_runs(), ["town10-seed6.abc123abc123"])
+        self.assertIn("shard 2 of 2", printed)
+        self.assertEqual(self.run_shard(number=3)[0], 1)
+
+    def test_a_failed_drive_gets_the_next_scenario_a_fresh_server(self):
+        self.fail = {"seed2"}
+        status, printed = self.run_shard()
+        self.assertEqual(status, 1)
+        self.assertEqual(len(self.started), 2)
+        self.assertEqual(self.uploaded_runs(), [f"town10-seed{seed}.abc123abc123" for seed in (1, 3, 4, 5)])
+        self.assertIn("4 driven, 1 failed, 0 not tried", printed)
+        self.assertIn("failed: town10-seed2.abc123abc123", printed)
+
+    def test_a_shard_whose_server_is_gone_for_good_stops(self):
+        self.fail = {"seed1", "seed2", "seed3", "seed4"}
+        self.exited = True
+        status, printed = self.run_shard()
+        self.assertEqual(status, 1)
+        self.assertEqual(len(self.started), 1 + SETTINGS.shards.restarts)
+        self.assertIn(f"0 driven, {SETTINGS.shards.restarts + 1} failed, {4 - SETTINGS.shards.restarts} not tried", printed)
+        self.assertEqual(self.uploaded_runs(), [])
+
+    def test_runs_a_shard_cannot_upload_stay_for_a_later_push(self):
+        status, printed = self.run_shard(upload_error=OSError("no route to host"))
+        self.assertEqual(status, shard.UPLOAD_FAILED)
+        self.assertEqual(self.hub.files, {})
+        self.assertIn("5 driven, 0 failed, 0 not tried, 5 runs not uploaded", printed)
+        self.assertIn("otter run push", printed)
+        waiting = RunLibrary("team/library", self.hub).pending()
+        self.assertEqual(len([path for path in waiting if path.name.endswith("-telemetry.json.gz")]), 5)
+
+
 class DriveJob(Lab):
     """The body of a drive job, with stand-ins for the server, Apptainer and the hub."""
 
@@ -571,6 +734,33 @@ class Jobs(unittest.TestCase):
         self.assertIn("--job-name=otter-drive-41", command)
         self.assertEqual(command[-6:], ["drive", "/x/scenario.json.gz", "town10.abc123abc123", "41", "--record", "--hud"])
 
+    def test_a_shard_array_names_its_tasks_and_their_logs(self):
+        done = SimpleNamespace(returncode=0, stdout="900\n", stderr="")
+        batch = shard.Batch("20261207T000000Z", [[("a.abc123abc123", "/x/a.json")]] * 16)
+        with mock.patch.object(slurm.subprocess, "run", return_value=done) as run, \
+                mock.patch.object(slurm, "LOGS", Path(tempfile.gettempdir()) / "otter-test-logs"):
+            self.assertEqual(shard.submit(batch, 10), "900")
+        command = run.call_args.args[0]
+        self.assertIn("--array=1-16%10", command)
+        self.assertIn("--job-name=otter-shards-20261207T000000Z", command)
+        self.assertIn(f"--partition={SETTINGS.slurm.shard.partition}", command)
+        self.assertIn(f"--time={SETTINGS.slurm.shard.time}", command)
+        self.assertIn("--gres=gpu:1", command)
+        self.assertTrue(any(word.endswith("%A_%a.log") for word in command))
+        self.assertEqual(command[-2:], ["shard", "20261207T000000Z"])
+
+    def test_jobs_that_start_together_try_different_ports_first(self):
+        settings = SETTINGS.carla
+        with mock.patch.object(server, "_is_free", return_value=True):
+            self.assertEqual(server.free_port(), settings.port)
+            self.assertEqual(server.free_port(first_attempt=3), settings.port + 3 * settings.port_step)
+            self.assertEqual(server.free_port(first_attempt=settings.port_attempts), settings.port)
+        taken = {settings.port + settings.traffic_manager_offset}
+        with mock.patch.object(server, "_is_free", side_effect=lambda port: port not in taken):
+            self.assertEqual(server.free_port(), settings.port + settings.port_step)
+        with mock.patch.object(server, "_is_free", return_value=False), self.assertRaises(LabError):
+            server.free_port()
+
     def test_a_job_reads_what_it_was_submitted_with(self):
         with mock.patch.object(server, "serve", return_value=0) as serve:
             jobs.main(["serve"])
@@ -583,6 +773,11 @@ class Jobs(unittest.TestCase):
             (Path("/x/scenario.json"), "town10.abc123abc123", "41", False, False),
             (Path("/x/scenario.json"), "town10.abc123abc123", "41", True, True),
         ])
+        with mock.patch.object(shard, "run", return_value=0) as sharded:
+            jobs.main(["shard", "20261207T000000Z"])
+            jobs.main(["shard", "20261207T000000Z", "--number", "4"])
+        self.assertEqual([call.args for call in sharded.call_args_list],
+                         [("20261207T000000Z", None), ("20261207T000000Z", 4)])
 
     def test_a_refused_job_is_reported_with_slurms_words(self):
         done = SimpleNamespace(returncode=1, stdout="", stderr="sbatch: error: Invalid account\n")

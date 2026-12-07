@@ -28,6 +28,8 @@ uv run carla-server
 uv run otter-drive SCENARIO
 ```
 
+To drive many scenarios in parallel, each shard with a server of its own: `uv run otter-drive SCENARIO ... --shards`. The lab's README covers it under [Drive Many Scenarios in Shards](../README.md#drive-many-scenarios-in-shards).
+
 To record the hood camera there, start the server with `uv run carla-server --render` and drive with `uv run otter-drive SCENARIO --record`, with `--hud` for the display. The lab's README covers it under [Record a Drive](../README.md#record-a-drive).
 
 ## The Toolchain Image

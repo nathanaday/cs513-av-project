@@ -64,6 +64,47 @@ A recorded drive is slower than a plain one. The server draws every tick, and th
 
 CARLA renders at its default quality. To change that, edit `carla.render_arguments` in `otter.yaml`: `-quality-level=Low` gives a plainer picture that renders faster. The camera's mount, image size and field of view are under `driver.runner.camera` in `pyotter/config.yaml`. [carla/README.md](carla/README.md#recording-a-hood-camera-video) says what the display of `--hud` shows.
 
+### Drive Many Scenarios in Shards
+
+One server drives one scenario at a time, which is slow for a few hundred scenarios. `--shards` splits the scenarios into shards and queues one job for each. A shard job starts a CARLA server of its own on its GPU node, drives its scenarios on it one after another, and uploads their runs. Several shards run at once, and none of them needs `carla-server`.
+
+```bash
+uv run otter-drive --study --shards --limit 3     # a trial: one shard with the first three scenarios
+uv run otter-drive --study --new --shards         # the rest, 20 to a shard, 10 shards at a time
+uv run otter-drive --study --new --shards --shard-size 32 --parallel 5 --time 3:00:00
+```
+
+Queue the trial first. It is one job that goes through every step a large batch does: it fetches the toolchain image if that is still missing, starts CARLA, drives, evaluates, and uploads. `otter-drive` refuses to queue several shards before the image is fetched, because each of them would fetch it. Once the trial's runs are in the library, `--new` leaves its scenarios out of the batch.
+
+| Option | Effect |
+|---|---|
+| `--shards` | Drive in shards, each with a CARLA server of its own |
+| `--shard-size N` | Put N scenarios in a shard. The default is 20 |
+| `--parallel N` | Let N shards run at once. The default is 10 |
+| `--limit N` | Queue only the first N scenarios, with or without `--shards` |
+| `--time H:MM:SS` | Give each shard this long. The default is two hours |
+| `--record`, `--hud` | Record every drive. Each shard's server then renders, and a shard needs more time |
+
+The shards of one command are the tasks of one Slurm array, so one job ID covers them and the log of shard 3 is `logs/JOB_3.log`:
+
+```bash
+squeue --me                           # the shards that run and wait
+tail -f logs/JOB_1.log                # one shard as it drives
+grep -h "done:" logs/JOB_*.log        # one line for each shard that has ended
+scancel JOB                           # cancel them all; `scancel JOB_3` cancels shard 3
+```
+
+A shard's last lines say what became of its scenarios, and name the ones that failed:
+
+```
+==> shard 3 done: 19 driven, 1 failed, 0 not tried, 0 runs not uploaded
+    failed: town03-rain-tips-seed4-naive.0d1c6a2f9b3e
+```
+
+After a failed drive the shard starts CARLA again for its next scenario, at most twice (`shards.restarts` in `otter.yaml`). To drive what failed or was not tried, wait until the array has left the queue and run the same command with `--new` again. `--new` counts finished runs only, so queuing while shards still drive would repeat their scenarios. Runs that a shard could not upload stay under `runs/`, and `uv run otter run push` uploads them.
+
+A shard adds four runs to the library in one commit (`shards.upload_every`). Hugging Face accepted 128 commits to the library in an hour on December 6, 2026 and then made the client wait, and ten shards with a commit for each run would pass that.
+
 ## Schema Versions
 
 The library is partitioned by pyotter's schema version (`schema_version` in `pyotter/config.yaml`, 1 today). Every library data path starts with `vN/`, and the local `runs/` folder has the same layout. The commands read and write only the partition of the checkout they run from, and they refuse a file whose own `schema_version` differs. When the schema changes, version 2 files go to `v2/` and the `v1/` files stay as they are. The paths below show `v1`.
@@ -123,7 +164,10 @@ git add study.lock && git commit        # the list, to the checkout on CARC
 uv run otter-drive --study              # on CARC: queue every file the lock names
 uv run otter-drive --study night-runners event-crowd    # only those of two scenarios
 uv run otter-drive --study --new        # only those that have no run yet, here or in the library
+uv run otter-drive --study --new --shards               # the same, in parallel shards
 ```
+
+On one server the 312 runs go one at a time. [Drive Many Scenarios in Shards](#drive-many-scenarios-in-shards) says how `--shards` drives them in parallel.
 
 `otter-drive --study` takes the files from the library and refuses to start while the library lacks one. It never makes a scenario. After a change to `study.yaml` or to the planner, `otter study lock` says how many files are new, and `--new` then drives exactly those, because a changed scenario has a new fingerprint and its runs go to a folder of their own. A change to the driver's code alone leaves every fingerprint as it was. Drive the study again without `--new` then, and tell the batches apart by their run IDs, which start with the time of the drive.
 
@@ -167,11 +211,13 @@ python calibrate_lights.py drive --maps town01 town10 --seeds 1 2 3 4   # a shor
 
 `carla-server` submits a GPU job that runs CARLA from the toolchain image under Apptainer and writes its node and port to `.otter/`. With `--render` the job starts CARLA with its renderer in place of `-nullrhi`, and `.otter/server.json` records that, which is how `otter-drive --record` knows whether the server can carry a camera. `otter-drive` submits one small CPU job per scenario. Each waits for the server, runs `python -m pyotter drive` in the same image against the server's node, evaluates the telemetry, and uploads it. The drive jobs of one server share a job name and the `singleton` dependency, which is how Slurm is told to run them one at a time.
 
+`otter-drive --shards` writes the scenarios of each shard to `.otter/batches/BATCH.json` and submits one Slurm array with a task for each shard, throttled to the shards that may run at once. A task starts CARLA in its own GPU job, as the server job does, and drives its scenarios against its own node. Two shards can land on one node, so each tries a different CARLA port first, and each passes its drives a Traffic Manager port of its own (`--traffic-manager-port` of `pyotter drive`), five above its CARLA port. A run's ID ends in its task's job ID, so the runs of two shards never share a name.
+
 The toolchain image (`carla/image/`) holds the CARLA server, a Python 3.10 with the CARLA client, and ffmpeg, which encodes a recorded drive's frames. Its client runs there because the client's wheel needs glibc 2.31, which we expect Discovery's own system to lack (not yet checked on the cluster). Imports of pyotter come from this checkout, so a change to pyotter takes effect on the next drive without a new image.
 
 | Path | Holds |
 |---|---|
-| `otter.yaml` | Every setting: the dataset, the image, the Slurm account and resources, CARLA's arguments |
+| `otter.yaml` | Every setting: the dataset, the image, the Slurm account and resources, the shard sizes, CARLA's arguments |
 | `study.yaml` | The study: its drivers, seeds, trips and scenarios |
 | `otterlab/` | The commands |
 | `carla/` | The toolchain image, and the macOS and Docker launchers ([carla/README.md](carla/README.md)) |
@@ -182,7 +228,7 @@ The converted image is kept in `~/otter-toolchain`, the `storage` folder in `ott
 
 ## Status
 
-On November 22, 2026 the commands ran from end to end against stand-ins for Slurm, Apptainer, and Hugging Face. The image's Python layer was built that day and ran pyotter with the CARLA client. On December 6, 2026 the rendering server and the recorded drive were tested the same way. The image's new layers were built on plain Ubuntu 20.04, where they encoded a video from frames and drew the display over it. Nothing has run on Discovery yet. These points rest on assumptions and are the first to check there:
+On November 22, 2026 the commands ran from end to end against stand-ins for Slurm, Apptainer, and Hugging Face. The image's Python layer was built that day and ran pyotter with the CARLA client. On December 6, 2026 the rendering server and the recorded drive were tested the same way. The image's new layers were built on plain Ubuntu 20.04, where they encoded a video from frames and drew the display over it. The same day `otter-drive --shards` was tested against the stand-ins, and the shard job itself was rehearsed on a Mac with CARLA under the Wine wrapper in place of the image: two shards ran at once on one machine, each started a server on a port of its own, and each drove two traffic scenarios on it with its own Traffic Manager port. Uploads were off in that rehearsal. Nothing has run on Discovery yet. These points rest on assumptions and are the first to check there:
 
 - A drive job on the `main` partition can reach CARLA's port on a `gpu` node. If it cannot, add `--nodelist` for the server's node to `slurm.drive.options`.
 - Compute nodes can reach `ghcr.io` and `huggingface.co`.
@@ -190,6 +236,9 @@ On November 22, 2026 the commands ran from end to end against stand-ins for Slur
 - With `--render`, CARLA finds the GPU through Vulkan. The course's instructions render CARLA 0.9.15 on Discovery this way, with `--nv` and `-RenderOffScreen`, from an image that names the NVIDIA Vulkan driver in `/etc/vulkan/icd.d/nvidia_icd.json`. The 0.9.16 base image has no such file, and we expect Apptainer's `--nv` to add the driver's libraries without one, so the toolchain image carries its own copy. If a server started with `--render` exits before it answers, look for Vulkan's error in its log.
 - A recorded drive of a study scenario (480 s of hazards) finishes within the hour that `slurm.record` gives it.
 - The GitHub Actions runner has room to build the image.
+- The account may hold ten GPU jobs at once. If its limit is lower, Slurm keeps the other shards waiting and the batch takes longer.
+- Hugging Face accepts commits from several shards at the same moment. A shard whose upload is refused tries again with its next runs and three times at its end, and what is still left stays for `uv run otter run push`.
+- A shard of 20 study scenarios finishes within the two hours that `slurm.shard` gives it.
 
 ## Maintainer Setup
 

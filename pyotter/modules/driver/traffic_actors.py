@@ -24,7 +24,6 @@ from .traffic import ItineraryProgress, LightState, Vehicle, runner_due
 
 SETTINGS = CONFIG.driver.runner.traffic
 RUNNER = CONFIG.driver.runner
-PORT = CONFIG.carla.traffic_manager_port
 KMH_PER_MPS = 3.6
 
 
@@ -112,9 +111,11 @@ class TrafficActors:
     """The traffic cars of a run: those that exist from the start, and the red-light runners born during it."""
 
     def __init__(self, carla, client, world, graph: WorldRoadGraph, spawns: WorldHazardSpawns,
-                 telemetry: DrivingScenarioTelemetry, lights: TrafficLights | None, log: Callable[[str], None]):
+                 telemetry: DrivingScenarioTelemetry, lights: TrafficLights | None, log: Callable[[str], None],
+                 port: int = CONFIG.carla.traffic_manager_port):
         self.carla = carla
         self.world = world
+        self.port = port
         self.graph = graph
         self.spawns = spawns
         self.telemetry = telemetry
@@ -125,7 +126,7 @@ class TrafficActors:
         if self.pending and lights is None:
             raise RuntimeError("the run has red-light runners, and its forecast has no signals")
         self.library = world.get_blueprint_library()
-        self.manager = client.get_trafficmanager(PORT)
+        self.manager = client.get_trafficmanager(port)
         self.manager.set_synchronous_mode(True)
         self.manager.set_random_device_seed(spawns.seed)
         self.manager.set_hybrid_physics_mode(False)
@@ -267,7 +268,7 @@ class TrafficActors:
         self.manager.ignore_lights_percentage(car.actor, 100.0 if ignore_lights else 0.0)
         self.manager.set_desired_speed(car.actor, car.car.speed_factor * car.limit_kmh)
         self._send_path(car)
-        car.actor.set_autopilot(True, PORT)
+        car.actor.set_autopilot(True, self.port)
 
     def _send_path(self, car: _TrafficActor) -> None:
         points = [self.carla.Location(x, y, z) for x, y, z in car.progress.path_ahead()]
@@ -312,7 +313,7 @@ class TrafficActors:
         """Take the cars back from Traffic Manager and return it to its own clock."""
         for car in self.cars:
             if car.actor.is_alive:
-                car.actor.set_autopilot(False, PORT)
+                car.actor.set_autopilot(False, self.port)
         self.manager.set_synchronous_mode(False)
 
 

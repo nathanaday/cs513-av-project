@@ -64,6 +64,10 @@ def _parser() -> argparse.ArgumentParser:
     _add_keep_frames_option(drive)
     _add_hud_option(drive)
     _add_server_options(drive, CONFIG.carla.drive_timeout_s)
+    drive.add_argument("--traffic-manager-port", type=int, default=CONFIG.carla.traffic_manager_port,
+                       help="the port Traffic Manager listens on, on this machine "
+                            f"(default {CONFIG.carla.traffic_manager_port}); "
+                            "two drives at once on one machine need different ports")
 
     video = commands.add_parser("video", help="encode the hood camera frames of recorded drives to mp4; "
                                               "takes the scenarios and --output the drive was given")
@@ -165,7 +169,8 @@ def _drive(args: argparse.Namespace) -> int:
         output = _telemetry_path(path, args.output)
         frames = _recording_folder(output) if args.record else None
         print(f"=== {path}")
-        telemetry = Driver.run(scenario, host=args.host, port=args.port, timeout_s=args.timeout, record=frames)
+        telemetry = Driver.run(scenario, host=args.host, port=args.port, timeout_s=args.timeout, record=frames,
+                               traffic_manager_port=args.traffic_manager_port)
         telemetry.save(output)
         print(f"telemetry: {output}")
         print(Driver.evaluate(telemetry).summary())

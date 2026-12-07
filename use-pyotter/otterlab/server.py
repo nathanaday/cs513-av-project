@@ -156,20 +156,31 @@ def wait_until_ready(job_id: str, on_change=None) -> ServerStatus:
         time.sleep(SETTINGS.watch.poll_s)
 
 
-def _free_port() -> int:
-    """The first port, from the configured one upward, whose next two are also free.
+def free_port(first_attempt: int = 0) -> int:
+    """A port for CARLA whose next two are free, and whose Traffic Manager port is free.
 
-    CARLA listens on its port and the two after it.
+    CARLA listens on its port and the two after it. The ports tried are the
+    configured one and those a step apart above it.
+
+    Args:
+        first_attempt: Which of those ports to try first. Jobs that start at
+            the same moment on one node pass different numbers, so that they
+            do not pick the same port.
 
     Raises:
         LabError: If none is free.
     """
     settings = SETTINGS.carla
     for attempt in range(settings.port_attempts):
-        port = settings.port + attempt * settings.port_step
-        if all(_is_free(port + offset) for offset in range(3)):
+        port = settings.port + (first_attempt + attempt) % settings.port_attempts * settings.port_step
+        if all(_is_free(port + offset) for offset in (0, 1, 2, settings.traffic_manager_offset)):
             return port
     raise LabError(f"No free port found from {settings.port} upward on {socket.gethostname()}.")
+
+
+def traffic_manager_port(port: int) -> int:
+    """The Traffic Manager port of a drive on the server at `port`."""
+    return port + SETTINGS.carla.traffic_manager_offset
 
 
 def _is_free(port: int) -> bool:
@@ -181,7 +192,7 @@ def _is_free(port: int) -> bool:
     return True
 
 
-def _stop(process: subprocess.Popen) -> None:
+def stop(process: subprocess.Popen) -> None:
     """End CARLA and everything it started."""
     if process.poll() is not None:
         return
@@ -217,11 +228,11 @@ def serve(render: bool = False) -> int:
             write_status(job_id, ServerStatus(PULLING, host))
             print(f"==> fetching {SETTINGS.image}", flush=True)
         image = container.ensure_image()
-        port = _free_port()
+        port = free_port()
         write_status(job_id, ServerStatus(STARTING, host, port))
         print(f"==> starting CARLA on {host}:{port}{' with rendering' if render else ''}", flush=True)
         server = subprocess.Popen(container.server_command(image, port, render), start_new_session=True)
-        _await_answer(server, image, port, asked_to_stop)
+        await_answer(server, image, port, asked_to_stop)
         write_status(job_id, ServerStatus(READY, host, port))
         print(f"==> ready on {host}:{port}", flush=True)
         while server.poll() is None and not asked_to_stop.is_set():
@@ -235,13 +246,13 @@ def serve(render: bool = False) -> int:
             return 1
     finally:
         if server is not None:
-            _stop(server)
+            stop(server)
     write_status(job_id, ServerStatus(STOPPED, host))
     print("==> stopped", flush=True)
     return 0
 
 
-def _await_answer(server: subprocess.Popen, image: Path, port: int, asked_to_stop: threading.Event) -> None:
+def await_answer(server: subprocess.Popen, image: Path, port: int, asked_to_stop: threading.Event) -> None:
     """Wait until the server answers a client.
 
     Raises:
