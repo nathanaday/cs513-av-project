@@ -16,7 +16,7 @@ A careful human driver does not drive the same way everywhere. They slow down in
 
 This project builds a risk-aware route planner that sets its caution from the difficulty of the road and the vehicle's current capability. The planner predicts the risk of each road segment from known hazards such as pedestrians, wet roads, rain, fog, and low sun. It then picks the route and a speed for each segment that minimize travel time plus weighted risk.
 
-We compare two drivers in the CARLA simulator on the same scenarios: a naive driver that takes the quickest route at the speed limit, and the risk-aware driver. Both meet the same hazards in each run. We score each drive on travel time and on outcomes measured from the simulator, such as collisions, close calls, and hard braking. The goal is to find out whether the risk-aware planner makes a drive safer, and what that safety costs in time. The planner also has an always-cautious mode, which drives the naive route slowly and is not part of the study.
+We compare two drivers in the CARLA simulator on the same scenarios: a naive driver that takes the quickest route at the speed limit, and the risk-aware driver. Both meet the same hazards in each run. We score each drive on travel time and on outcomes measured from the simulator, such as collisions, close calls, and hard braking. The goal is to find out whether the risk-aware planner makes a drive safer, and what that safety costs in time.
 
 ## Directory
 

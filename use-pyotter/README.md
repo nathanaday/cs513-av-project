@@ -18,13 +18,12 @@ The World Generator reads a map and writes a **forecast**. A forecast gives ever
 
 <img src="images/flow-planner.png" width="420" alt="The forecast and the graph go into the Planner, which writes a route">
 
-The Planner reads the forecast and writes a **route**: the lanes to drive and a target speed on each. It has three modes.
+The Planner reads the forecast and writes a **route**: the lanes to drive and a target speed on each. It has two modes.
 
 | Mode | Plans |
 |---|---|
 | `naive` | The quickest trip at the speed limits |
 | `risk-aware` | The lowest sum of travel time and predicted risk |
-| `cautious` | The naive trip with a lower speed cap |
 
 The Planner never reads spawns.
 
@@ -143,7 +142,7 @@ A study scenario has its forecast in `study.yaml`, with its map and the story it
 
 ```bash
 uv run otter route make heavy-rain --mode risk-aware
-uv run otter route make heavy-rain                    # all three modes
+uv run otter route make heavy-rain --mode naive risk-aware   # both modes
 uv run otter route show heavy-rain-risk-aware
 ```
 
@@ -154,7 +153,7 @@ The trip, the risk scale and the hazard weights are under `build` in `otter.yaml
 ```bash
 uv run otter spawns make heavy-rain --seed 1 2 3          # spawns only
 uv run otter scenario make heavy-rain --seed 1 --mode naive
-uv run otter scenario make heavy-rain --seed 1            # every mode on one roll
+uv run otter scenario make heavy-rain --seed 1 --mode naive risk-aware   # both drivers on one roll
 uv run otter scenario push
 ```
 
