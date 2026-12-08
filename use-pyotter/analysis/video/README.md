@@ -18,7 +18,7 @@ submitted video uses Tomo's recorded narration.
 | `export_anim_data.py` | Exports the study data the animations draw to `data.json`. |
 | `align.py` | Times each narration line in a recording: local Whisper word times matched to the script. |
 | `assemble.py` | Cuts slides, clips and animations to the narration and burns in the subtitles. |
-| `RECORDING.md` | Recording guide for the narrator (Japanese). |
+| `RECORDING.md` | Recording guide for the narrator. |
 
 Not in git (see `.gitignore`): `assets/` (rendered slides, animations, clips), `recordings/`, and outputs.
 
