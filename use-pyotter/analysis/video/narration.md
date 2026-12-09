@@ -4,7 +4,7 @@ Follows the presentation rubric: motivation 1 min, problem 2 min, approach 3 min
 One recording per part, named partN.m4a. One line below = one subtitle.
 Pause about half a second between lines; that pause is what times the subtitles.
 
-(Part 1 and Part 2 have moved to intr-narration.md)
+(Part 1 and Part 2 have moved to intro-narration.md)
 
 ## part3 Approach: the pipeline [novelty slide, pipeline, forecast and seed animation]
 What is new is the combination: planning routes and speeds on a probabilistic forecast of hazards, and judging every plan by formal requirements in a closed-loop simulator.
