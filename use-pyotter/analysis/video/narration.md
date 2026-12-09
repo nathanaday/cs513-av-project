@@ -4,31 +4,7 @@ Follows the presentation rubric: motivation 1 min, problem 2 min, approach 3 min
 One recording per part, named partN.m4a. One line below = one subtitle.
 Pause about half a second between lines; that pause is what times the subtitles.
 
-## part1 Motivation [clip: town03-evening-sun seed 3, side by side; then motivation slide]
-Two cars, one evening, the sun low over the road.
-Both face exactly the same hazards: every pedestrian appears at the same place and time in both runs.
-On the left, a car that takes the quickest route.
-Here it has to stop for a pedestrian with less room than its brakes need.
-On the right, a car that planned around the risk before it left. It never has to brake hard.
-Risk on the road is not spread evenly. Jaywalkers gather near markets, some junctions have drivers who run the red, and low sun blinds one street but not the next.
-Much of this is predictable before a trip starts.
-Today, route planners mostly minimize travel time, and safety systems react in the moment.
-We asked whether the route itself can be a safety decision.
-
-## part2 Problem definition [problem slide, then STL requirements slide]
-Here is the problem we set ourselves, before any solution.
-The world is a road graph of lanes, between an origin and a destination.
-We are given a forecast for that graph: for every lane, the rate per second at which a pedestrian steps out or a car runs a red light, plus traffic, weather, and the time of day, which sets the sun.
-The output is a route: a sequence of lanes, and a target speed on each one, up to the speed limit.
-The key assumption is uncertainty. The planner sees only the forecast, the rates. What actually happens on a given day is a random draw from it, and the planner never sees that draw.
-The car then drives the plan, and reacts only to what it can see, up to 60 meters ahead.
-The objective has two parts that pull against each other: arrive quickly, and drive safely.
-To make "safely" precise, we write seven requirements in signal temporal logic, each of the form "always, some condition holds".
-Always no collision while moving. While moving, always at least 2 meters from any road user, and 5 meters to whatever is ahead. No braking harder than 3.4 meters per second squared, and no acceleration above 3, for longer than half a second. No speeding, and no entering a junction on red.
-Each requirement has a robustness: the smallest margin to its limit over the whole run. Positive means it held, and by how much. Negative means it failed, and by how much.
-That margin is why we chose signal temporal logic: it tells us not just whether a run was safe, but how close it came, so two plans can be compared run by run.
-So the question becomes: can planning on the forecast make these requirements hold more often, at a small cost in time?
-That is hard for three reasons: the planner must act on probabilities, not events; safety and time conflict; and the answer only shows up after driving the plan in a full simulator, many times.
+(Part 1 and Part 2 have moved to intr-narration.md)
 
 ## part3 Approach: the pipeline [novelty slide, pipeline, forecast and seed animation]
 What is new is the combination: planning routes and speeds on a probabilistic forecast of hazards, and judging every plan by formal requirements in a closed-loop simulator.

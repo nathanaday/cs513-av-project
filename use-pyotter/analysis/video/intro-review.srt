@@ -1,0 +1,99 @@
+1
+00:00:00,000 --> 00:00:11,000
+In a simple autonomous driving application, naive path finding chooses the
+quickest route between the origin and destination. Once en route, safety
+decisions are made in the moment based on perception and reaction.
+
+2
+00:00:11,000 --> 00:00:15,000
+However, the fastest route is not guaranteed to be the safest.
+
+3
+00:00:15,000 --> 00:00:27,000
+Consider the fastest path connecting the destination faces directly into the
+evening sun, lowering the vehicles visibility range and impacting its
+ability to perceive hazards.
+
+4
+00:00:27,000 --> 00:00:39,000
+Or in the middle of a clear night, all routes are relatively quicker, but
+some take you through intersections where statistical data shows a higher
+number of auto accidents.
+
+5
+00:00:39,000 --> 00:00:50,000
+Or a highway that is usually quicker passes a large, outdoor event on this
+given day, and the chances of jaywalkers are much higher than usual
+
+6
+00:00:50,000 --> 00:01:00,000
+In each case, the fastest route may come at a safety cost.
+
+7
+00:01:00,000 --> 00:01:02,000
+Let's define the problem in more detail.
+
+8
+00:01:02,000 --> 00:01:08,000
+We consider that many hazards can be statistically modeled and planned
+around to improve safety with a minimal impact on time to destination.
+
+9
+00:01:08,000 --> 00:01:16,000
+For example, in this scenario we have a statistical distribution of where
+pedestrians aggregate on this map. Given the time of day, facing west limits
+visibility due to low sun angle.
+
+10
+00:01:16,000 --> 00:01:32,000
+So we have an origin and destination, and a probabilistic map of where
+hazards may occur. We seek a path that minimizes the drive's exposure to
+certain hazards with a minimal delay to its time of arrival. The algorithm
+must tell us not only which path to take, but also the target speed along
+each path. Slowing down on segments with higher hazard probability minimizes
+the chance of a safety violation.
+
+11
+00:01:32,000 --> 00:01:38,000
+Multiple random seeds create a set of deterministic scenarios where the
+hazards are spawned. These scenarios are rolled in CARLA driving simulator.
+
+12
+00:01:38,000 --> 00:01:48,000
+In order to measure the robustness of a drive's safety, we analyze recorded
+telemetry against seven requirements written in signal temporal logic.
+
+13
+00:01:48,000 --> 00:01:59,000
+First, if the car makes contact, we check its speed at that instant. Contact
+above half a meter per second is considered a collision, and an unsafe
+drive.
+
+14
+00:01:59,000 --> 00:02:10,000
+While moving, it must leave two meters to the nearest road user, and five
+meters to anyone directly ahead.
+
+15
+00:02:10,000 --> 00:02:28,000
+The next two rules describe how the ride feels to a passanger. We check for
+sustained hard braking and excessive acceleration. A brief spike can occur.
+However, if acceleration stays beyond either limit for more than half a
+second, the corresponding rule fails.
+
+16
+00:02:28,000 --> 00:02:43,000
+Finally we check that the drive follows posted speed limits and obeys
+lighting signals.
+
+17
+00:02:43,000 --> 00:02:54,000
+The recorded telemetry allows us to measure the margin of robustness against
+each rule. We consider drives with the highest total margin of robustness to
+be safer.
+
+18
+00:02:54,000 --> 00:03:00,000
+When we simulate the same random world seed against a naive, speed-motivated
+driver, and compare it to a drive planned against the hazard forecast, does
+the hazard-aware route pass with a larger margin of safety
