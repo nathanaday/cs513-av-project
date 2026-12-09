@@ -1,0 +1,49 @@
+1
+00:00:00,400 --> 00:00:12,000
+Another major hurdle was making our runs deterministic. To keep comparisons
+fair across pairs, we had to lock down random seeds and modify agent
+behavior to use deterministic decision-making.
+
+2
+00:00:12,500 --> 00:00:16,500
+We also made deliberate trade-offs that leave a sim-to-real gap.
+
+3
+00:00:17,000 --> 00:00:31,400
+First, we left out onboard perception for the main driver. Instead, it uses
+deterministic rules and a line-of-sight visibility zone that shrinks with
+bad conditions—which kept vision-model or RL policy noise from muddying the
+planner comparison.
+
+4
+00:00:31,900 --> 00:00:39,900
+Similarly, those visibility effects from weather and low sun are proof-of-
+concept estimates, not calibrated to how real sensors actually degrade.
+
+5
+00:00:40,400 --> 00:00:52,000
+On the planning side, our penalty weights were hand-tuned rather than
+learned from data, and slowing down on risky lanes without changing routes
+didn't show a clear safety benefit.
+
+6
+00:00:52,500 --> 00:01:07,300
+More broadly, we designed our hazard forecasts to test the concept of risk-
+aware routing, assuming a real fleet could gather similar stats over
+time—though building an accurate, real-world hazard model is a dedicated
+project on its own.
+
+7
+00:01:07,800 --> 00:01:16,200
+Overall, we built a forecast-driven planning pipeline, a joint lane-and-
+speed risk planner, and a paired, formally evaluated benchmark of 312 runs.
+
+8
+00:01:16,700 --> 00:01:28,700
+The main result is simple: knowing what hazards are likely ahead lets a car
+pick a much safer route before it even leaves, usually for just a few extra
+seconds.
+
+9
+00:01:29,200 --> 00:01:33,600
+Our code and all 312 runs are public. Thanks for watching.

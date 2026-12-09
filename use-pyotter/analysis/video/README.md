@@ -55,6 +55,46 @@ PYTHONPATH=<repo> uv run --project use-pyotter python export_intro_data.py LIBRA
 
 **Record and assemble.** Use the SRT for exact cue times and record parts 1 and 2 separately, targeting 1:00 and 2:00. Place the intro picture at 0:00 in the final edit, align the recordings with their cues, and bring in the team’s part 3 at 3:00. If delivery changes the timing, update the cue times and affected scene beats together and regenerate the intro. Import the SRT if the editor does not retain MP4 captions. The team’s `align.py` and `assemble.py` read `narration.md`; this intro has its own renderer and recording copy.
 
+## Clips for Parts 5, 6, and 8
+
+These clips accompany [narration-edited.md](narration-edited.md), the edited script for parts 3 to 8. They are 1920×1080 at 30 fps with no audio, and every script writes to `feedback/`. The MP4 files are not in git.
+
+| Clip | For | Made by |
+|---|---|---|
+| `part5-rerun-full.mp4`, `part5-rerun-close-calls.mp4` | Part 5: one drive, `town10-morning-sun-seed10-naive`, replayed in the Rerun viewer. The second clip is the last 40 s, with a hard stop and a beyond-braking close call. | `record_replay.py` |
+| `part6-cards-forecasts.mp4`, `part6-cards-rolls.mp4`, `part6-cards-runs.mp4` | Part 6: one card of the library, then a pull back to all 13 forecasts, all 156 rolls, and all 312 runs. The runs clip ends by dimming the two scenarios where both drivers took the same road. | `render_cards.py` |
+| `part8-closing.mp4`, `part8-closing.srt`, `part8-lineNN-*.mp4` | Part 8, lines 4 to 12: the lines the edited script adds after the challenges slide. One scene per spoken line, as one video and as one clip per line. | `render_closing.py`, scenes in `closing/` |
+
+**Rebuild.** The card walls read the card images: forecasts and rolls from `use-pyotter/runs/v1`, telemetry cards from `assets/library/v1`. The closing reads [closing-data.json.gz](closing-data.json.gz) and [intro-data.json.gz](intro-data.json.gz).
+
+```sh
+cd use-pyotter
+hf download otter-usc/otter-library --repo-type dataset --local-dir analysis/video/assets/library \
+    --include "v1/telemetry/*/*-telemetry.png" --include "v1/telemetry/*/*-evaluation.json"
+cd analysis/video
+uv run --no-project --python 3.12 --with skia-python --with pillow python render_cards.py
+uv run --no-project --python 3.12 --with skia-python python render_closing.py --lines
+```
+
+**Retime the closing to a recording.** Each line is timed as `assemble.py` estimates it: 2.5 words per second and half a second between lines. After part 8 is recorded and aligned, pass its line times, and every scene stretches to its line:
+
+```sh
+uv run --no-project --python 3.12 --with skia-python python render_closing.py --lines --times recordings/part8.times.json
+```
+
+**Regenerate the closing data.** `export_closing_data.py` needs every evaluation and the telemetry of the eight drives it names at the top of the file. Its header gives the command.
+
+**Where the closing's numbers come from.**
+
+| On screen | Source |
+|---|---|
+| One scenario driven twice | The two stored runs of `town01-jaywalk-street-seed1-naive`. Four scenarios of the study have two runs each. |
+| The sight zone and the four sight ranges | The sight range recorded in the telemetry of `town03-evening-sun-seed3-naive` and three other drives |
+| Risk scale and hazard weights | The `planner` section of `use-pyotter/study.yaml` |
+| Slowing down alone | `town03-market-crowd`, where both routes follow the same road: 12 seeds, both drivers |
+| The dot grid, close calls, requirements held, trip time | The stored evaluations of all 312 runs; the paired figures use the 132 pairs with different roads |
+| Events a fleet would log | The pedestrian events of three rolls of `town10-morning-sun`. The fleet is an illustration. |
+
 ## Files
 
 | File | What it does |
