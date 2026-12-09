@@ -1,16 +1,5 @@
 # Intro Narration
 
-Recording copy for the 3:00 review cut. Record part 1 and part 2 separately. Each spoken line matches one cue in intro-review.srt. The times are targets for the read.
-
-## Citation Opportunities
-
-- **Fastest versus safest route:** [Krumm and Horvitz (2017), Risk-Aware Planning](https://www.microsoft.com/en-us/research/publication/risk-aware-planning-methods-case-study-safe-driving-routes/) studied routes that trade predicted crash risk against travel time. Introduce as prior work, rather than implying this project invented the trade-off.
-- **Low sun and visibility:** [Karvat and Givigi (2025), Adver-City](https://arxiv.org/abs/2410.06380) studied object detection under glare, rain, and fog in CARLA. It supports the perception challenge, not a claim that the hypothetical highway is a measured site.
-- **Pedestrians and red-light runners:** [Najm, Smith, and Yanagisawa (2007), Pre-Crash Scenario Typology](https://www.nhtsa.gov/sites/nhtsa.gov/files/pre-crash_scenario_typology-final_pdf_version_5-2-07.pdf) documents these types of encounters. The locations in the narration are illustrative, not sourced measurements.
-- **Forecasting a hazard:** [Koc et al. (2021), Pedestrian Emergence Estimation](https://ieeexplore.ieee.org/document/9565071/) estimated pedestrian emergence from visible cues and used the estimate to adjust speed. This is a related local-control example; our forecast is supplied before the trip.
-- **Safety margins:** [Donzé and Maler (2010), Robust Satisfaction of Temporal Logic](https://doi.org/10.1007/978-3-642-15297-9_9) supports the conceptual explanation of robustness as a quantitative margin.
-- **Hazard responses and close calls:** [Amundsen and Hydén (1977), Traffic Conflicts Workshop](https://www.ictct.net/wp-content/uploads/XX-Oslo-1977/1977-Proceedings.pdf) provides context for evaluating conflicts alongside collisions. The later evaluation section explains this project's measure.
-
 ## Recording Marks
 
 | Time | Picture |
@@ -51,9 +40,9 @@ We consider that many hazards can be statistically modeled and planned around to
 
 For example, in this scenario we have a statistical distribution of where pedestrians aggregate on this map. Given the time of day, facing east limits visibility due to low sun angle.
 
-So we have an origin and destination, and a probabilistic map of where hazards may occur. We seek a path that minimizes the drive's exposure to certain hazards with a minimal delay to its time of arrival. The algorithm must tell us not only which path to take, but also the target speed along each path. Slowing down on segments with higher hazard probability minimizes the chance of a safety violation.
+We seek a path that optimizes both time and saftey. The algorithm must tell us not only which path to take, but also the target speed along each path. Slowing down on segments with higher hazard probability minimizes the chance of a safety violation.
 
-Multiple random seeds create a set of deterministic scenarios where the hazards are spawned. These scenarios are rolled in CARLA driving simulator.
+At drive time, the modeled probability of each hazard becomes a real spawn the driver may have to react to.
 
 In order to measure the robustness of a drive's safety, we analyze recorded telemetry against seven requirements written in signal temporal logic.
 
