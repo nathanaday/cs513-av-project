@@ -1,0 +1,40 @@
+{
+    "members": [
+        {
+            "name": "Nathan Aday",
+            "role": "Simulation and Evaluation",
+            "program": "MSCS",
+            "github": "nathanaday"
+        },
+        {
+            "name": "Yonsoo Kim",
+            "role": "Simulation and Evaluation",
+            "program": "MSCS",
+            "github": ""
+        },
+        {
+            "name": "Tomo",
+            "role": "Planning Algorithm",
+            "program": "MSCS",
+            "github": ""
+        },
+        {
+            "name": "Illy",
+            "role": "Planning Algorithm",
+            "program": "MSCS",
+            "github": ""
+        },
+        {
+            "name": "Rachel Lin",
+            "role": "Scenarios and Hazards",
+            "program": "MSCS",
+            "github": ""
+        },
+        {
+            "name": "Jeslyn",
+            "role": "Scenarios and Hazards",
+            "program": "MSCS",
+            "github": ""
+        }
+    ]
+}

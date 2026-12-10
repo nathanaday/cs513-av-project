@@ -1,0 +1,8 @@
+{
+    "project": {
+        "name": "Optimizing Travel Through Environmental Risk (OTTER)",
+        "logo": "otter_static.jpg",
+        "github": "https://github.com/nathanaday/otter-code",
+        "huggingface": "https://huggingface.co/datasets/otter-usc/otter-library"
+    }
+}

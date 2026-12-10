@@ -57,12 +57,13 @@ PYTHONPATH=<repo> uv run --project use-pyotter python export_intro_data.py LIBRA
 
 ## Clips for Parts 5, 6, and 8
 
-These clips accompany [narration-edited.md](narration-edited.md), the edited script for parts 3 to 8. They are 1920×1080 at 30 fps with no audio, and every script writes to `feedback/`. The MP4 files are not in git.
+These clips accompany [narration.md](narration.md), the script for parts 3 to 8. They are 1920×1080 at 30 fps with no audio, and every script writes to `feedback/`. The MP4 files are not in git.
 
 | Clip | For | Made by |
 |---|---|---|
 | `part5-rerun-full.mp4`, `part5-rerun-close-calls.mp4` | Part 5: one drive, `town10-morning-sun-seed10-naive`, replayed in the Rerun viewer. The second clip is the last 40 s, with a hard stop and a beyond-braking close call. | `record_replay.py` |
 | `part6-cards-forecasts.mp4`, `part6-cards-rolls.mp4`, `part6-cards-runs.mp4` | Part 6: one card of the library, then a pull back to all 13 forecasts, all 156 rolls, and all 312 runs. The runs clip ends by dimming the two scenarios where both drivers took the same road. | `render_cards.py` |
+| `title.png` (3840×2160), `title.mp4` (5 s) | The title slide: project name, team and roles, and QR codes for the code and the runs. It reads `title-content/` and takes full names from the root README. | `render_title.py` |
 | `part8-closing.mp4`, `part8-closing.srt`, `part8-lineNN-*.mp4` | Part 8, lines 4 to 12: the lines the edited script adds after the challenges slide. One scene per spoken line, as one video and as one clip per line. | `render_closing.py`, scenes in `closing/` |
 
 **Rebuild.** The card walls read the card images: forecasts and rolls from `use-pyotter/runs/v1`, telemetry cards from `assets/library/v1`. The closing reads [closing-data.json.gz](closing-data.json.gz) and [intro-data.json.gz](intro-data.json.gz).

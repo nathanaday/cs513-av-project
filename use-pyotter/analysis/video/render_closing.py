@@ -4,7 +4,7 @@
     uv run --no-project --python 3.12 --with skia-python python render_closing.py --lines        # one MP4 per spoken line too
     uv run --no-project --python 3.12 --with skia-python python render_closing.py --still 5 40   # single frames, in stills/
 
-The spoken lines come from narration-edited.md and the study data from closing-data.json.gz and intro-data.json.gz.
+The spoken lines come from narration.md and the study data from closing-data.json.gz and intro-data.json.gz.
 Each line is timed as assemble.py estimates it, or from a recording with --times part8.times.json (see align.py).
 """
 import argparse
@@ -54,7 +54,7 @@ SECOND_SUBJECT = ("Limitations", "Slowing down alone showed no clear benefit", "
 
 
 def spoken_lines():
-    script = (ROOT / "narration-edited.md").read_text().split(f"## {PART} ")[1]
+    script = (ROOT / "narration.md").read_text().split(f"## {PART} ")[1]
     lines = [line.strip() for line in script.splitlines()[1:] if line.strip() and not line.startswith("##")]
     lines = lines[SKIPPED_LINES:]
     if len(lines) != len(SCENES):

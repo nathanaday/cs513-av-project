@@ -13,7 +13,7 @@ CARD_WIDTH, CARD_HEIGHT, CARD_GAP, CARD_TOP = 544.0, 640.0, 48.0, 270.0
 MODULES = (("World generator", "a hazard forecast for a map"), ("Scenario generator", "one seeded roll of it"),
            ("Planner", "a route and its speeds"), ("Driver", "the drive, as telemetry"), ("Safety evaluation", "seven requirements"))
 MODES = ("naive", "risk-aware")
-CODE = "github.com/nathanaday/cs513-av-project"
+CODE = "github.com/nathanaday/otter-code"
 RUNS = "huggingface.co/datasets/otter-usc/otter-library"
 
 
