@@ -1,5 +1,8 @@
 \documentclass{article}
 \usepackage[preprint]{neurips_2024}
+\makeatletter
+\renewcommand{\@noticestring}{CSCI 513: Autonomous Cyber-Physical Systems, final project report.}
+\makeatother
 
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
@@ -24,7 +27,7 @@
 
 % Subtitle from the repository README. Real-time re-planning is a stretch
 % goal: drop "and Adaptive Behavior" if it is not in the results.
-\title{Optimizing Travel Through Environmental Risk (OTTER): Risk-Aware Route and Speed Planning for Autonomous Driving for Autonomous Driving}
+\title{Optimizing Travel Through Environmental Risk (OTTER): Risk-Aware Route and Speed Planning for Autonomous Driving}
 
 \author{
   Nathan Aday, Illy Hoang, Yonsoo Kim, Rachel Lin, Tomohiko Uemura, Jeslyn Yang \\
@@ -38,7 +41,7 @@
 % -----------------------------------------------------------------------------
 \begin{abstract}
 
-An autonomous vehicle navigation system that considers only travel time will choose the fastest available route. Safety decisions are then delegated to the drive itself, where the vehicle reacts to unexpected hazards including unpredictable drivers, jaywalkers, and visibility impairing weather. We are motivated to provide the opportunity to incorporate risk-aware decisions earlier into the drive, at the time of route planning. We consider the intuition of highly experienced drivers who service a familiar region: their familiarity with expected hazards informs their decisions into routes that are not only quick, but avoid predictable hazards all together. In this paper, we propose a planner that uses hazard forecasts for each road segment to choose a route and speed target that balance travel time against predicted risk. We evaluate it in the CARLA driving simulator across 156 matched pairs of trips. We count a close call when maintaining a safe gap from another road user would require braking beyond a comfort threshold. We find that drives on the fastest route at the speed limit average 1.47 close calls per trip, while risk-aware drives average 0.68 close calls at a cost of only 7.52 seconds longer on average. We conclude that risk aware navigation algorithms are feasible for service areas where hazards can be probabilistically modeled, however the transfer from our simulation to real world driving applications remains a topic for future study.
+An autonomous vehicle navigation system that considers only travel time will choose the fastest available route. Safety decisions are then delegated to the drive itself, where the vehicle reacts to unexpected hazards including unpredictable drivers, jaywalkers, and visibility-impairing weather. We are motivated to provide the opportunity to incorporate risk-aware decisions earlier into the drive, at the time of route planning. We consider the intuition of highly experienced drivers who service a familiar region: their familiarity with expected hazards informs their decisions into routes that are not only quick, but avoid predictable hazards altogether. In this paper, we propose a planner that uses hazard forecasts for each road segment to choose a route and speed target that balance travel time against predicted risk. We evaluate it in the CARLA driving simulator across 156 pairs of trips, each pair driven under the same forecast and seed. We count a close call when maintaining a safe gap from another road user would require braking beyond a comfort threshold. We find that drives on the fastest route at the speed limit average 1.47 close calls per trip, while risk-aware drives average 0.68 close calls at a cost of 7.52 seconds longer on average. These results hold for 13 designed scenarios: each was admitted only if its planned routes showed the intended outcome, the planner's weights were set so that all 13 passed, and the hazards were drawn from the same forecasts that the planner reads. We conclude that risk-aware navigation algorithms are feasible for service areas where hazards can be probabilistically modeled, however the transfer from our simulation to real world driving applications remains a topic for future study.
 \end{abstract}
 
 % -----------------------------------------------------------------------------
@@ -47,31 +50,31 @@ An autonomous vehicle navigation system that considers only travel time will cho
 \label{sec:intro}
 
 \subsection{Motivation}
-Adverse conditions increase the risk of driving collisions and accidents. In the United States, weather-related crashes made up roughly $12\%$ of motor-vehicle crashes from $2019$ to $2023$~\cite{fhwa_roadweather}. Across empirical studies, precipitation is consistently cited as a factor in frequency of vehicle collisions~\cite{theofilatos2014review}. A driver regulates task difficulty in such conditions ``chiefly through speed" to keep demand within capability~\cite{fuller2005towards}. Commuters slow down in rain and mist, although not often enough to offset the added hazard~\cite{edwards1999speed}. Speed matters most for vulnerable road users. For instance, a pedestrian struck at $50$ km/h has more than twice the fatality risk than at $40$ km/h, and more than five times that at $30$ km/h~\cite{rosen2009pedestrian}.
+Adverse conditions increase the risk of driving collisions and accidents. In the United States, weather-related crashes made up roughly $12\%$ of motor-vehicle crashes from $2019$ to $2023$~\cite{fhwa_roadweather}. Across empirical studies, precipitation is consistently cited as a factor in frequency of vehicle collisions~\cite{theofilatos2014review}. A driver regulates task difficulty in such conditions ``chiefly through speed'' to keep demand within capability~\cite{fuller2005towards}. Commuters slow down in rain and mist, although not often enough to offset the added hazard~\cite{edwards1999speed}. Speed matters most for vulnerable road users. For instance, a pedestrian struck at $50$ km/h has more than twice the fatality risk than at $40$ km/h, and more than five times that at $30$ km/h~\cite{rosen2009pedestrian}.
 
 Automated driving stacks separate route planning from behavior and motion planning~\cite{paden2016survey}. The route layer searches the road network for the path with the shortest travel time or length~\cite{bast2016route}. For example, CARLA's reference route planner runs its search on the A* algorithm with edge weight proportional to segment length~\cite{carla2025globalrouteplanner}. The lower layers then set the speed typically up to the limit. Neither layer accounts for hazards that are known in advance only as rates, such as pedestrian crossings on a busy street. Neither accounts for conditions that reduce the vehicle's capability either. Rain, fog and low sun degrade the range and reliability of cameras, lidar, and radar~\cite{zang2019impact, bijelic2020seeing}. Prior risk-aware routing scores road segments by risk estimated from historical data~\cite{krumm2017risk, ryan2020spatial} but only selects the route and allots speed on each segment to the driver.
 
-The problem is difficult for three reasons. First, hazards are stochastic. A planner can know the rate of crossings on a segment, not when or where one occurs. Second, hazards interact. Conditions such as rain and fog make events such as a crossing more dangerous, so risk of a segment is not a sum of independent terms. Third, safety and travel time conflict. An always-defensive policy is not an acceptable resolution~\cite{shalev2017formal}, and the trade-off depends on a weight the user must choose. Ethical evaluation is also inherently difficult. Crashes are too rare for road tests to establish safety~\cite{kalra2016driving}, so comparison must run in simulation and measure outcomes without reference to the model that the planner optimizes.
+The problem is difficult for three reasons. First, hazards are stochastic. A planner can know the rate of crossings on a segment, not when or where one occurs. Second, hazards interact. Conditions such as rain and fog make events such as a crossing more dangerous, so risk of a segment is not a sum of independent terms. Third, safety and travel time conflict. An always-defensive policy is not an acceptable resolution~\cite{shalev2017formal}, and the trade-off depends on a weight the user must choose. Empirical evaluation is also inherently difficult. Crashes are too rare for road tests to establish safety~\cite{kalra2016driving}, so comparison must run in simulation and measure outcomes without reference to the model that the planner optimizes.
 
 \subsection{Problem statement}
 The road network is a directed graph $G=(V,E)$ whose edges are the directed road segments of a CARLA map. Each segment $e \in E$ has length $L_e$ and speed limit $\bar{v}_e$. For each segment, a forecast $\mathcal{F}$ gives the probability per second $p_{e,k}$ of each event type $k$, such as a pedestrian crossing or a red-light runner, as well as the distribution of each world condition $c$ (rain, fog, wet road, low sun, night). A scenario draws the realized hazards from $\mathcal{F}$ with a seed $\omega$.
 
-Given $G$, $\mathcal{F}$, an origin $o$ and a destination $d$, a plan $\pi = (r, \mathbf{v})$ is a route $r = (e_1, \dots, e_n)$ from $o$ to $d$ together with a target speed $v_e \in \mathcal{V}_e$ for each $e \in r$, where $\mathcal{V}_e$ is the set of admissible speeds up to $\bar{v}_e$. The plan may depend on $\mathcal{F}$ but not on $\omega$. Its planned travel time and predicted risk are
+Given $G$, $\mathcal{F}$, an origin $o$ and a destination $d$, a plan $\pi = (r, \mathbf{v})$ is a route $r = (e_1, \dots, e_n)$ from $o$ to $d$ together with a target speed $v_e \in \mathcal{V}_e$ for each $e \in r$, where $\mathcal{V}_e$ is the set of admissible speeds up to $\bar{v}_e$. The plan may depend on $\mathcal{F}$ but not on $\omega$. Its planned travel time and predicted risk (the penalty) are
 \begin{equation}
   T(\pi) = \sum_{e \in r} \frac{L_e}{v_e}, \qquad
   R(\pi) = \sum_{e \in r} \rho_e(v_e)\,\frac{L_e}{v_e},
   \label{eq:time-risk}
 \end{equation}
-where $\rho_e(v) \ge 0$ is the predicted risk per second of driving $e$ at speed $v$ under $\mathcal{F}$ (Section~\ref{sec:scoring}). For a risk weight $\lambda \ge 0$, the planning problem is
+where the risk rate $\rho_e(v) \ge 0$ is the predicted risk per second of driving $e$ at speed $v$ under $\mathcal{F}$ (Section~\ref{sec:scoring}). For a risk scale $\lambda \ge 0$, the planning problem is
 \begin{equation}
   \pi^\star_\lambda \in \arg\min_{\pi}\; J_\lambda(\pi) = T(\pi) + \lambda\, R(\pi).
   \label{eq:objective}
 \end{equation}
-With $\lambda = 0$, the solution is the quickest route driven at the limit.
+Equation~\ref{eq:time-risk} is the idealized form: $L_e/v_e$ stands for the time spent on segment $e$, which is $3.6L_e/v_e$ seconds with $L_e$ in meters and $v_e$ in km/h. Section~\ref{sec:search} gives the form the planner runs, which prices the driven length $D \le L_e$ of a segment and adds the time lost to bends, traffic and traffic lights. With $\lambda = 0$, the solution of the idealized form is the quickest route driven at the limit. Under the planner's time model, a speed below the limit can be the quickest on a segment that has both a bend and traffic.
 
-A plan is driven in CARLA in the world that $\omega$ draws. The drive produces a telemetry trace and is judged only by measured outcomes (arrival, travel time, close calls or moments the car must brake hard to stay clear of a road user), contacts, and the robustness of safety requirements stated in Signal Temporal Logic~\cite{maler2004monitoring} (Section~\ref{sec:stl}). Neither $\rho_e$ nor $R$ enters the evaluation because $\pi^\star_\lambda$ minimizes $J_\lambda$, and thus its own prediction of risk.
+A plan is driven in CARLA in the world that $\omega$ draws. The drive produces a telemetry trace and is judged only by measured outcomes: arrival, travel time, close calls (moments the car must brake hard to stay clear of a road user), collisions, and the robustness of safety requirements stated in Signal Temporal Logic~\cite{maler2004monitoring} (Section~\ref{sec:requirements}). Neither $\rho_e$ nor $R$ enters the evaluation because $\pi^\star_\lambda$ minimizes $J_\lambda$, and thus its own prediction of risk.
 
-Then our experimentation aims to answer the following: Does a plan that solves~\eqref{eq:objective} with $\lambda > 0$ lower measured risk relative to the naive plan? At what cost in measured travel time? How close does it compare to the safety of an always-cautious driver? Our main question is whether risk-aware planning reduces measured close calls relative to time-only planning, and how much it changes
+Our main question is whether risk-aware planning ($\lambda > 0$, the risk-aware driver) reduces measured close calls relative to time-only planning ($\lambda = 0$, the naive driver), and how much it changes
 travel time. We also examine whether the two drivers differ in collisions and satisfaction of the safety requirements. 
 
 % -----------------------------------------------------------------------------
@@ -85,21 +88,41 @@ The edges of $G=(V,E)$ are directed lane segments of the CARLA map \cite{dosovit
 
 \subsubsection{Shortest paths}
 Dijkstra's algorithm returns a minimum-cost path when every edge weight is non-negative and the cost of a path is the sum of its edge costs \cite{dijkstra1959note}.
-A* adds an admissible heuristic and maintains this guaranty \cite{hart1968formal}. CARLA's global route planner uses it \cite{carla2025globalrouteplanner}. Our planner uses Dijkstra only. With random or multi-criteria weights, standard methods stay exact only under conditions on how a path's cost is composed from its edge weights \cite{loui1983optimal}. Our edge costs are non-negative and additive (Section~\ref{sec:search}).
+A* adds an admissible heuristic and maintains this guarantee \cite{hart1968formal}. CARLA's global route planner uses it \cite{carla2025globalrouteplanner}. Our planner uses Dijkstra only. With random or multi-criteria weights, standard methods stay exact only under conditions on how a path's cost is composed from its edge weights \cite{loui1983optimal}. Our edge costs are non-negative and additive (Section~\ref{sec:search}).
 
 \subsubsection{Weighted-sum scalarization}
 The objective $J_\lambda = T + \lambda R$ (Equation~\ref{eq:objective}) is a weighted sum of time and risk. For $\lambda > 0$, every minimizer is Pareto-optimal, as in no other plan is at least as good in both $T$ and $R$ and better in one. $\lambda = 0$ gives the time-only plan. Solving for a range of $\lambda > 0$ yields plans that trade travel time for lower predicted risk. A weighted sum reaches every Pareto-optimal point only when the front is convex, and evenly spaced weights do not give evenly spaced points \cite{das1997closer}. Some Pareto-optimal plans may therefore not be selected for any $\lambda$, and a uniform grid of $\lambda$ can sample the trade-off unevenly. Choosing weights in advance has further pitfalls \cite{marler2010weighted}. Both limits concern the predicted $T$ and $R$, not measured outcomes.
 
 \subsubsection{Hazard model}
 The forecast $\mathcal{F}$ holds three kinds of hazard:
-\paragraph{Events.} Events occur at a moment on a segment and are forecast as the probability that one may occur at that particular instance per second $p_{e,k}$, sucha as a pedestrian entering the roadway or a vehicle entering a junction against a red light (the red-light runner).
+\paragraph{Events.} Events occur at a moment on a segment and are forecast as the probability per second $p_{e,k}$ that an event of type $k$ occurs on segment $e$, such as a pedestrian entering the roadway or a vehicle entering a junction against a red light (the red-light runner).
 \paragraph{Conditions.} Conditions hold for the whole world and a whole run. They are forecast as the probability of presence and severity. For instance, low visibility enters each lane as an expected visibility loss $\bar\beta_e$ (rain and fog from the forecast, night and sun glare from the time of day and the lane's heading), and wet road as an expected severity $\bar\sigma_c$. A condition adds no risk by itself; it raises the risk of events (Section~\ref{sec:scoring}).
 \paragraph{Density.} Density is traffic, in cars per km of lane. It changes the planned time $T$, not the risk $R$.
-The planner reads this forecast and nothing else, never the hazards rolled from the seed $\omega$ (the spawns), which only the driver reads.
+The planner reads this forecast and nothing else, never the hazards drawn from the seed $\omega$ (the spawns), which only the driver reads.
 A planner that knew where each pedestrian would cross would win for reasons unrelated to planning.
 
-\subsubsection{Safety requirements}
-% The safety requirements that every drive must keep are stated in Signal Temporal Logic, Section~\ref{sec:stl}.
+\subsubsection{Safety requirements}\label{sec:requirements}
+Every drive is checked against seven safety requirements. Each is a Signal Temporal Logic (STL) formula $\square\,\varphi$, which requires the condition $\varphi$ of Table~\ref{tab:requirements} at every sample of the telemetry trace~\cite{maler2004monitoring}. The signals are the car's speed $v$ and acceleration $a$, the speed limit $\bar v$ of the segment under the car, the distance $g$ from the car's body to the nearest pedestrian, the distance $g_{\mathrm{path}}$ along the route from the car's center to the nearest pedestrian or vehicle in its path, and two indicators that are $1$ on the sample of a contact ($\mathit{hit}$) and on the sample the car's front crosses a stop line at red ($\mathit{red}$), and $0$ otherwise. Both distances are capped at $60$ m and read as $60$ m while the car is slower than $0.5$ m/s. Acceleration is the change in speed between samples and can spike for one sample, so the two acceleration limits use $\lozenge_{[0,0.5]}$, under which a limit is breached only when it is exceeded for $0.5$ s without a break. Each requirement is scored by its robustness~\cite{fainekos2009robustness, donze2010robust}. The robustness of a comparison $s \ge c$ at time $t$ is $s(t) - c$, and that of $s \le c$ is $c - s(t)$. For $\lozenge_{[0,\tau]}\varphi$ at $t$ it is the largest robustness of $\varphi$ over $[t, t+\tau]$, for $\varphi \Rightarrow \psi$ it is the larger of the robustness of $\psi$ and the negated robustness of $\varphi$, and for $\square\,\varphi$ it is the smallest robustness of $\varphi$ over the drive. A requirement is satisfied when its robustness is non-negative, and the value is the margin by which the worst sample kept or broke the limit.
+
+\begin{table}[h]
+  \centering
+  \caption{The seven safety requirements. Each requires its condition $\varphi$ at every sample of a drive, and its robustness has the unit shown. An indicator is $0$ or $1$ and is compared with $0.5$.}
+  \label{tab:requirements}
+  \small
+  \begin{tabular}{lll}
+    \toprule
+    Requirement & Condition $\varphi$ & Unit \\
+    \midrule
+    \texttt{no\_collision}    & $\mathit{hit} \ge 0.5 \Rightarrow v \le 0.5\,\mathrm{m/s}$ & m/s \\
+    \texttt{min\_gap}         & $g \ge 2.0\,\mathrm{m}$ & m \\
+    \texttt{min\_gap\_ahead}  & $g_{\mathrm{path}} \ge 5.0\,\mathrm{m}$ & m \\
+    \texttt{braking\_comfort} & $\lozenge_{[0,0.5]}(a \ge -3.4\,\mathrm{m/s^2})$ & m/s$^2$ \\
+    \texttt{acceleration}     & $\lozenge_{[0,0.5]}(a \le 3.0\,\mathrm{m/s^2})$ & m/s$^2$ \\
+    \texttt{speed\_limit}     & $v \le \bar v + 3\,\mathrm{km/h}$ & m/s \\
+    \texttt{no\_red\_entry}   & $\mathit{red} \le 0.5$ & none \\
+    \bottomrule
+  \end{tabular}
+\end{table}
 
 \subsection{Prior Approaches}
 
@@ -111,7 +134,7 @@ In the transportation literature, risk-averse routing concerns arrival reliabili
 
 \subsubsection{Joint route and speed}
 The Pollution-Routing Problem (PRP) extends vehicle routing so that the objective counts fuel, emissions and travel time, because emissions depend on load and speed \cite{bektas2011pollution}. Demir et al. describe it as routing vehicles and determining the speed on each route segment, with fuel and driving time as two conflicting objectives, and compare weighted, epsilon-constraint and hybrid methods \cite{demir2014biobjective}. Fagerholt et al. optimize the speed of each leg of a ship route with a fixed port sequence by a shortest-path search over discretized arrival times \cite{fagerholt2010reducing}. Norstad et al. make speed a decision variable within tramp ship routing and scheduling \cite{norstad2011tramp}.
-Speed is a decision in all three, as in this project. In the PRP and in Fagerholt et al., the second cost is fuel-based, not hazard exposure, and no forecast of uncertain hazards enters. Both are solved offline and are not evaluated by driving simulation.
+Speed is a decision in all four, as in this project. In all four, the second cost is fuel-based, not hazard exposure, and no forecast of uncertain hazards enters. All are solved offline and are not evaluated by driving simulation.
 
 \subsubsection{Risk-aware motion planning under limited visibility}
 Blackmore et al. plan the distribution of a vehicle's state so that the probability of collision stays below a threshold \cite{blackmore2011chance}. Yu et al. use known road layouts to forecast and aggregate the risk from occlusions and limited sensor range, which can feed a low-level or a high-level planner \cite{yu2019occlusion}.
@@ -119,12 +142,15 @@ Orzechowski et al. verify trajectory safety under occlusions by over-approximati
 Yu et al. are closest in spirit as their risk forecast from possibly hidden vehicles at intersections drives the plan while ours forecast event rates and condition severities for every segment.
 
 \subsubsection{Other layers}
-The four papers in the project repository address other layers. Huang et al. and Wei et al. survey multi-modal sensor fusion for perception \cite{huang2022multimodal, wei2025integrating}. Askari et al. combine model predictive control with ensemble Kalman smoothing for motion planning \cite{askari2025motion}. Hu's CoMoCAVs links a highway lane-selection decision to speed and steering control through reinforcement learning \cite{hu2025comocavs}. None of the four aforementioned plans a route or a speed from a hazard forecast. Surveys cover the wider stack of planning, decision-making and control \cite{paden2016survey, schwarting2018planning}.
+Perception and low-level control are other layers of the driving stack, and this project holds both fixed across drivers. Surveys cover the wider stack of planning, decision-making and control \cite{paden2016survey, schwarting2018planning}.
+
+\subsubsection{Requirement-based evaluation in simulation}
+STL was introduced with a Boolean verdict for monitoring continuous signals \cite{maler2004monitoring}. Robustness, a real value whose sign gives the verdict and whose size gives the margin, came later \cite{fainekos2009robustness, donze2010robust} and is what this project reports (Section~\ref{sec:requirements}). Tuncali et al. test a driving system in a virtual environment by searching for scenarios that falsify its STL requirements \cite{tuncali2018simulation}. Hekmatnejad et al. encode the Responsibility-Sensitive Safety rules \cite{shalev2017formal} in STL and monitor them on benchmark traffic scenarios \cite{hekmatnejad2019encoding}. Gettman and Head derive surrogate safety measures from traffic simulation, where each measure is collected at a conflict, an interaction in which one vehicle must take evasive action to avoid a collision, and time to collision and deceleration rate grade the conflict \cite{gettman2003surrogate}. Our close call is a measure of this kind, based on the braking that keeping a safe gap from a road user would require. This project uses robustness and the close call to compare two plans driven through the same drawn hazards.
 
 \subsubsection{Gap}
 Each ingredient exists separately: segment-level risk in routing \cite{krumm2017risk, ryan2020spatial}, a weighted trade-off of two criteria \cite{sen2001meanvariance, demir2014biobjective}, joint route and speed choice \cite{demir2014biobjective, fagerholt2010reducing}, and risk-aware planning under limited visibility \cite{yu2019occlusion, naumann2019safe}. Among the works above, OTTER is the only one to combine probabilistic hazard forecasts with joint route and segment-speed selection, then evaluates those plans using paired CARLA runs.
 
-% Section~\ref{sec:novelty} states the contribution.
+Section~\ref{sec:novelty} states the contribution.
 
 
 % -----------------------------------------------------------------------------
@@ -147,7 +173,15 @@ The world module generates the forecast $\mathcal{F}$ used by the planner and th
 
 Pedestrians can either cross immediately after spawning or wait at the curb until the car approaches. The probability of waiting is represented by the ahead probability $a_{e,k}$, which is set to $0.3$ outside junctions and $0.1$ within junctions, where pedestrian crossings are more expected. Red-light runners can also wait for the car to approach before entering the junction.
 
-The roll uses the forecast $\mathcal{F}$ and a random seed $\omega$ to generate the conditions and events for a single run. Environmental conditions are sampled once per run, while events are sampled every second for each segment. When an event occurs, its exact time and location are randomly selected within that second and segment. For pedestrians that wait, the distance at which they step out is sampled as how far a car traveling at the segment's speed limit would travel in $1$ to $3$ seconds. If the car does not come within that distance after $20$ seconds, the pedestrian crosses anyway. Red-light runners enter the junction when the car is $2$ to $4$ seconds away. The roll also determines the placement, blueprint, speed, and turns of traffic vehicles, along with the initial elapsed time of each junction's traffic light cycle, sampled from $0$ to $181.2$ seconds.
+The roll (the draw of one run's hazards) uses the forecast $\mathcal{F}$ and a random seed $\omega$ to generate the conditions and events for a single run. Environmental conditions are sampled once per run, while events are sampled every second for each segment. When an event occurs, its exact time and location are randomly selected within that second and segment. For pedestrians that wait, the distance at which they step out is sampled as how far a car traveling at the segment's speed limit would travel in $1$ to $3$ seconds. If the car does not come within that distance after $20$ seconds, the pedestrian crosses anyway. Red-light runners enter the junction when the car is $2$ to $4$ seconds away. The roll also determines the placement, blueprint, speed, and turns of traffic vehicles, along with the initial elapsed time of each junction's traffic light cycle, sampled from $0$ to $181.2$ seconds.
+
+Formally, let $q_{\mathrm{ped}}$ be the forecast's pedestrian rate per second per km of lane and $q_{\mathrm{rlr}}$ its red-light-runner rate per second per junction. Starts arrive at a steady rate, so the probability of at least one start on a segment within a second is
+\begin{equation}
+  p_{e,\mathrm{ped}} = 1-\exp\Big(-q_{\mathrm{ped}}\,\frac{L_e}{1000}\,f_e\Big), \qquad
+  p_{e,\mathrm{rlr}} = 1-\exp\Big(-\frac{q_{\mathrm{rlr}}\,f^{\mathrm{rlr}}_j}{n_j}\Big).
+  \label{eq:forecast}
+\end{equation}
+Here $f_e$ is the junction factor times the junction's hotspot factor for a lane inside a junction, and the road's mid-block factor otherwise, with a factor of $1$ where none is designated. The runner probability applies to a lane controlled by a traffic light in junction $j$, which has runner hotspot factor $f^{\mathrm{rlr}}_j$ and $n_j$ such lanes, and it is $0$ on every other segment. For each segment $e$, event type $k$, and whole second $t=0,1,2,\dots$ of the run, the roll draws an independent $X_{e,k,t}\sim\mathrm{Bernoulli}(p_{e,k})$. A success starts one event at time $t+U_1$ and at offset $U_2L_e$ along the segment, with $U_1$ and $U_2$ independent and uniform on $[0,1)$, and the event waits for the car with probability $a_{e,k}$.
 
 Runs with the same road graph, seed, and duration always generate the same spawns. Because each environmental condition, segment-event pair, and traffic vehicle uses a separate random stream, changing one part of the forecast does not affect unrelated outcomes. The generated spawns are stored separately from the road graph so that the planner does not have access to the actual events before they occur. This allows different drivers to be evaluated under the same conditions using the same scenario and seed.
 
@@ -184,11 +218,11 @@ The driver executes a plan in CARLA~0.9.16 at a frequency of $20$~Hz with a time
 
 Environmental conditions directly affect vehicle dynamics and the driver's detection range. Wet roads reduce tire friction and the deceleration rate used for braking calculations. Low visibility, nighttime darkness, and sun glare reduce the detection range from $60$~m in clear conditions to a minimum of $5$~m. CARLA's weather settings are also updated, but these only affect the visual appearance of the simulation. The driver detects other road users only when there is a clear line of sight, allowing buildings and parked vehicles to obstruct visibility.
 
-All drivers use the same controller so that differences in performance come from their plans rather than their driving behavior. The controller steers toward a point ahead on the planned route and maintains the planned speed for each segment. It follows vehicles ahead, stops for vehicles crossing its path and for red lights, and brakes for pedestrians predicted to enter its path within $3$~s. The controller uses a planned deceleration rate of $3.0$~m/s$^2$ and a maximum emergency deceleration rate of $7.0$~m/s$^2$ on dry roads. The driving speed is also limited so that the car can stop within its detection range using the planned deceleration rate. At each time step, the telemetry records the car's speed, acceleration, and distances to other road users. Hazard and collision events are also recorded, along with the SHA-256 hashes of the forecast, spawns, and route used for the run.
+All drivers use the same controller so that differences in performance come from their plans rather than their driving behavior. The controller steers toward a point ahead on the planned route and maintains the planned speed for each segment. It follows vehicles ahead, stops for vehicles crossing its path and for red lights, and brakes for pedestrians predicted to enter its path within $3$~s. The controller uses a planned deceleration rate of $3.0$~m/s$^2$ and a maximum emergency deceleration rate of $7.0$~m/s$^2$ on dry roads. The driving speed is also limited so that the car can stop within its detection range using the planned deceleration rate. Formally, with $a_{\mathrm{plan}}$ the planned deceleration rate, the controller holds the smallest of the planned speed lowered ahead of bends, $\sqrt{2a_{\mathrm{plan}}g_{\mathrm{sight}}}$, $\sqrt{2a_{\mathrm{plan}}g_{\mathrm{ped}}}$, and $\sqrt{2(0.6\,a_{\mathrm{plan}})g_{\mathrm{stop}}}$, where $g_{\mathrm{sight}}$, $g_{\mathrm{ped}}$, and $g_{\mathrm{stop}}$ are the distances in which the car must stop for a road user at the edge of its detection range, for a pedestrian in or about to enter its path, and for a vehicle ahead, a red light, or the destination. Its speed loop (a proportional and an integral term on the speed error) asks for an acceleration between $-3.4$ and $2.0$~m/s$^2$, and when a road user or a red light blocks the path with room $g$ left, it brakes at $v^2/(2g)$ if that is harder, up to the emergency rate. At each time step, the telemetry records the car's speed, acceleration, and distances to other road users. Hazard and collision events are also recorded, along with the SHA-256 hashes of the forecast, spawns, and route used for the run.
 
 \subsubsection{Evaluation}
 \label{sec:stl}
-The evaluation uses only the recorded telemetry and does not use the planner's risk score $\rho_e$ or penalty $R$. Since the risk-aware planner is designed to minimize these values, using them as evaluation metrics would favor the risk-aware approach. Each of the seven safety requirements is expressed in Signal Temporal Logic as a condition that must hold at every time step of the drive. For each requirement, the evaluation reports whether it was satisfied and its robustness, which measures the margin by which the requirement was satisfied or violated at the worst time step.
+The evaluation uses only the recorded telemetry and does not use the planner's risk rate $\rho_e$ or penalty $R$. Since the risk-aware planner is designed to minimize these values, using them as evaluation metrics would favor the risk-aware approach. Each of the seven safety requirements is expressed in Signal Temporal Logic as a condition that must hold at every time step of the drive. For each requirement, the evaluation reports whether it was satisfied and its robustness, which measures the margin by which the requirement was satisfied or violated at the worst time step.
 
 A contact is counted as a collision only when the car is moving faster than $0.5$~m/s to exclude the cases where a pedestrian walks into a stationary vehicle. Distances to other road users are also excluded from the gap evaluation while the car is stationary. The evaluation identifies close calls as instances where the car must brake harder than the comfort threshold to keep its minimum gap from another road user. As described in Section~\ref{sec:setup}, the comparison of  the required deceleration with the maximum deceleration allowed by the road conditions determines the severity of each close call. 
 
@@ -205,17 +239,17 @@ A contact is counted as a collision only when the car is moving faster than $0.5
 % Constraints: compute (CARLA 0.9.16 headless on Apple Silicon and on USC CARC Discovery) and the time each drive takes.}
 
 \begin{itemize}
-  \item \textbf{The forecast is known exactly.} Round 1 rolls hazards from the forecast the planner reads, so planning is not mixed with forecasting.
+  \item \textbf{The forecast is known exactly.} Round 1, the study reported in Section~\ref{sec:setup}, draws hazards from the forecast the planner reads, so planning is not mixed with forecasting.
   With a wrong forecast, $R$ would mis-state the exposure the driver meets.
   \item \textbf{One plan before the drive.} The plan is not revised, and a traffic light costs its mean wait, since there is no departure time.
-  \item \textbf{Stretch costs are independent.} Each stretch is priced from its own segment, length and speed. So the best speed of each stretch is exact inside the search. The time to accelerate from rest at the origin and to brake to a stop at the destination is added to the first and last steps after the search, so the search does not account for it. Including these times, the returned plan is 0 to $4.8$ seconds (median $1.4$ seconds) slower than the optimal plan on the $13$ study trips. A cost that depended on the previous speed would put the speed into the search state.
-  \item \textbf{The score is a relative penalty, not a probability.} It ranks plans, and $\lambda$ prices it in seconds. The weights were set so that each study scenario's routes show its story, and $R$ is not calibrated against measured close calls. % (Section~\ref{sec:planner-predicted}).
+  \item \textbf{Stretch costs are independent.} Each stretch is priced from its own segment, length and speed. So the best speed of each stretch is exact inside the search. The time to accelerate from rest at the origin and to brake to a stop at the destination is added to the first and last steps after the search, so the search does not account for it. Including these times, the returned plan is 0 to $4.8$ seconds (median $1.4$ seconds) slower than the optimal plan on the $13$ study scenarios. A cost that depended on the previous speed would put the speed into the search state.
+  \item \textbf{The score is a relative penalty, not a probability.} It ranks plans, and $\lambda$ prices it in seconds. The weights were set so that each study scenario's routes show its intended outcome, and $R$ is not calibrated against measured close calls. % (Section~\ref{sec:planner-predicted}).
   \item \textbf{Conditions are world-level.} CARLA weather covers the whole map. So low visibility varies by lane only in the model through $\bar\beta_e$.
   The condition term is one number for all segments. Localized weather would make it a term for each segment.
-  \item \textbf{Event probabilities are counted per $\ell=30$ meter of lane.} The score multiplies a chance by $\ell/L_e$. Pedestrian chances grow with segment length so a road scores the same however it is cut. Probability of a red-light-runner are not length-scaled at the source, so cutting a signal lane into $m$ pieces multiplies its penalty by $m$. Forecasting per meter would remove the factor.
+  \item \textbf{Event probabilities are counted per $\ell=30$ meters of lane.} The score multiplies a chance by $\ell/L_e$. Pedestrian chances grow with segment length so a road scores the same however it is cut. Red-light-runner probabilities are not length-scaled at the source, so cutting a signal lane into $m$ pieces multiplies its penalty by $m$. Forecasting per meter would remove the factor.
   \item \textbf{Limit $50$ km/h, $v_{\mathrm{ref}}=30$ km/h.} The reference speed was set for the earlier $30$ km/h limit and kept. The planner slows below the limit only where $\lambda s_e>0.396$ and never below $15$ km/h. The threshold would be $1.33$ with $v_{\mathrm{ref}}$ equal to the limit.
   \item \textbf{Traffic is a time cost only.} Traffic and lights lengthen $T_e$ and leave $R_e$ unchanged, although measured close calls include vehicles ahead.
-  The constants $k_{\mathrm{ref}}$, signal delay and queue delay were fit at $30$km/h and not refit at $50$.
+  The constants $k_{\mathrm{ref}}$, signal delay and queue delay were fit at $30$ km/h and not refit at $50$.
 \end{itemize}
 
 % -----------------------------------------------------------------------------
@@ -236,25 +270,26 @@ With non-negative weights $w$, an exposure length $\ell$ in meters, an ahead fac
   \label{eq:rate}
 \end{align}
 The study uses $\ell=30$ meters, $\eta=1$, $b=0.25$, and $v_{\mathrm{ref}}=30$ km/h (Table~\ref{tab:parameters}). Each term has a specific justification.
-Conditions multiply the event term because a condition makes an event more dangerous but is not a hazard on its own. For instance, a wet road without pedestrians carries negligible risk. Section~\ref{sec:integration} shows how an additive rule let conditions dominate the score. The factor $\ell/L_e$ converts a per-segment probability into a probability per $\ell$ meters of lane, so a road scores the same however the map divides it. This invariance is approximate and holds only for pedestrians. Red-light-runner probabilities belong to a signal lane and are not scaled by length, so the score charges a fixed amount for each traversal of a signal lane. The rate grows with $v^2$ because the risk of injury to a pedestrian rises steeply with impact speed \cite{rosen2009pedestrian}. The baseline $b$ keeps the penalty per meter, $\rho_e(v)/(v/3.6)$, from vanishing at low speed, so a large $\lambda$ cannot drive the plan toward a standstill. Finally, an event that may wait for the car is counted $1+\eta a_{e,k}$ times.
+Conditions multiply the event term because a condition makes an event more dangerous but is not a hazard on its own. For instance, a wet road without pedestrians carries negligible risk. Section~\ref{sec:integration} shows how an additive rule let conditions dominate the score. The factor $\ell/L_e$ converts a per-segment probability into a probability per $\ell$ meters of lane, so a road scores the same however the map divides it. This invariance is approximate and holds only for pedestrians. Red-light-runner probabilities belong to a signal lane and are not scaled by length, so the score charges a fixed amount for each traversal of a signal lane. The $v^2$ term is a modelling choice and not a fitted law: the braking distance of a car grows with $v^2$, and the fatality risk of a struck pedestrian rises steeply with impact speed \cite{rosen2009pedestrian}, although that source fits a fatality curve and does not give a quadratic. The same term also prices red-light runners, which that source does not cover. The baseline $b$ keeps the penalty per meter, $\rho_e(v)/(v/3.6)$, from vanishing at low speed, so a large $\lambda$ cannot drive the plan toward a standstill. Finally, an event that may wait for the car is counted $1+\eta a_{e,k}$ times.
 
 % ---------------------------------------------------------------------------------------------------
 \subsection{Route-and-Speed Search}\label{sec:search}
 
 The planner prices \emph{stretches}, the portion $[x_0,x_1]$ of a segment that the car drives, because a trip may start and end part-way along a segment.
 The candidate speeds $\mathcal V_e$ are every integer speed in km/h up to the limit $\bar v_e$, together with the limit itself.
-A stretch of length $D$ meters driven at $v$ km/h takes $3.6D/v$ seconds.
+A stretch of length $D=x_1-x_0\le L_e$ meters driven at $v$ km/h takes $3.6D/v$ seconds, where the factor $3.6$ converts km/h to meters per second.
 Without traffic, the weight of a stretch is therefore its cost at the cheapest speed:
 \begin{equation}
   c_e(\lambda) = \min_{v \in \mathcal{V}_e} \frac{3.6D}{v}\Big(1 + \lambda \rho_e(v)\Big).
   \label{eq:edge-cost}
 \end{equation}
 In the planner as run, the time $T_e(v)$ also includes slowing for bends, being held behind traffic, and waiting at traffic lights.
-The risk $R_e(v)$ accrues over driving time only, so traffic and lights add time but no risk (Appendix~\ref{app:planner}).
+The risk $R_e(v)$ accrues over driving time only, so traffic and lights add time but no risk (Section~\ref{app:planner}).
 The weight of a stretch is then $c_e=\min_{v\in\mathcal V_e}\big(T_e(v)+\lambda R_e(v)\big)$.
 
 \paragraph{Exactness.}
 A plan's objective is $J_\lambda(\pi)=\sum_i\big(T_{e_i}(v_i)+\lambda R_{e_i}(v_i)\big)$ over the stretches of its route, which is Equation~\ref{eq:objective} with this pricing.
+The search minimizes this $J_\lambda$, while the planned time reported with a plan also includes the launch and stop times.
 We assume: 
 
 \medskip\noindent\textbf{Assumption 1. (A1).} The time and risk of a stretch depend only on the stretch and its own speed. 
@@ -291,7 +326,7 @@ A larger $\lambda$ thus never raises the predicted risk or lowers the search tim
 
 \paragraph{Algorithm and cost.}
 Algorithm~\ref{alg:planner} gives the planner as it runs.
-The naive driver is the case $\lambda=0$, and the always-cautious driver re-prices the naive route at $\min(20~\text{km/h},\bar v_e)$.
+The naive driver is the case $\lambda=0$. The planner also has an always-cautious mode, which keeps the naive route and re-prices it at $\min(20~\text{km/h},\bar v_e)$; Round~1 did not drive this mode (Section~\ref{sec:setup}).
 A query prices every stretch at every candidate speed and then runs Dijkstra's algorithm with a binary heap.
 Without the bend model, this takes $O\big(|E||\mathcal V|+(N+M)\log N\big)$ time on $N=2|E|+2$ nodes and $M$ edges.
 The median planning time on the study trips is $33$ to $138$ milliseconds in Python on an Apple M4.
@@ -310,7 +345,7 @@ The median planning time on the study trips is $33$ to $138$ milliseconds in Pyt
     \State edges $\mathit{start}\to\mathit{out}_{e_o}$ priced on $[x_o,L_{e_o}]$ and $\mathit{in}_{e_d}\to\mathit{end}$ priced on $[0,x_d]$
     \State if $e_o=e_d$ and $x_d\ge x_o$, edge $\mathit{start}\to\mathit{end}$ priced on $[x_o,x_d]$
     \State $P\gets$ \Call{Dijkstra}{$H,\mathit{start},\mathit{end}$}
-    \State if mode is cautious, re-price each stretch of $P$ at $\min(20,\bar v_e)$ km/h
+    \State if mode is always-cautious, re-price each stretch of $P$ at $\min(20,\bar v_e)$ km/h
     \State add the launch time to the first stretch and the stop time to the last
     \State \Return the stretches of $P$ with their target speeds
   \end{algorithmic}
@@ -319,18 +354,16 @@ The median planning time on the study trips is $33$ to $138$ milliseconds in Pyt
 % ---------------------------------------------------------------------------------------------------
 \subsection{Planner Parameters}\label{sec:parameters}
 
-Table~\ref{tab:parameters} in the appendix lists every planner parameter and how it was chosen.
+Table~\ref{tab:parameters} lists every planner parameter and how it was chosen.
 An offline tuning sweep over $100$ Town10 trips in $12$ weather variants selected $\lambda=2$ with condition weights of $1$ (Section~\ref{sec:integration}).
 The event weights were then fixed by a scan of $120$ settings on the study code.
-The scan showed that routes depend on the event weights only through the products $\kappa_k=\lambda w_k$, since equal products gave identical routes in all $56$ groups tested.
+A plan depends on $\lambda$ and the event weights only through the products $\kappa_k=\lambda w_k$, because they enter the objective only as $\lambda s_e$, which Equation~\ref{eq:score} makes linear in $\lambda w_k$; the scan agreed, since equal products gave identical routes in all $56$ groups tested.
+The sweep ran before the event weights were set, so its choice of $\lambda=2$ does not carry over: $\lambda$ is only a fixed factor of $\kappa_k$, and the admission check set the effective parameter.
 All $13$ scenarios produce their intended outcome (Section~\ref{sec:planner-setup}) only for $\kappa_{\mathrm{ped}}$ between $95.5$ and $108$, and the study uses $100$.
 The runner weight $w_{\mathrm{rlr}}=1000$ lies on a plateau, since every value from $70$ to $5000$ gives the same routes.
 These values are design choices, not estimates, because the scan checks route choice only and no drives were run at other settings.
 
 
-% ===================================================================================================
-% APPENDIX BLOCK. GOES IN: \section{Supplementary Material}, replacing its \guide placeholder.
-% ===================================================================================================
 \subsection{Planner Time Model and Parameters}\label{app:planner}
 
 A stretch is divided into parts $i$ of length $m_i$. One part represents each bend of the segment's centerline that it overlaps, and the other the remaining straight length. A bend of radius $r_i$ is driven at $u_i=\min\big(\frac{v}{3.6},\sqrt{a_{\mathrm{lat}} r_i}\big)$ meters per second, and the straight part at $\frac{v}{3.6}$ meters per second.
@@ -346,6 +379,7 @@ Here $t^0$ is the free-flow time, and $\Delta_e$ is the time lost to slowing for
 The term $h_e$ is the additional time when the car is held to the traffic speed $v^{\mathrm{traf}}_e$, and $\varphi_e=1-e^{-k_e/k_{\mathrm{ref}}}$ is the probability of being held on a road with $k_e$ cars per km.
 The delay $\delta_e$ is the expected wait at the light at the segment's entry plus $5$ seconds for each car expected to be queued ahead.
 With $\Delta_e=\varphi_e=\delta_e=0$, Equation~\ref{eq:traffic} reduces to the cost in Equation~\ref{eq:edge-cost}.
+Because $h_e(v)$ multiplies the bend time and $\Delta_e$, which do not shrink as $v$ rises, $T_e(v)$ can increase with $v$ above $v^{\mathrm{traf}}_e$ on a segment with both a bend and traffic, so the naive plan ($\lambda=0$) can set a speed below the limit there, as in three stored naive routes that end at $45$, $45$, and $42$ km/h.
 
 \begin{table}[h]
   \centering
@@ -356,17 +390,17 @@ With $\Delta_e=\varphi_e=\delta_e=0$, Equation~\ref{eq:traffic} reduces to the c
     \toprule
     Parameter & Value & How chosen \\
     \midrule
-    Risk scale $\lambda$ & $2$ & Selected in an offline tuning sweep; values of $5$ and $10$ were used for a time and withdrawn \\
+    Risk scale $\lambda$ & $2$ & Kept from an offline tuning sweep that ran before the event weights were set; only the products $\kappa_k=\lambda w_k$ affect the plan (Section~\ref{sec:parameters}) \\
     Pedestrian weight $w_{\mathrm{ped}}$ & $50$ & All $13$ intended outcomes hold only for $\kappa_{\mathrm{ped}}=\lambda w_{\mathrm{ped}}\in[95.5,108]$ \\
     Runner weight $w_{\mathrm{rlr}}$ & $1000$ & A judgment of severity, not measured; any value from $70$ to $5000$ yields the same routes \\
     Condition weights $w_c$, $w_{\mathrm{vis}}$ & $1$ & Default; the sweep tested $0.5$, $1$, and $2$ \\
     Exposure length $\ell$ & $30$ m & Close to the median Town10 junction lane length ($33$ m) \\
-    Ahead factor $\eta$ & $1$ & Not documented; with $\eta=0$, three scenarios lose their intended outcome \\
-    Baseline $b$ & $0.25$ & A design choice, not tuned \\
-    Reference speed $v_{\mathrm{ref}}$ & $30$ km/h & The Town10 limit before the change to $50$ km/h; retained without a documented reason \\
-    Speed set $\mathcal V_e$ & $1$ to $100$ km/h, up to the limit & Integer grid; step size not documented \\
+    Ahead factor $\eta$ & $1$ & A default that was not varied in drives; with $\eta=0$, three scenarios lose their intended outcome \\
+    Baseline $b$ & $0.25$ & Puts the lowest penalty per meter at $v_{\mathrm{ref}}\sqrt b=15$ km/h, so no plan approaches a standstill (Section~\ref{sec:scoring}); the value was not varied \\
+    Reference speed $v_{\mathrm{ref}}$ & $30$ km/h & The Town10 limit before the change to $50$ km/h; a default that was not varied after the change, which lowers the slowing threshold from $1.33$ to $0.396$ (Section~\ref{sec:assumptions}) \\
+    Speed set $\mathcal V_e$ & $1$ to $100$ km/h, up to the limit & Every whole speed in km/h; the $1$ km/h step is a default that was not varied \\
     Speed limit $\bar v_e$ & $50$ km/h & A typical urban speed limit \\
-    Cautious cap & $20$ km/h & Default, not tuned \\
+    Cautious cap & $20$ km/h & Unchanged since the offline prototype: two-thirds of the $30$ km/h limit of the supporting study and $40\%$ of the $50$ km/h limit, for which it was not retuned; the mode was not driven in Round~1 \\
     Acceleration, deceleration & $1.5$, $1.8$ m/s$^2$ & Mean of two empty-road drives; the driver's planned braking rate \\
     Lateral acceleration $a_{\mathrm{lat}}$ & $3.0$ m/s$^2$ & Upper end of a comfortable low-speed urban turn \\
     $k_{\mathrm{ref}}$; light delay, unknown cycle; queue delay & $10.5$ cars/km; $9.1$ s; $5.0$ s per car & Fitted to $22$ Town10 drives at a $30$ km/h limit; not refitted at $50$ km/h \\
@@ -376,6 +410,18 @@ With $\Delta_e=\varphi_e=\delta_e=0$, Equation~\ref{eq:traffic} reduces to the c
   \end{tabularx}
 \end{table}
 
+\subsection{Novelty}\label{sec:novelty}
+
+Among the prior work of Section~\ref{sec:background}, none combines probabilistic hazard forecasts with a joint choice of route and segment speed. The project reuses the following methods and tools: CARLA~0.9.16 as the simulator, with its maps and vehicle physics; CARLA's Traffic Manager, which drives the traffic vehicles; Dijkstra's algorithm \cite{dijkstra1959note} for the search; the weighted sum of two criteria as the form of the objective; and Signal Temporal Logic with its robustness semantics (Section~\ref{sec:requirements}). The team built the following.
+\begin{itemize}
+  \item \textbf{Hazard model and forecast.} Events with a probability per second on each segment, conditions for the whole world, and traffic density, all stored on the road graph (Equation~\ref{eq:forecast}).
+  \item \textbf{Scoring rule.} The hazard score and risk rate of Equations~\ref{eq:score} and~\ref{eq:rate}, in which conditions multiply events and probabilities are counted per exposure length.
+  \item \textbf{Joint search.} The reduction of route and per-segment speed choice to one shortest-path search (Proposition~1), with the time model for bends, traffic, and traffic lights (Equation~\ref{eq:traffic}).
+  \item \textbf{Seeded roll.} The draw of one run's hazards from a forecast and a seed, with a separate random stream for each condition, segment-event pair, and traffic vehicle, so that both drivers of a pair meet the same spawns.
+  \item \textbf{Driver.} Scripted pedestrians and red-light runners, detection limited by visibility and line of sight, and the controller that every driver shares. Its steering rule is pure pursuit, a standard method.
+  \item \textbf{Evaluation.} A monitor for Signal Temporal Logic with robustness, written for the project without an external library, the seven requirements of Table~\ref{tab:requirements}, and the close-call metric (Section~\ref{sec:setup}).
+\end{itemize}
+
 
 % -----------------------------------------------------------------------------
 \section{Implementation}
@@ -384,36 +430,38 @@ With $\Delta_e=\varphi_e=\delta_e=0$, Equation~\ref{eq:traffic} reduces to the c
 \subsection{Software Framework}
 % \guide{The software stack, with versions: CARLA 0.9.16 on Town10; the \texttt{pyotter} library (Python 3.10) with its world, planner, driver and visualize modules; the \texttt{use-pyotter} launchers; the offline test suite. Hardware: headless CARLA on Apple Silicon Macs, and USC CARC Discovery. Give the repository link and the commit the results come from.}
 
+OTTER runs on CARLA~0.9.16 with the maps \texttt{Town01\_Opt}, \texttt{Town03\_Opt}, \texttt{Town05\_Opt}, and \texttt{Town10HD\_Opt}. The library \texttt{pyotter} (Python 3.10) holds the world, planner, and driver modules of Figure~\ref{fig:architecture} and a module that draws the figures; the evaluation is part of the driver module. Only the driver's CARLA runner imports the simulator client, so the rest of the library runs and is tested offline. A second package, \texttt{otterlab}, holds the launchers. It makes the forecasts, routes, spawns, and scenarios, stores each file under the first $12$ characters of its SHA-$256$ hash in a shared dataset on Hugging Face, and drives the scenarios on the USC CARC Discovery cluster. On the cluster, each Slurm job starts one CARLA server without rendering on one GPU, inside an Apptainer container built from the \texttt{carlasim/carla:0.9.16} image with the Python 3.10 CARLA client added, and drives $20$ scenarios. Up to $10$ such jobs run at once. The command \texttt{uv run otter-drive -{}-study -{}-new -{}-shards}, run from \texttt{use-pyotter/}, drives every scenario listed in \texttt{study.lock} that has no run yet.
+
 \subsubsection{Planner module}
-The planner is implemented in Python 3.10 as the package \texttt{pyotter.modules.planner}. It comprises 674 lines of source code and 370 lines of tests, and its only external dependency is PyYAML. The search uses Dijkstra's algorithm with a binary-heap priority queue implemented with Python's \texttt{heapq} module. The offline prototype used the NetworkX implementation. The file \texttt{planner.py} computes the hazard scores of Equation~\ref{eq:score} and the route. The file \texttt{utilities.py} contains input validation, the travel-time model, the cost of a stretch, and the search. The \texttt{models/} directory defines the configuration, the route format, and the three planning modes (risk-aware, naive, and cautious). The module was then ported into pyotter from the Planner team's design. The module's travel-time model was writen for bends, traffic, and traffic lights.
+The planner is implemented in Python 3.10 as the package \texttt{pyotter.modules.planner}. Its only external dependency is PyYAML. The search uses Dijkstra's algorithm with a binary-heap priority queue implemented with Python's \texttt{heapq} module. The offline prototype used the NetworkX implementation. The module was ported into pyotter from an offline prototype (Section~\ref{sec:integration}), and its travel-time model for bends, traffic, and traffic lights was written after the port.
 
 \subsubsection{Planner tests}
 The offline test suite contains $337$ tests, of which $2$ are skipped, and runs in 18 seconds without CARLA. Thirty of these tests cover the planner. Nineteen of them verify the search and the hazard score. These tests check the search against a hand-computed shortcut and detour, and confirm that a $120$-meter section of road receives the same score whether it is divided into $1$, $2$, or $4$ segments. They also cover the handling of origin and destination points and the rejection of invalid inputs.
-On the Town10 map, they confirm that the conditions multiplicate the event terms.
+On the Town10 map, they confirm that the conditions multiply the event terms.
 The remaining $11$ verify the travel-time model for traffic, traffic lights, and bends.
 
 \subsubsection{Planner configuration}
-The planner's parameters are set in the \texttt{planner} block of \texttt{pyotter/config.yaml}. This block defines the speed grid ($1$ to $100$ km/h), the reference speed $v_{\mathrm{ref}}=30$ km/h, the cautious speed of $20$ km/h, the exposure baseline $b=0.25$, the exposure length $\ell=30$ meters, the ahead factor $\eta=1$, the start and stop rates, and the traffic constants. The speed limit of $50$ km/h is defined separately in \texttt{driver.map\_export.speed\_limit\_kmh}.
+The planner's parameters are set in the \texttt{planner} block of \texttt{pyotter/config.yaml}. This block defines the speed grid ($1$ to $100$ km/h), the reference speed $v_{\mathrm{ref}}=30$ km/h, the cautious speed of $20$ km/h, the exposure baseline $b=0.25$, the exposure length $\ell=30$ meters, the ahead factor $\eta=1$, the start and stop rates, and the traffic constants. The speed limit of $50$ km/h is defined separately in the same file, under the key \texttt{driver.map\_export.speed\_limit\_kmh}.
 The study file \texttt{use-pyotter/study.yaml} sets $\lambda=2$, $w_{\mathrm{ped}}=50$, and $w_{\mathrm{rlr}}=1000$, which gives $\kappa_{\mathrm{ped}}=100$.
 
 \subsubsection{Planner reproducibility}
-Each run's telemetry records the SHA-$256$ fingerprints of the scenario's forecast, its sampled hazards, and the route. Each route file stores $\lambda$, the weights, $v_{\mathrm{ref}}$, $b$, and the speed grid. The remaining parameters ($\ell$, $\eta$, and the traffic constants) are read from \texttt{config.yaml} at the ultimate commit, frozen on December $8$, $2026$. The planner currently reproduces all 26 stored Round~$1$ routes with identical segments and speeds, and with planned times that agree to within $3\times10^{-14}$ seconds.
+Each run's telemetry records the SHA-$256$ fingerprints of the scenario's forecast, its sampled hazards, and the route. Each route file stores $\lambda$, the weights, $v_{\mathrm{ref}}$, $b$, and the speed grid. The remaining parameters ($\ell$, $\eta$, and the traffic constants) are read from \texttt{config.yaml} at commit \texttt{7741b83} of the repository (\url{https://github.com/nathanaday/otter-code}), the commit at which the Round~$1$ drives ran; the library is unchanged from that commit to the head of the main branch on December $8$, $2026$. The scenario files, the telemetry, and the evaluations are stored in the Hugging Face dataset \texttt{otter-usc/otter-library} (\url{https://huggingface.co/datasets/otter-usc/otter-library}). The planner currently reproduces all 26 stored Round~$1$ routes with identical segments and speeds, and with planned times that agree to within $3\times10^{-14}$ seconds.
 
 \subsection{Integration Details}\label{sec:integration}
 % \guide{What the team implemented, what it integrated, and the non-trivial challenges, each with how it was solved. Candidates from the project docs: CARLA's own pedestrians almost never step onto driving lanes, so crossings are scripted; CARLA weather has no effect on a driver that reads true positions, which is why visibility is modelled; CARLA's basic agent does not brake for pedestrians; CARLA is not deterministic for the same seed; running CARLA headless on Apple Silicon and on the cluster; each run records the SHA-256 fingerprint of the scenario it drove, so a result names its exact inputs.}
 \subsubsection{Planner history}
-The planner began as an offline prototype in the \texttt{carla-work} directory, consisting of a penalty model and a route-and-speed search over the road graph. The prototype was then extended with the $1$ to $100$~km/h speed grid and the exposure baseline $b$. Plans from the prototype were driven in headless CARLA 0.9.16 on an Apple M4. All five drives arrived without a collision. The planner was then ported into pyotter. Given the same segment scores, the ported search returned the same plans as the prototype on $5{,}040$ random queries. After porting, the scoring rule was changed so that condition terms multiply event terms instead of adding to them, and exposure length $\ell$ was introduced. The ahead factor, the traffic and traffic-light model, and the bend model were added last, and the speed limit was raised to $50$ km/h.
+The planner began as an offline prototype, consisting of a penalty model and a route-and-speed search over the road graph. The prototype was then extended with the $1$ to $100$~km/h speed grid and the exposure baseline $b$. Plans from the prototype were driven in headless CARLA 0.9.16 on an Apple M4. All five drives arrived without a collision. The planner was then ported into pyotter. Given the same segment scores, the ported search returned the same plans as the prototype on $5{,}040$ random queries. After porting, the scoring rule was changed so that condition terms multiply event terms instead of adding to them, and exposure length $\ell$ was introduced. The ahead factor, the traffic and traffic-light model, and the bend model were added last, and the speed limit was raised to $50$ km/h.
 
 \subsubsection{Planner integration challenges}
 \begin{description}
-  \item[Speed limit.] The prototype's road graph declared limits of $64.4$ and $80.5$ km/h on $86$ roads, but its driver capped the target speed it sent to the vehicle controller at the limit that CARLA enforces during the drive. To determine this limit, a probe vehicle drove all $168$ Town10 segments. Since the map contains no speed-limit signs, the vehicle read a limit of $30$~km/h on every segment. The graph was re-exported with this verified limit of $30$~km/h, after which the commanded speed equaled the planned speed on every segment. For Round $1$, a uniform limit of $50$ km/h was set on all four maps. The Mac comparison retains the $30$ km/h limit.
+  \item[Speed limit.] The prototype's road graph declared limits of $64.4$ and $80.5$ km/h on $86$ roads, but its driver capped the target speed it sent to the vehicle controller at the limit that CARLA enforces during the drive. To determine this limit, a probe vehicle drove all $168$ Town10 segments. Since the map contains no speed-limit signs, the vehicle read a limit of $30$~km/h on every segment. The graph was re-exported with this verified limit of $30$~km/h, after which the commanded speed equaled the planned speed on every segment. For Round $1$, a uniform limit of $50$ km/h was set on all four maps. The supporting study of Section~\ref{sec:setup} retains the $30$ km/h limit.
 
-  \item[Segment length.] The penalty of a road should not depend on how the map divides it into segments. Before the change, a $120$-m road at rush-hour pedestrian density had penalties of $6.422$, $3.225$, and $1.616$ when divided into $1$, $2$, and $4$ segments. Each event probability was then scaled by $\ell/L_e$, after which the same road scores $1.606$, $1.613$, and $1.616$. A unit test enforces this. The exposure length $\ell=30$-m is close to the median length of the pedestrian crossing on Town10 ($33$~m).
+  \item[Segment length.] The penalty of a road should not depend on how the map divides it into segments. Before the change, a $120$-m road at rush-hour pedestrian density had penalties of $6.422$, $3.225$, and $1.616$ when divided into $1$, $2$, and $4$ segments. Each event probability was then scaled by $\ell/L_e$, after which the same road scores $1.606$, $1.613$, and $1.616$. A unit test enforces this. The exposure length $\ell=30$~m is close to the median length of a Town10 junction lane ($33$~m).
 
-  \item[Conditions against events.] The first scoring rule added condition terms to event terms. With equal weights, the smallest condition term exceeded the largest pedestrian term by a factor of $33$. As a result, the plan for seed $1227$ spent $12$ seconds slowing for wet road and glare on a route with no pedestrian probability. The rule was changed so that conditions are multiplies with events, and a segment with no event scores $0$. In the tuning sweep, on trips where pedestrians can be avoided, the risk measure fell by $50\%$ for $4.5\%$ more travel time, compared with $33\%$ for $12.5\%$ under the additive rule.
+  \item[Conditions against events.] The first scoring rule added condition terms to event terms. With equal weights, the smallest condition term exceeded the largest pedestrian term by a factor of $33$. As a result, the plan for one seed spent $12$ seconds slowing for wet road and glare on a route with no pedestrian probability. The rule was changed so that conditions multiply events, and a segment with no event scores $0$. In the tuning sweep, on trips where pedestrians can be avoided, the predicted penalty fell by $50\%$ for $4.5\%$ more travel time, compared with $33\%$ for $12.5\%$ under the additive rule.
 
-  \item[Forecast format.] The World team's first Risk API was a CSV file of per-second odds for $16$ hazards across six penalty modes. A converter translated it into the planner's input. The converter rejects unknown segment identifiers and leaves three of the six modes unpriced, which account for $29\%$ of the odds.
-  Its $504$ converted values matched those of the World team's loader. At the World team's odds of $0.001$ to $0.05$ per second, $\lambda=2$ returned the naive plan.
+  \item[Forecast format.] The first forecast format was a CSV file of per-second odds for $16$ hazards across six penalty modes. A converter translated it into the planner's input. The converter rejects unknown segment identifiers and leaves three of the six modes unpriced, which account for $29\%$ of the odds.
+  Its $504$ converted values matched those of that format's own loader. At that file's odds of $0.001$ to $0.05$ per second, $\lambda=2$ returned the naive plan.
   pyotter later stored the forecast directly on the road graph, from which the planner reads it.
 
   \item[Weather and visibility.] CARLA weather has no effect on a driver that reads true actor positions. A heavy-rain run and a clear run struck the same bus at $26.5$ seconds. Visibility is therefore modeled explicitly, as the planner's per-lane visibility loss $\bar\beta_e$ and as the driver's visibility filter.
@@ -427,7 +475,39 @@ The planner began as an offline prototype in the \texttt{carla-work} directory, 
 \subsection{Experimental Setup}
 \label{sec:setup}
 %\guide{The scenarios (forecasts, trips, seeds), the drivers (Table~\ref{tab:drivers}), the metrics (arrival, travel time, the robustness of each requirement in Table~\ref{tab:requirements}, contacts split by whether the car was moving), the parameters ($\lambda$ or risk scale, weights, exposure length), the number of drives and where they ran. State that the evaluation never uses the penalty model, and why: the risk-aware driver minimizes that score, so it would win by definition.}
-We evaluate OTTER across $13$ scenarios spanning four CARLA~$0.9.16$ maps (\texttt{Town01\_Opt}, \texttt{Town03\_Opt}, \texttt{Town05\_Opt}, and \texttt{Town10HD\_Opt}). Each map defines one origin--destination trip with a primary ``quick'' corridor and an alternative ``detour'' corridor (`use-pyotter/study.yaml`). Forecasts cover seven regimes: an easy control (\texttt{quiet-noon}), high traffic (\texttt{jam-or-crowd}), night dangerous junctions with red-light runners and/or jaywalkers (\texttt{night-runners}, \texttt{night-jaywalkers}, \texttt{bad-junctions}) plus low-visibility wet variants (\texttt{-low-vis}), mid-block jaywalking (\texttt{jaywalk-street}), daytime crowds (\texttt{event-crowd}, \texttt{market-crowd}), rain tipping the route choice (\texttt{rain-tips}), and directional low sun (\texttt{morning-sun}, \texttt{evening-sun}). Each scenario is rolled with $12$ random seeds ($\omega \in \{1,\dots,12\}$) over a $480\,\mathrm{s}$ hazard horizon with randomized per-junction traffic-light phase leads drawn uniformly from $[0, 181.2]\,\mathrm{s}$. Because both drivers share the exact forecast and rolled \texttt{spawns} file for each $(\text{scenario}, \omega)$ pair, each pair shared the same forecast, seed, and sampled scenario inputs. The drivers could encounter different hazards because they took different routes or arrived at different times.
+We evaluate OTTER in one study, Round~1, across $13$ scenarios spanning four CARLA~$0.9.16$ maps (\texttt{Town01\_Opt}, \texttt{Town03\_Opt}, \texttt{Town05\_Opt}, and \texttt{Town10HD\_Opt}). Each map defines one origin--destination trip with a primary ``quick'' corridor and an alternative ``detour'' corridor (\texttt{use-pyotter/study.yaml}), so the study has four trips. Forecasts cover seven regimes: an easy control (\texttt{quiet-noon}), high traffic (\texttt{jam-or-crowd}), night dangerous junctions with red-light runners and/or jaywalkers (\texttt{night-runners}, \texttt{night-jaywalkers}, \texttt{bad-junctions}) plus low-visibility wet variants (\texttt{-low-vis}), mid-block jaywalking (\texttt{jaywalk-street}), daytime crowds (\texttt{event-crowd}, \texttt{market-crowd}), rain tipping the route choice (\texttt{rain-tips}), and directional low sun (\texttt{morning-sun}, \texttt{evening-sun}). Table~\ref{tab:scenarios} gives the forecast of each scenario. Each scenario is rolled with $12$ random seeds ($\omega \in \{1,\dots,12\}$) over a $480\,\mathrm{s}$ hazard horizon with randomized per-junction traffic-light phase leads drawn uniformly from $[0, 181.2]\,\mathrm{s}$. Both drivers of a $(\text{scenario}, \omega)$ pair read the same forecast and the same rolled \texttt{spawns} file, so the two runs of a pair share their forecast, seed, and sampled scenario inputs. The drivers could encounter different hazards because they took different routes or arrived at different times. The scenarios are not independent of each other: three groups have the same pedestrian and red-light-runner forecast, so a seed rolls the same events in every scenario of a group. The groups are \texttt{market-crowd}, \texttt{rain-tips}, and \texttt{evening-sun}; \texttt{night-runners} and its low-visibility variant; and \texttt{night-jaywalkers} and its low-visibility variant.
+
+\begin{table}[h]
+  \centering
+  \caption{Forecast of each scenario, from the study file. $q_{\mathrm{ped}}$ is the pedestrian rate per second per km of lane (Equation~\ref{eq:forecast}), and traffic is in cars per km of lane. A hotspot entry gives its factor and, in parentheses, the number of junctions that carry it and their road (Q quick, D detour). A pedestrian hotspot multiplies the junction factor, which is $3$ in every scenario, except in \texttt{jaywalk-street}, where it is the mid-block factor of one road. Wait is the probability that a pedestrian waits for the car, where a scenario raises it from $0.1$ in junctions (J) or $0.3$ on roads (R). Where runners are forecast, their rate is $0.001$ per second per junction before the hotspot factor, and half of them wait for the car. The two \texttt{-low-vis} scenarios add a wet road of severity mid and low visibility of severity $0.65$, both certain. \texttt{rain-tips} adds a wet road of severity high (certain) and low visibility of severity mid (probability $0.9$). Traffic lights are in force in every scenario, and the study file holds the remaining settings (the variability of traffic and of each condition).}
+  \label{tab:scenarios}
+  \scriptsize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    Scenario & Hour & $q_{\mathrm{ped}}$ &
+    \begin{tabular}{@{}c@{}}Pedestrian\\hotspots\end{tabular} &
+    Wait &
+    \begin{tabular}{@{}c@{}}Traffic;\\hotspots\end{tabular} &
+    \begin{tabular}{@{}c@{}}Runner\\hotspots\end{tabular} \\
+    \midrule
+    \texttt{town05-quiet-noon}               & $12.0$ & $0.01$  & --                & --        & $2$                 & -- \\
+    \texttt{town03-market-crowd}             & $13.0$ & $0.06$  & $8$ ($4$ Q)       & --        & $4$                 & -- \\
+    \midrule
+    \texttt{town01-jaywalk-street}           & $15.0$ & $0.04$  & $12$ ($1$ road, Q) & $0.6$ (R) & $4$                & -- \\
+    \texttt{town01-night-runners}            & $1.0$  & $0.005$ & --                & --        & $0$                 & $300$ ($1$ Q) \\
+    \texttt{town01-night-runners-low-vis}    & $1.0$  & $0.005$ & --                & --        & $0$                 & $300$ ($1$ Q) \\
+    \texttt{town03-bad-junctions}            & $1.0$  & $0.01$  & $100$ ($2$ Q)     & $0.8$ (J) & $0$                 & $200$ ($2$ Q) \\
+    \texttt{town03-evening-sun}              & $17.5$ & $0.06$  & $8$ ($4$ Q)       & --        & $4$                 & -- \\
+    \texttt{town03-rain-tips}                & $13.0$ & $0.06$  & $8$ ($4$ Q)       & --        & $4$                 & -- \\
+    \texttt{town10-event-crowd}              & $13.0$ & $0.06$  & $8$ ($2$ Q)       & --        & $2$                 & -- \\
+    \texttt{town10-jam-or-crowd}             & $8.0$  & $0.04$  & $4$ ($3$ D)       & --        & $8$; $6$ ($2$ Q)    & -- \\
+    \texttt{town10-morning-sun}              & $6.5$  & $0.06$  & $5$ ($2$ Q)       & --        & $2$                 & -- \\
+    \texttt{town10-night-jaywalkers}         & $1.0$  & $0.01$  & $30$ ($2$ Q)      & $0.8$ (J) & $0$                 & -- \\
+    \texttt{town10-night-jaywalkers-low-vis} & $1.0$  & $0.01$  & $30$ ($2$ Q)      & $0.8$ (J) & $0$                 & -- \\
+    \bottomrule
+  \end{tabular}
+\end{table}
 
 \paragraph{Scenario design.}\label{sec:planner-setup}
 Each scenario is designed with an intended outcome, such as the naive driver taking the quick road and the risk-aware driver taking the detour.
@@ -435,33 +515,42 @@ An admission check rejects any scenario whose planned routes do not produce its 
 The number of scenarios with different roads is therefore a consequence of the design, not a result.
 
 \paragraph{Drivers and parameters.}
-Although \texttt{pyotter} implements three planner modes (Table~\ref{tab:drivers}), the Round~1 closed-loop CARLA study compares two modes (\texttt{naive} ($\lambda = 0$) and \texttt{risk-aware} ($\lambda = 2.0$)) yielding $13 \times 12 \times 2 = 312$ cluster runs ($156$ paired trials), all executed on USC CARC Discovery at a $20\,\mathrm{Hz}$ simulation step ($\Delta t = 0.05\,\mathrm{s}$). Closed-loop CARLA evaluation of \texttt{always-cautious} ($20\,\mathrm{km/h}$ cap) and multi-$\lambda$ sweeps was omitted from Round~1 due to cluster compute budget; instead, we include both as \emph{offline planner baselines} computed directly from~\eqref{eq:time-risk}--\eqref{eq:edge-cost} to illustrate the model's trade-off geometry. All segments have a $50\,\mathrm{km/h}$ speed limit (\texttt{driver.map\_export.speed\_limit\_kmh}). The planner uses $v_{\mathrm{ref}} = 30\,\mathrm{km/h}$, $b = 0.25$, $\ell = 30\,\mathrm{m}$, $w_{\text{pedestrian}} = 50.0$, and $w_{\text{red\_light\_runner}} = 1000.0$. Both drivers share the identical low-level controller ($60\,\mathrm{m}$ clear-weather detection range, $3.0\,\mathrm{m/s^2}$ comfortable braking, $7.0\,\mathrm{m/s^2}$ dry peak braking, $3.0\,\mathrm{s}$ pedestrian anticipation, and visibility-limited speed control), isolating the effect of the plan.
+Although \texttt{pyotter} implements three planner modes (Table~\ref{tab:drivers}), the Round~1 closed-loop CARLA study compares two modes (\texttt{naive} ($\lambda = 0$) and \texttt{risk-aware} ($\lambda = 2$)) yielding $13 \times 12 \times 2 = 312$ cluster runs ($156$ paired trials), all executed on USC CARC Discovery at a $20\,\mathrm{Hz}$ simulation step ($\Delta t = 0.05\,\mathrm{s}$). Round~1 leaves out \texttt{always-cautious} ($20\,\mathrm{km/h}$ cap) by design: the mode keeps the naive route and only lowers its speed, so it tests neither the choice of route nor the choice of speed, and the supporting study below had already driven it. Multi-$\lambda$ sweeps were omitted from Round~1 due to cluster compute budget. We include both as \emph{offline planner baselines} computed directly from~\eqref{eq:time-risk}--\eqref{eq:edge-cost} to illustrate the model's trade-off geometry. All segments have a $50\,\mathrm{km/h}$ speed limit. The planner uses $v_{\mathrm{ref}} = 30\,\mathrm{km/h}$, $b = 0.25$, $\ell = 30\,\mathrm{m}$, $w_{\mathrm{ped}} = 50$, and $w_{\mathrm{rlr}} = 1000$. Both drivers share the identical low-level controller ($60\,\mathrm{m}$ clear-weather detection range, $3.0\,\mathrm{m/s^2}$ comfortable braking, $7.0\,\mathrm{m/s^2}$ dry peak braking, $3.0\,\mathrm{s}$ pedestrian anticipation, and visibility-limited speed control), isolating the effect of the plan.
 
 \begin{table}[h]
   \centering
-  \caption{Planner modes in \texttt{pyotter}. Round~1 closed-loop CARLA runs evaluate \texttt{Naive} and \texttt{Risk-aware} ($\lambda = 2.0$); \texttt{Always-cautious} is evaluated offline as a planned baseline.}
+  \caption{Planner modes in \texttt{pyotter}. Round~1 closed-loop CARLA runs evaluate \texttt{Naive} and \texttt{Risk-aware} ($\lambda = 2$); \texttt{Always-cautious} is evaluated offline as a planned baseline.}
   \label{tab:drivers}
   \small
   \begin{tabular}{llll}
     \toprule
-    Driver & Route selection & Segment target speed & Round~1 evaluation \\
+    Mode & Route selection & Segment target speed & Round~1 evaluation \\
     \midrule
-    Naive            & Quickest ($\lambda = 0$)   & Road speed limit ($50\,\mathrm{km/h}$) & $156$ CARLA runs \\
-    Risk-aware       & Min $T + \lambda R$ ($\lambda = 2.0$) & Per-segment $v_e^\star \in \{1,\dots,50\}\,\mathrm{km/h}$ & $156$ CARLA runs \\
+    Naive            & Quickest ($\lambda = 0$)   & $50\,\mathrm{km/h}$ limit on all but $3$ steps & $156$ CARLA runs \\
+    Risk-aware       & Min $T + \lambda R$ ($\lambda = 2$) & Per-segment $v_e^\star \in \{1,\dots,50\}\,\mathrm{km/h}$ & $156$ CARLA runs \\
     Always-cautious  & Quickest ($\lambda = 0$)   & Fixed cap ($\min(20\,\mathrm{km/h}, \bar{v}_e)$) & Offline planner only \\
     \bottomrule
   \end{tabular}
 \end{table}
 
 \paragraph{Supporting study.}
-An earlier study, the Mac comparison, drove the always-cautious driver and five values of $\lambda$ in closed loop.
+An earlier study, called the supporting study below, drove the always-cautious driver and five values of $\lambda$ in closed loop.
 It is supporting evidence only and is never pooled with Round~1.
 It comprises $300$ drives per driver on Town10 at $30$ km/h, without traffic and with pedestrians as the only event, using an earlier planner without the ahead factor or the traffic model.
 Its outcome is the number of collision-sensor contacts while moving, and its intervals resample the $50$ (trip, seed) clusters.
+Each cluster holds six drives per driver, but the project's records do not give the trips, the seeds, or what distinguishes the six drives, so this study cannot be reproduced from the report.
 Its settings compare to Round~1 only through $\kappa_{\mathrm{ped}}=20\lambda$, so $\lambda=5$ matches the Round~1 product of $100$.
 
 \paragraph{Evaluation metrics.}
-Evaluation reads only recorded CARLA telemetry and never accesses the planner's penalty $\rho_e$ or $R$. For each run we record: (i) arrival status and measured travel time $T_{\text{meas}}$ ($\mathrm{s}$); (ii) moving collisions (contacts at ego speed $> 0.5\,\mathrm{m/s}$, excluding stationary contacts where a pedestrian walks into a stopped car); (iii) satisfaction and robustness of all seven Signal Temporal Logic (STL) requirements in \texttt{Driver.requirements} (\texttt{no\_collision}, \texttt{min\_gap} $\ge 2.0\,\mathrm{m}$, \texttt{min\_gap\_ahead} $\ge 5.0\,\mathrm{m}$, \texttt{braking\_comfort} $\lozenge_{[0,0.5]}(a \ge -3.4\,\mathrm{m/s^2})$, \texttt{acceleration} $\lozenge_{[0,0.5]}(a \le 3.0\,\mathrm{m/s^2})$, \texttt{speed\_limit}, and \texttt{no\_red\_entry}); and (iv) \emph{real close calls}, defined as stretches ($\ge 0.1\,\mathrm{s}$) where maintaining the $2.0\,\mathrm{m}$ minimum gap to a detected road user requires deceleration above $3.4\,\mathrm{m/s^2}$, graded as \emph{yield}, \emph{hard stop}, or \emph{beyond braking} (exceeding road-grip peak braking), excluding false alarms shorter than $0.5\,\mathrm{s}$ or staying beyond $10\,\mathrm{m}$. All 312 locked scenarios (`study.lock`) and their evaluation files are archived in \texttt{otter-usc/otter-library}.
+Evaluation reads only recorded CARLA telemetry and never accesses the planner's risk rate $\rho_e$ or penalty $R$. For each run we record: (i) arrival status and measured travel time $T_{\text{meas}}$ ($\mathrm{s}$); (ii) collisions (contacts at ego speed $> 0.5\,\mathrm{m/s}$, excluding stationary contacts where a pedestrian walks into a stopped car); (iii) satisfaction and robustness of all seven Signal Temporal Logic (STL) requirements of Table~\ref{tab:requirements} (\texttt{no\_collision}, \texttt{min\_gap} $\ge 2.0\,\mathrm{m}$, \texttt{min\_gap\_ahead} $\ge 5.0\,\mathrm{m}$, \texttt{braking\_comfort} $\lozenge_{[0,0.5]}(a \ge -3.4\,\mathrm{m/s^2})$, \texttt{acceleration} $\lozenge_{[0,0.5]}(a \le 3.0\,\mathrm{m/s^2})$, \texttt{speed\_limit}, and \texttt{no\_red\_entry}); and (iv) \emph{close calls}, stretches where maintaining the $2.0\,\mathrm{m}$ minimum gap to a detected road user requires deceleration above $3.4\,\mathrm{m/s^2}$, graded as \emph{yield}, \emph{hard stop}, or \emph{beyond braking} and defined in the next paragraph. All 312 locked scenarios (\texttt{study.lock}) and their evaluation files are archived in \texttt{otter-usc/otter-library}.
+
+\paragraph{Close calls.}
+At every sample the telemetry records the nearest road user that the driver sees in its path or heading into it, and the room $g_{\mathrm{room}}$ that the car's front can still travel before it touches that road user. For a car at speed $v$ in m/s, the braking needed to stop a clearance $c$ short of the road user is
+\begin{equation}
+  B(c) = \frac{v^2}{2\max\big(g_{\mathrm{room}} - c,\; 0.1\,\mathrm{m}\big)},
+  \label{eq:braking-needed}
+\end{equation}
+and $B(c)=0$ when there is no such road user or $v<0.5\,\mathrm{m/s}$. A close call is a stretch of at least $0.1\,\mathrm{s}$ in which $B(2.0\,\mathrm{m})>3.4\,\mathrm{m/s^2}$: keeping the minimum gap of \texttt{min\_gap} would take more braking than the comfort threshold of \texttt{braking\_comfort}. Stretches for the same kind of road user that are less than $1\,\mathrm{s}$ apart count as one close call. The grade of a close call uses a different quantity, the braking $B(0)$ needed at its first sample to avoid contact. With $B_{\max}$ the car's deceleration at full brake on the run's road ($7.0\,\mathrm{m/s^2}$ when dry, lower when wet), the grade is \emph{yield} if $B(0)\le 3.4\,\mathrm{m/s^2}$, \emph{hard stop} if $3.4\,\mathrm{m/s^2}<B(0)\le B_{\max}$, and \emph{beyond braking} if $B(0)>B_{\max}$. A close call can therefore be a \emph{yield}: comfortable braking avoids contact but does not keep the $2.0\,\mathrm{m}$ gap. A \emph{severe} close call is a \emph{hard stop} or \emph{beyond braking}, and the \emph{demand} of a close call is $B(0)/B_{\max}$, reported up to $2$. A close call is discarded as a false alarm when the driver had that kind of road user to stay clear of for less than $0.5\,\mathrm{s}$, or when no road user of that kind came within $10\,\mathrm{m}$ of the car's center between its start and $3\,\mathrm{s}$ after its end. The $0.1\,\mathrm{s}$ bounds the stretch of high braking need, and the $0.5\,\mathrm{s}$ bounds the longer time for which the driver had the road user to stay clear of. Every count in this section excludes false alarms.
 
 \subsection{Quantitative Results}
 % \guide{The main figure (Figure~\ref{fig:tradeoff}): travel time against measured risk, one point per driver, with the risk-aware driver as a curve over $\lambda$ (\texttt{docs/plan.md}, ``Results''). Report the spread over seeds, not single drives. Label every axis with its unit. Then Table~\ref{tab:results}.}
@@ -498,11 +587,12 @@ Every one of the $312$ runs ($156$ naive, $156$ risk-aware) reached its destinat
   \end{tabular}%
   }
 \end{table}
-Where the routes differed ($132$ pairs), risk-aware planning cut measured close calls by $65.5\%$, from $1.47$ per run ($2.53/\mathrm{km}$; $194$ total: $78$ yield, $31$ hard stop, $85$ beyond braking) to $0.51$ per run ($0.77/\mathrm{km}$; $67$ total: $35$ yield, $10$ hard stop, $22$ beyond braking). Risk-aware had strictly fewer close calls in $75$ of $132$ pairs, equal in $45$, and more in $12$. The share of runs satisfying all seven STL requirements nearly doubled from $34.1\%$ ($45/132$) to $66.7\%$ ($88/132$): in $52$ pairs only the risk-aware driver satisfied all seven, compared to $9$ pairs where only the naive driver did. Satisfaction of \texttt{min\_gap} rose from $82.6\%$ to $94.7\%$, \texttt{min\_gap\_ahead} rose from $86.4\%$ to $95.5\%$, and \texttt{braking\_comfort} rose from $36.4\%$ to $67.4\%$, with risk-aware achieving strictly larger braking robustness in $98$ of $132$ pairs (median $+0.79$ vs.\ $-0.28\,\mathrm{m/s^2}$). Moving collisions fell from $3$ to $1$. In the three red-light-runner scenarios (\texttt{night-runners}, \texttt{night-runners-low-vis}, \texttt{bad-junctions}), crossing-vehicle close calls dropped from $8$ (naive) to $0$ (risk-aware).
-These safety gains came at a modest, statistically indistinguishable time cost: on the $132$ different-road pairs, paired trip-time difference ($T_{\text{risk-aware}} - T_{\text{naive}}$) averaged $+8.36\,\mathrm{s}$ (SD $50.76\,\mathrm{s}$, SE $4.42\,\mathrm{s}$), with a $95\%$ paired bootstrap confidence interval of $[-0.24, +17.03]\,\mathrm{s}$ (and two-stage scenario-cluster bootstrap $95\%$ CI $[-10.24, +25.62]\,\mathrm{s}$), both spanning zero. Across all $156$ pairs, the mean difference was $+7.52\,\mathrm{s}$ (SD $47.26\,\mathrm{s}$).
+Where the routes differed ($132$ pairs), risk-aware planning cut measured close calls by $65.5\%$, from $1.47$ per run ($2.53/\mathrm{km}$; $194$ total: $78$ yield, $31$ hard stop, $85$ beyond braking) to $0.51$ per run ($0.77/\mathrm{km}$; $67$ total: $35$ yield, $10$ hard stop, $22$ beyond braking). Risk-aware had strictly fewer close calls in $75$ of $132$ pairs, equal in $45$, and more in $12$. The share of runs satisfying all seven STL requirements nearly doubled from $34.1\%$ ($45/132$) to $66.7\%$ ($88/132$): in $52$ pairs only the risk-aware driver satisfied all seven, compared to $9$ pairs where only the naive driver did. Satisfaction of \texttt{min\_gap} rose from $82.6\%$ to $94.7\%$, \texttt{min\_gap\_ahead} rose from $86.4\%$ to $95.5\%$, and \texttt{braking\_comfort} rose from $36.4\%$ to $67.4\%$, with risk-aware achieving strictly larger braking robustness in $98$ of $132$ pairs (median $+0.79$ vs.\ $-0.28\,\mathrm{m/s^2}$). The all-seven rate and the close-call count are largely one signal: three of the seven requirements hold in every run, the all-seven rate follows \texttt{braking\_comfort}, and that requirement shares the $3.4\,\mathrm{m/s^2}$ threshold with the close call. Collisions numbered $3$ and $1$, too few to compare the drivers. In the three red-light-runner scenarios (\texttt{night-runners}, \texttt{night-runners-low-vis}, \texttt{bad-junctions}), crossing-vehicle close calls dropped from $8$ (naive) to $0$ (risk-aware).
+These safety gains came at a time cost: on the $132$ different-road pairs, paired trip-time difference ($T_{\text{risk-aware}} - T_{\text{naive}}$) averaged $+8.36\,\mathrm{s}$ (SD $50.76\,\mathrm{s}$, SE $4.42\,\mathrm{s}$), with a $95\%$ paired bootstrap confidence interval of $[-0.24, +17.03]\,\mathrm{s}$ (and two-stage scenario-cluster bootstrap $95\%$ CI $[-10.24, +25.62]\,\mathrm{s}$). Both intervals include zero, but they also reach $17$ and $26\,\mathrm{s}$ on a trip of about $186\,\mathrm{s}$, so the data do not show that the cost is zero. Across all $156$ pairs, the mean difference was $+7.52\,\mathrm{s}$ (SD $47.26\,\mathrm{s}$).
 
 \paragraph{Uncertainty in the close-call difference.}
 On the $132$ different-road pairs, the paired difference is $-0.96$ close calls per run, with a $95\%$ bootstrap interval of $[-1.24,-0.71]$ over pairs and $[-1.31,-0.61]$ over scenarios.
+Both bootstraps treat the scenarios as independent, although these $11$ scenarios use only three trips and several share a pedestrian roll (Section~\ref{sec:setup}), so the intervals of this section understate the uncertainty; for close calls, resampling the $36$ map-and-seed clusters gives $[-1.25,-0.69]$, which still takes the three trips as given.
 Severe close calls fall from $0.88$ to $0.24$ per run, with an interval of $[-0.85,-0.43]$ for the difference.
 Pedestrians account for $165$ of the naive driver's $194$ close calls and $47$ of the risk-aware driver's $67$.
 In \texttt{night-runners-low-vis}, $13$ of the $16$ close calls involve a vehicle ahead, which the penalty does not price.
@@ -510,6 +600,7 @@ The mean time difference also hides its sign, since the risk-aware driver was fa
 
 \begin{figure}[h]
   \centering
+  \resizebox{\linewidth}{!}{%
   \begin{tikzpicture}[font=\footnotesize]
     % --- Panel (a): Offline lambda sweep + Cautious baseline ---
     \begin{scope}[xshift=0cm, yshift=0cm]
@@ -518,7 +609,7 @@ The mean time difference also hides its sign, since the risk-aware driver was fa
       \draw[->] (0.6,0.5) -- (6.1,0.5) node[below, pos=0.5, yshift=-14pt] {Mean planned time $T(\pi)$ (s)};
       \draw[->] (0.6,0.5) -- (0.6,4.0) node[rotate=90, above, pos=0.5, yshift=18pt] {Mean predicted penalty $R(\pi)$};
       % Ticks x: 130, 150, 170, 190 (map t -> 0.6 + (t-120)*0.06)
-      \foreach \t in {130,150,170,190,200} {
+      \foreach \t in {130,150,170,190} {
         \pgfmathsetmacro{\xx}{0.6 + (\t - 120)*0.06}
         \draw (\xx, 0.5) -- (\xx, 0.43) node[below] {\t};
       }
@@ -539,12 +630,12 @@ The mean time difference also hides its sign, since the risk-aware driver was fa
       }
       \fill[blue!75!black] (3.54,0.82) circle (2.6pt);
       \draw[blue!75!black, thick] (3.54,0.82) circle (4.2pt);
-      \node[blue!75!black, above right, xshift=1pt, yshift=2pt] at (3.54,0.82) {Study ($\lambda{=}2$)};
+      \node[blue!75!black, above, yshift=3pt] at (3.54,0.82) {Study ($\lambda{=}2$)};
       \node[gray!80!black, font=\scriptsize] at (2.35,1.48) {$\lambda{=}0.25$};
       \node[gray!80!black, font=\scriptsize] at (5.35,0.95) {$\lambda{=}16$};
       % Cautious planned point: (183.69, 161.51) -> x=4.42, y=3.08
       \fill[teal!80!black] (4.42,3.08) ++(-2.5pt,-2.5pt) rectangle ++(5pt,5pt);
-      \node[teal!80!black, anchor=west, xshift=4pt, align=left] at (4.42,3.08) {Cautious\\(offline, $20\,\mathrm{km/h}$)};
+      \node[teal!80!black, anchor=north, yshift=-4pt, align=center] at (4.42,3.08) {Always-cautious\\(offline, $20\,\mathrm{km/h}$)};
     \end{scope}
     % --- Panel (b): Predicted penalty vs measured close calls (log10 x, linear y) ---
     \begin{scope}[xshift=7.3cm, yshift=0cm]
@@ -563,7 +654,7 @@ The mean time difference also hides its sign, since the risk-aware driver was fa
       \draw[gray!20] (0.6,1.42) -- (5.8,1.42) (0.6,2.34) -- (5.8,2.34) (0.6,3.26) -- (5.8,3.26);
       % Power-law trend cc ~ k * pen^0.25 (k approx 0.37 across positive routes: at pen=10 -> 0.66, pen=100 -> 1.17, pen=1000 -> 2.08)
       \draw[gray!70!black, dashed, thick] (0.79,1.00) -- (1.55,1.11) -- (3.45,1.58) -- (5.35,2.41);
-      \node[gray!70!black, font=\scriptsize, anchor=west] at (3.65, 2.38) {$\propto R^{0.25}$ ($10\times \to 1.78\times$)};
+      \node[gray!70!black, font=\scriptsize, anchor=east, align=right] at (5.85, 2.92) {$\propto R^{0.25}$\\($10\times \to 1.78\times$)};
       % Paired lines (x = 0.6 + (lx-0.5)*1.9, y = 0.5 + cc*0.92)
       \draw[gray!55] (2.22,1.95) -- (1.66,0.80); % jam-or-crowd
       \draw[gray!55] (4.63,0.96) -- (1.72,0.50); % night-runners
@@ -588,30 +679,30 @@ The mean time difference also hides its sign, since the risk-aware driver was fa
       % Quiet noon (same point, gray)
       \fill[gray!80!black] (0.76,1.42) circle (2.2pt);
       % Legend
-      \fill[orange!85!black] (0.9,3.68) circle (2.0pt) node[right, black, xshift=2pt] {Naive};
-      \fill[blue!75!black] (2.05,3.68) circle (2.0pt) node[right, black, xshift=2pt] {Risk-aware};
+      \fill[orange!85!black] (0.9,3.82) circle (2.0pt) node[right, black, xshift=2pt] {Naive};
+      \fill[blue!75!black] (0.9,3.54) circle (2.0pt) node[right, black, xshift=2pt] {Risk-aware};
       \draw[orange!85!black, dashed, rounded corners=3pt] (4.40,0.75) rectangle (5.58,1.92);
-      \node[orange!85!black, font=\scriptsize, anchor=south] at (4.99,1.94) {Runner routes};
     \end{scope}
-  \end{tikzpicture}
-  \caption{(a) Offline planner Pareto sweep over $\lambda \in \{0,\dots,16\}$ vs.\ the \texttt{always-cautious} planned baseline across $13$ scenarios: routing around hotspots cuts predicted penalty far more effectively than uniform slowing. (b) Closed-loop validation of the penalty model across all $26$ planned routes ($12$ seeds per route): segments join paired naive and risk-aware routes of the same scenario. Higher predicted penalty predicts more close calls in $10/12$ scenarios, though the log--log slope ($0.25$) shows that the hand-set runner weight ($1000$) over-prices red-light runners relative to observed close calls.}
+  \end{tikzpicture}%
+  }
+  \caption{(a) Offline planner Pareto sweep over $\lambda \in \{0,\dots,16\}$ vs.\ the \texttt{always-cautious} planned baseline across $13$ scenarios. Both axes are the planner's own predictions, and the always-cautious plan keeps most of the naive plan's penalty because it keeps the naive route. (b) Predicted penalty against measured close calls across all $26$ planned routes ($12$ seeds per route): segments join paired naive and risk-aware routes of the same scenario, the dashed box holds the naive routes of the three red-light-runner scenarios, and the gray point is \texttt{quiet-noon}, where the two plans are the same. The higher-penalty route, which is always the naive one, had more close calls in $10/12$ scenarios, though the log--log slope ($0.25$) shows that the hand-set runner weight ($1000$) over-prices red-light runners relative to observed close calls.}
   \label{fig:tradeoff}
 \end{figure}
 
 \paragraph{Offline $\lambda$-sweep and cautious baseline.}
-Figure~\ref{fig:tradeoff}(a) plots the offline planner's predicted trade-off across $\lambda \in \{0, 0.25, 0.5, 1, 2, 4, 8, 16\}$ alongside the \texttt{always-cautious} planned baseline averaged over all $13$ scenarios. Raising $\lambda$ from $0$ to $2.0$ increases the share of scenarios selecting the detour from $1/13$ to $10/13$ (plus \texttt{jam-or-crowd}, where risk-aware takes the quick road while naive detours) and reduces mean predicted penalty by $90.5\%$ ($207.9 \to 19.8$) for $+37.8\,\mathrm{s}$ of planned time ($131.2 \to 169.1\,\mathrm{s}$). Above $\lambda = 4.0$, routes stabilize ($11/13$ detours) and additional penalty reduction comes mainly from slowing down, yielding diminishing returns ($15.9 \to 13.5$ from $\lambda=4$ to $16$). By contrast, \texttt{always-cautious} ($20\,\mathrm{km/h}$ on the quickest route) incurs $183.7\,\mathrm{s}$ of planned time while retaining a predicted penalty of $161.5$, because slowing down without rerouting increases exposure duration $\Delta t_e = L_e / v_e$ through high-rate junctions where baseline risk $b = 0.25$ still accrues.
+Figure~\ref{fig:tradeoff}(a) plots the offline planner's predicted trade-off across $\lambda \in \{0, 0.25, 0.5, 1, 2, 4, 8, 16\}$ alongside the \texttt{always-cautious} planned baseline averaged over all $13$ scenarios. Raising $\lambda$ from $0$ to $2$ increases the share of scenarios selecting the detour from $1/13$ to $10/13$ (plus \texttt{jam-or-crowd}, where risk-aware takes the quick road while naive detours) and reduces mean predicted penalty by $90.5\%$ ($207.9 \to 19.8$) for $+37.8\,\mathrm{s}$ of planned time ($131.2 \to 169.1\,\mathrm{s}$). Above $\lambda = 4$, routes stabilize ($11/13$ detours) and additional penalty reduction comes mainly from slowing down, yielding diminishing returns ($15.9 \to 13.5$ from $\lambda=4$ to $16$). By contrast, \texttt{always-cautious} ($20\,\mathrm{km/h}$ on the quickest route) incurs $183.7\,\mathrm{s}$ of planned time while retaining a predicted penalty of $161.5$, because it keeps the naive route and so crosses the same hotspot junctions: junction lanes carry $95\%$ of the naive plan's mean penalty. Longer exposure is not the cause, since under Equation~\ref{eq:rate} the penalty per meter falls as the speed falls, down to $15\,\mathrm{km/h}$. The cap lowers the predicted penalty by $30\%$ to $41\%$ in $11$ scenarios and by under $2\%$ in the two \texttt{night-runners} scenarios.
 
-\paragraph{Closed-loop trade-off (Mac comparison).}
+\paragraph{Closed-loop trade-off (supporting study).}
 In the supporting study, increasing $\lambda$ from $2$ to $40$ lowers contacts from $16.0$ to $5.0$ per $100$ drives, against $20.7$ for the naive driver, while travel time rises by up to $36\%$ (Table~\ref{tab:mac}).
 The curve is not monotone, since $\lambda=10$ has no fewer contacts than $\lambda=5$.
 At the Round~1 product ($\lambda=5$), the reduction of $7.7$ contacts per $100$ drives excludes zero over clusters but not when trips and seeds are resampled independently.
 Because $\lambda=5$ was selected on these same drives, this interval is not an independent test.
 The always-cautious driver has $8.3$ contacts for $43.6\%$ more time.
-At $\lambda=40$, the risk-aware driver is $4.1$ seconds faster than the cautious driver, and the data do not distinguish their contact rates.
+At $\lambda=40$, the risk-aware driver is $4.1$ seconds faster than the always-cautious driver, and the data do not distinguish their contact rates.
 
-\begin{table}[t]
+\begin{table}[h]
   \centering
-  \caption{Mac comparison (supporting evidence): Town10 at $30$ km/h without traffic, pedestrian weight $20$, $300$ drives per driver. Contacts are collision-sensor events while moving, per $100$ drives. Differences from the naive driver have $95\%$ intervals over (trip, seed) clusters and over trips and seeds resampled independently.}
+  \caption{Supporting study: Town10 at $30$ km/h without traffic, pedestrian weight $20$, $300$ drives per driver. Contacts are collision-sensor events while moving, per $100$ drives. Differences from the naive driver have $95\%$ intervals over (trip, seed) clusters and over trips and seeds resampled independently.}
   \label{tab:mac}
   \scriptsize
   \setlength{\tabcolsep}{3pt}
@@ -625,24 +716,23 @@ At $\lambda=40$, the risk-aware driver is $4.1$ seconds faster than the cautious
     $\lambda=10$ & 200 & $+10.6$\%   & 13.3 & $-7.3$ [$-13.3$, $-1.3$]   & [$-17.0$, $+1.3$] \\
     $\lambda=20$ & 400 & $+21.2$\%   &  9.7 & $-11.0$ [$-17.0$, $-4.7$]  & [$-21.7$, $-2.3$] \\
     $\lambda=40$ & 800 & $+36.0$\%   &  5.0 & $-15.7$ [$-21.3$, $-10.0$] & [$-23.7$, $-7.3$] \\
-    Cautious     & --  & $+43.6$\%   &  8.3 & $-12.3$ [$-18.7$, $-6.3$]  & [$-21.3$, $-4.3$] \\
+    Always-cautious & --  & $+43.6$\%   &  8.3 & $-12.3$ [$-18.7$, $-6.3$]  & [$-21.3$, $-4.3$] \\
     \bottomrule
   \end{tabular}
 \end{table}
 
 \paragraph{Per-scenario breakdown.}
-Table~\ref{tab:per-scenario} lists planned and measured outcomes for every scenario. Every dangerous-junction, glare, rain, and crowd scenario in which the planner rerouted saw lower close-call counts and higher (or equal) STL pass rates under risk-aware planning—except \texttt{night-runners-low-vis}, where risk-aware had $9$ mild \emph{yield} close calls ($0$ severe) versus $7$ ($2$ severe) for naive. Conversely, in \texttt{town03-market-crowd}, where both drivers shared the quick road and risk-aware only slowed down on $7$ segments ($20$--$49\,\mathrm{km/h}$), close calls increased ($27$ vs.\ $23$ total; $23$ vs.\ $16$ severe).
+Table~\ref{tab:per-scenario} lists planned and measured outcomes for every scenario. Every dangerous-junction, glare, rain, and crowd scenario in which the planner rerouted saw lower close-call counts and higher (or equal) STL pass rates under risk-aware planning, except \texttt{night-runners-low-vis}, where risk-aware had $9$ mild \emph{yield} close calls ($0$ severe) versus $7$ ($2$ severe) for naive. Conversely, in \texttt{town03-market-crowd}, where both drivers shared the quick road and risk-aware only slowed down on $7$ segments ($20$--$49\,\mathrm{km/h}$), close calls increased ($27$ vs.\ $23$ total; $23$ vs.\ $16$ severe). Figure~\ref{fig:per-scenario} plots the close calls and driven times of this table. The risk-aware plans that took a different road slowed by very different amounts: their lowest target speed was the $50\,\mathrm{km/h}$ limit itself in \texttt{jaywalk-street}, \texttt{night-jaywalkers}, and \texttt{night-jaywalkers-low-vis}, $46\,\mathrm{km/h}$ in \texttt{bad-junctions}, $37$ to $42\,\mathrm{km/h}$ in \texttt{event-crowd}, \texttt{jam-or-crowd}, and \texttt{morning-sun}, and $27$ to $32\,\mathrm{km/h}$ in \texttt{night-runners}, \texttt{night-runners-low-vis}, \texttt{evening-sun}, and \texttt{rain-tips}. Every gain in Round~1 comes with a change of road, three of them with no change of planned speed, and the one test of speed alone (\texttt{market-crowd}) shows no gain. The Round~1 gain is therefore tied to the route choice, and no drive shows that the choice of speed adds to it.
 
 \begin{table}[h]
   \centering
-  \caption{Per-scenario planned routes and closed-loop CARLA outcomes ($12$ seeds per scenario, $24$ runs per row). $T_{\text{plan}}$ and $R$ are planned time and predicted penalty; $T_{\text{meas}}$ is mean $\pm$ SD driven time; CC reports total real close calls (and severe \emph{hard stop} + \emph{beyond braking} in parentheses); STL is runs keeping all $7$ requirements.}
+  \caption{Per-scenario planned routes and closed-loop CARLA outcomes ($12$ seeds per scenario, $24$ runs per row). $T_{\text{plan}}$ and $R$ are planned time and predicted penalty; $T_{\text{meas}}$ is mean $\pm$ SD driven time; CC reports total close calls (and severe \emph{hard stop} + \emph{beyond braking} in parentheses); STL is runs keeping all $7$ requirements. Scenario names omit the map, which Table~\ref{tab:scenarios} gives.}
   \label{tab:per-scenario}
   \scriptsize
-  \setlength{\tabcolsep}{2.5pt}
-  \resizebox{\textwidth}{!}{%
+  \setlength{\tabcolsep}{2pt}
   \begin{tabular}{@{}llcccccccc@{}}
     \toprule
-    & & \multicolumn{4}{c}{Naive ($\lambda = 0$)} & \multicolumn{4}{c}{Risk-aware ($\lambda = 2.0$)} \\
+    & & \multicolumn{4}{c}{Naive ($\lambda = 0$)} & \multicolumn{4}{c}{Risk-aware ($\lambda = 2$)} \\
     \cmidrule(lr){3-6} \cmidrule(lr){7-10}
     Scenario &
     \begin{tabular}{@{}c@{}}Road\\(N/R)\end{tabular} &
@@ -655,24 +745,73 @@ Table~\ref{tab:per-scenario} lists planned and measured outcomes for every scena
     \begin{tabular}{@{}c@{}}CC\\(sev)\end{tabular} &
     STL \\
     \midrule
-    \texttt{town05-quiet-noon}               & Q/Q & $171.5 / \phantom{00}3.8$ & $173.4 \pm 32.6$ & $12$ ($\phantom{0}9$) & $\phantom{0}9/12$ & $171.5 / \phantom{0}3.8$ & $168.9 \pm 33.5$ & $12$ ($10$) & $\phantom{0}9/12$ \\
-    \texttt{town03-market-crowd}             & Q/Q & $127.1 / \phantom{0}73.5$ & $188.9 \pm 27.3$ & $23$ ($16$) & $\phantom{0}2/12$ & $139.5 / 52.7$ & $199.1 \pm 22.0$ & $27$ ($23$) & $\phantom{0}1/12$ \\
+    \texttt{quiet-noon}               & Q/Q & $171.5 / \phantom{00}3.8$ & $173.4 \pm 32.6$ & $12$ ($\phantom{0}9$) & $\phantom{0}9/12$ & $171.5 / \phantom{0}3.8$ & $168.9 \pm 33.5$ & $12$ ($10$) & $\phantom{0}9/12$ \\
+    \texttt{market-crowd}             & Q/Q & $127.1 / \phantom{0}73.5$ & $188.9 \pm 27.3$ & $23$ ($16$) & $\phantom{0}2/12$ & $139.5 / 52.7$ & $199.1 \pm 22.0$ & $27$ ($23$) & $\phantom{0}1/12$ \\
     \midrule
-    \texttt{town01-jaywalk-street}           & Q/D & $153.1 / \phantom{0}49.0$ & $164.7 \pm 33.2$ & $\phantom{0}6$ ($\phantom{0}3$) & $\phantom{0}4/12$ & $179.5 / 17.4$ & $171.5 \pm 21.1$ & $\phantom{0}3$ ($\phantom{0}3$) & $10/12$ \\
-    \texttt{town01-night-runners}            & Q/D & $141.3 / 416.0$ & $145.8 \pm 34.2$ & $\phantom{0}6$ ($\phantom{0}3$) & $\phantom{0}9/12$ & $167.7 / 12.3$ & $165.5 \pm 31.5$ & $\phantom{0}0$ ($\phantom{0}0$) & $11/12$ \\
-    \texttt{town01-night-runners-low-vis}    & Q/D & $141.3 / 644.8$ & $202.2 \pm 21.1$ & $\phantom{0}7$ ($\phantom{0}2$) & $\phantom{0}9/12$ & $169.1 / 18.2$ & $239.5 \pm 32.3$ & $\phantom{0}9$ ($\phantom{0}0$) & $\phantom{0}7/12$ \\
-    \texttt{town03-bad-junctions}            & Q/D & $117.4 / 984.7$ & $158.4 \pm 22.4$ & $16$ ($\phantom{0}8$) & $\phantom{0}7/12$ & $191.5 / 11.8$ & $189.6 \pm 37.7$ & $\phantom{0}4$ ($\phantom{0}3$) & $10/12$ \\
-    \texttt{town03-evening-sun}              & Q/D & $127.1 / \phantom{0}98.1$ & $202.7 \pm 26.7$ & $40$ ($24$) & $\phantom{0}1/12$ & $205.7 / 27.8$ & $252.4 \pm 38.4$ & $16$ ($\phantom{0}8$) & $\phantom{0}4/12$ \\
-    \texttt{town03-rain-tips}                & Q/D & $127.1 / 167.7$ & $200.1 \pm 17.6$ & $28$ ($24$) & $\phantom{0}2/12$ & $210.6 / 46.0$ & $221.0 \pm 44.9$ & $\phantom{0}7$ ($\phantom{0}5$) & $\phantom{0}7/12$ \\
-    \texttt{town10-event-crowd}              & Q/D & $111.8 / \phantom{0}47.6$ & $193.3 \pm 52.9$ & $21$ ($\phantom{0}9$) & $\phantom{0}0/12$ & $151.9 / 18.7$ & $186.6 \pm 38.0$ & $\phantom{0}9$ ($\phantom{0}5$) & $\phantom{0}5/12$ \\
-    \texttt{town10-jam-or-crowd}             & D/Q & $159.6 / \phantom{0}22.6$ & $239.6 \pm 61.5$ & $19$ ($12$) & $\phantom{0}5/12$ & $163.8 / 11.4$ & $192.1 \pm 33.8$ & $\phantom{0}4$ ($\phantom{0}2$) & $10/12$ \\
-    \texttt{town10-morning-sun}              & Q/D & $111.8 / \phantom{0}49.4$ & $165.8 \pm 41.1$ & $25$ ($18$) & $\phantom{0}2/12$ & $152.2 / 20.0$ & $186.4 \pm 38.2$ & $13$ ($\phantom{0}4$) & $\phantom{0}3/12$ \\
-    \texttt{town10-night-jaywalkers}         & Q/D & $108.4 / \phantom{0}56.8$ & $169.1 \pm 37.3$ & $11$ ($\phantom{0}8$) & $\phantom{0}3/12$ & $147.5 / \phantom{0}6.7$ & $157.3 \pm 25.4$ & $\phantom{0}1$ ($\phantom{0}1$) & $10/12$ \\
-    \texttt{town10-night-jaywalkers-low-vis} & Q/D & $108.4 / \phantom{0}88.1$ & $206.8 \pm 39.7$ & $15$ ($\phantom{0}5$) & $\phantom{0}3/12$ & $147.5 / 10.4$ & $178.7 \pm 18.7$ & $\phantom{0}1$ ($\phantom{0}1$) & $11/12$ \\
+    \texttt{jaywalk-street}           & Q/D & $153.1 / \phantom{0}49.0$ & $164.7 \pm 33.2$ & $\phantom{0}6$ ($\phantom{0}3$) & $\phantom{0}4/12$ & $179.5 / 17.4$ & $171.5 \pm 21.1$ & $\phantom{0}3$ ($\phantom{0}3$) & $10/12$ \\
+    \texttt{night-runners}            & Q/D & $141.3 / 416.0$ & $145.8 \pm 34.2$ & $\phantom{0}6$ ($\phantom{0}3$) & $\phantom{0}9/12$ & $167.7 / 12.3$ & $165.5 \pm 31.5$ & $\phantom{0}0$ ($\phantom{0}0$) & $11/12$ \\
+    \texttt{night-runners-low-vis}    & Q/D & $141.3 / 644.8$ & $202.2 \pm 21.1$ & $\phantom{0}7$ ($\phantom{0}2$) & $\phantom{0}9/12$ & $169.1 / 18.2$ & $239.5 \pm 32.3$ & $\phantom{0}9$ ($\phantom{0}0$) & $\phantom{0}7/12$ \\
+    \texttt{bad-junctions}            & Q/D & $117.4 / 984.7$ & $158.4 \pm 22.4$ & $16$ ($\phantom{0}8$) & $\phantom{0}7/12$ & $191.5 / 11.8$ & $189.6 \pm 37.7$ & $\phantom{0}4$ ($\phantom{0}3$) & $10/12$ \\
+    \texttt{evening-sun}              & Q/D & $127.1 / \phantom{0}98.1$ & $202.7 \pm 26.7$ & $40$ ($24$) & $\phantom{0}1/12$ & $205.7 / 27.8$ & $252.4 \pm 38.4$ & $16$ ($\phantom{0}8$) & $\phantom{0}4/12$ \\
+    \texttt{rain-tips}                & Q/D & $127.1 / 167.7$ & $200.1 \pm 17.6$ & $28$ ($24$) & $\phantom{0}2/12$ & $210.6 / 46.0$ & $221.0 \pm 44.9$ & $\phantom{0}7$ ($\phantom{0}5$) & $\phantom{0}7/12$ \\
+    \texttt{event-crowd}              & Q/D & $111.8 / \phantom{0}47.6$ & $193.3 \pm 52.9$ & $21$ ($\phantom{0}9$) & $\phantom{0}0/12$ & $151.9 / 18.7$ & $186.6 \pm 38.0$ & $\phantom{0}9$ ($\phantom{0}5$) & $\phantom{0}5/12$ \\
+    \texttt{jam-or-crowd}             & D/Q & $159.6 / \phantom{0}22.6$ & $239.6 \pm 61.5$ & $19$ ($12$) & $\phantom{0}5/12$ & $163.8 / 11.4$ & $192.1 \pm 33.8$ & $\phantom{0}4$ ($\phantom{0}2$) & $10/12$ \\
+    \texttt{morning-sun}              & Q/D & $111.8 / \phantom{0}49.4$ & $165.8 \pm 41.1$ & $25$ ($18$) & $\phantom{0}2/12$ & $152.2 / 20.0$ & $186.4 \pm 38.2$ & $13$ ($\phantom{0}4$) & $\phantom{0}3/12$ \\
+    \texttt{night-jaywalkers}         & Q/D & $108.4 / \phantom{0}56.8$ & $169.1 \pm 37.3$ & $11$ ($\phantom{0}8$) & $\phantom{0}3/12$ & $147.5 / \phantom{0}6.7$ & $157.3 \pm 25.4$ & $\phantom{0}1$ ($\phantom{0}1$) & $10/12$ \\
+    \texttt{night-jaywalkers-low-vis} & Q/D & $108.4 / \phantom{0}88.1$ & $206.8 \pm 39.7$ & $15$ ($\phantom{0}5$) & $\phantom{0}3/12$ & $147.5 / 10.4$ & $178.7 \pm 18.7$ & $\phantom{0}1$ ($\phantom{0}1$) & $11/12$ \\
     \bottomrule
-  \end{tabular}%
-  }
+  \end{tabular}
 \end{table}
+
+\begin{figure}[h]
+  \centering
+  \begin{tikzpicture}[font=\scriptsize]
+    % Drawn only from the numbers of Table tab:per-scenario. Row: name/naive CC/risk-aware CC/naive T/naive SD/risk-aware T/risk-aware SD.
+    % Panel (a): x = 0.1 cm per close call in 12 runs (1.2 cm per close call per run). Panel (b): x = 5.2 + (t - 100)*0.024 cm.
+    \node[anchor=west, font=\footnotesize\bfseries] at (0, 0.15) {(a) Close calls per run};
+    \node[anchor=west, font=\footnotesize\bfseries] at (5.2, 0.15) {(b) Driven time (s), mean $\pm$ SD};
+    \foreach \name/\cn/\cr/\tn/\sn/\tr/\sr [count=\i] in {
+      quiet-noon/12/12/173.4/32.6/168.9/33.5,
+      market-crowd/23/27/188.9/27.3/199.1/22.0,
+      jaywalk-street/6/3/164.7/33.2/171.5/21.1,
+      night-runners/6/0/145.8/34.2/165.5/31.5,
+      night-runners-low-vis/7/9/202.2/21.1/239.5/32.3,
+      bad-junctions/16/4/158.4/22.4/189.6/37.7,
+      evening-sun/40/16/202.7/26.7/252.4/38.4,
+      rain-tips/28/7/200.1/17.6/221.0/44.9,
+      event-crowd/21/9/193.3/52.9/186.6/38.0,
+      jam-or-crowd/19/4/239.6/61.5/192.1/33.8,
+      morning-sun/25/13/165.8/41.1/186.4/38.2,
+      night-jaywalkers/11/1/169.1/37.3/157.3/25.4,
+      night-jaywalkers-low-vis/15/1/206.8/39.7/178.7/18.7} {
+      \pgfmathsetmacro{\y}{-0.34*\i}
+      \pgfmathsetmacro{\xn}{5.2 + (\tn - 100)*0.024}
+      \pgfmathsetmacro{\xr}{5.2 + (\tr - 100)*0.024}
+      \node[anchor=east, font=\scriptsize\ttfamily] at (-0.15,\y) {\name};
+      \draw[gray!20] (0,\y) -- (4.2,\y) (5.2,\y) -- (10.24,\y);
+      \draw[gray!55] (0.1*\cn,\y) -- (0.1*\cr,\y);
+      \fill[orange!85!black] (0.1*\cn,\y) circle (2.4pt);
+      \fill[blue!75!black] (0.1*\cr,\y) circle (1.6pt);
+      \draw[orange!85!black] (\xn - 0.024*\sn,\y + 0.07) -- (\xn + 0.024*\sn,\y + 0.07);
+      \fill[orange!85!black] (\xn,\y + 0.07) circle (1.6pt);
+      \draw[blue!75!black] (\xr - 0.024*\sr,\y - 0.07) -- (\xr + 0.024*\sr,\y - 0.07);
+      \fill[blue!75!black] (\xr,\y - 0.07) circle (1.6pt);
+    }
+    \draw (0,-4.65) -- (4.2,-4.65);
+    \foreach \c in {0,1,2,3} {
+      \draw (1.2*\c,-4.65) -- (1.2*\c,-4.72) node[below] {\c};
+    }
+    \draw (5.2,-4.65) -- (10.24,-4.65);
+    \foreach \t in {100,150,200,250,300} {
+      \pgfmathsetmacro{\xx}{5.2 + (\t - 100)*0.024}
+      \draw (\xx,-4.65) -- (\xx,-4.72) node[below] {\t};
+    }
+    \fill[orange!85!black] (2.9,-4.08) circle (2.4pt) node[right, black, xshift=2pt] {Naive};
+    \fill[blue!75!black] (2.9,-4.42) circle (1.6pt) node[right, black, xshift=2pt] {Risk-aware};
+  \end{tikzpicture}
+  \caption{Measured outcomes by scenario, drawn from the numbers of Table~\ref{tab:per-scenario} ($12$ runs per point, rows in the table's order, names without the map). (a) Close calls per run. (b) Driven time, with a bar of one standard deviation over seeds on each side of the mean. The first two rows are the scenarios in which both drivers took the same road.}
+  \label{fig:per-scenario}
+\end{figure}
 
 \subsection{Qualitative Observations}
 %\guide{Representative drives and what each shows: planned routes on the map, a speed profile, and the requirement margins over time (\texttt{Visualize.routes}, \texttt{Visualize.speed}, \texttt{Visualize.requirements}), or frames from a replay. For example, a risk-aware plan that slows only on the busy lane of one junction.}
@@ -680,7 +819,7 @@ Table~\ref{tab:per-scenario} lists planned and measured outcomes for every scena
 Inspecting paired trajectories reveals four distinct mechanisms behind the aggregate statistics:
 \begin{enumerate}
   \item \textbf{Bypassing stochastic junction hazards (\texttt{town01-night-runners}, seed~1).}
-  The naive driver takes the $614\,\mathrm{m}$ quick corridor through junction~$222$ ($T_{\text{plan}}=141.3\,\mathrm{s}$, $R=416.0$). It finishes in $156.7\,\mathrm{s}$ but encounters two crossing-vehicle close calls at $t=101.7\,\mathrm{s}$ (\emph{yield}, demand $0.21$) and $t=105.0\,\mathrm{s}$ (\emph{beyond braking}, demand $1.73$, closest approach $3.41\,\mathrm{m}$), breaching \texttt{braking\_comfort} ($-0.13\,\mathrm{m/s^2}$). The risk-aware plan takes the $745\,\mathrm{m}$ detour around junction~$222$ ($T_{\text{plan}}=167.7\,\mathrm{s}$, $R=12.3$, slowing to $32$--$33\,\mathrm{km/h}$ on four lanes), arrives in $159.7\,\mathrm{s}$ ($+3.0\,\mathrm{s}$), experiences $0$ close calls, and keeps all seven STL requirements (\texttt{braking\_comfort} margin $+0.17\,\mathrm{m/s^2}$).
+  The naive driver takes the $614\,\mathrm{m}$ quick corridor through the junction that carries the runner hotspot ($T_{\text{plan}}=141.3\,\mathrm{s}$, $R=416.0$; Figure~\ref{fig:route-map}). It finishes in $156.7\,\mathrm{s}$ but encounters two crossing-vehicle close calls at $t=101.7\,\mathrm{s}$ (\emph{yield}, demand $0.21$) and $t=105.0\,\mathrm{s}$ (\emph{beyond braking}, demand $1.73$, closest approach $3.41\,\mathrm{m}$), breaching \texttt{braking\_comfort} ($-0.13\,\mathrm{m/s^2}$). The risk-aware plan takes the $745\,\mathrm{m}$ detour around that junction ($T_{\text{plan}}=167.7\,\mathrm{s}$, $R=12.3$, slowing to $32$--$33\,\mathrm{km/h}$ on four lanes), arrives in $159.7\,\mathrm{s}$ ($+3.0\,\mathrm{s}$), experiences $0$ close calls, and keeps all seven STL requirements (\texttt{braking\_comfort} margin $+0.17\,\mathrm{m/s^2}$).
   \item \textbf{Directional glare compounding pedestrian crowds (\texttt{town03-evening-sun}, seed~3).}
   Low evening sun ($17.5\,\mathrm{h}$) degrades driver sight along the quick corridor. On seed~3, the naive driver ($610\,\mathrm{m}$ driven, $259.8\,\mathrm{s}$) suffers $7$ pedestrian close calls ($3$ \emph{beyond braking}, $2$ \emph{hard stop}, $2$ \emph{yield}; closest pedestrian $0.77\,\mathrm{m}$), breaching both \texttt{min\_gap} ($-0.86\,\mathrm{m}$) and \texttt{braking\_comfort} ($-3.47\,\mathrm{m/s^2}$). The risk-aware detour ($748\,\mathrm{m}$ driven, $273.4\,\mathrm{s}$, $+13.6\,\mathrm{s}$) avoids the sunlit market lanes, eliminates all $7$ close calls, and satisfies all seven STL requirements (\texttt{braking\_comfort} margin $+0.33\,\mathrm{m/s^2}$).
   \item \textbf{Unmodeled crowd delays making the safer route faster (\texttt{town10-jam-or-crowd}, seed~1; \texttt{town10-morning-sun}, seed~10).}
@@ -689,14 +828,32 @@ Inspecting paired trajectories reveals four distinct mechanisms behind the aggre
   Without rain or low sun, risk-aware stays on the quick corridor ($611\,\mathrm{m}$) and lowers target speeds to $20$--$49\,\mathrm{km/h}$ on $7$ crowded lanes. Yet across the $12$ seeds, close calls do not drop ($27$ vs.\ $23$), severe close calls rise ($23$ vs.\ $16$), and on seed~9 \emph{both} drivers collide with a pedestrian (\texttt{beyond\_braking}), breaching \texttt{no\_collision}, \texttt{min\_gap}, and \texttt{braking\_comfort}.
 \end{enumerate}
 
+\begin{figure}[h]
+  \centering
+  \begin{tikzpicture}[font=\scriptsize]
+    % Town01 street center lines and the two stored night-runners routes, from the stored road graph and routes. 1 cm is 70 m, and y points down as in CARLA.
+    \draw[gray!35, line width=2.2pt, rounded corners=3pt] (0,0) rectangle (5.63,-4.70);
+    \draw[gray!35, line width=2.2pt] (1.26,0) -- (1.26,-4.70) (4.78,0) -- (4.78,-4.70) (2.20,0) -- (2.20,-0.85) (1.26,-0.85) -- (4.78,-0.85) (1.26,-1.91) -- (4.78,-1.91) (1.26,-2.85) -- (4.78,-2.85);
+    \draw[orange!85!black, line width=2.4pt, rounded corners=2pt] (4.59,0) -- (2.20,0) -- (2.20,-0.85) -- (4.78,-0.85) -- (4.78,-3.90);
+    \draw[blue!75!black, line width=0.9pt, rounded corners=2pt] (4.59,0) -- (1.26,0) -- (1.26,-1.91) -- (4.78,-1.91) -- (4.78,-3.90);
+    \draw[red!70!black, dashed, thick] (4.78,-0.85) circle (0.22);
+    \fill (4.59,0) circle (2.2pt) node[above] {A};
+    \fill (4.78,-3.90) circle (2.2pt) node[left] {B};
+    \draw[orange!85!black, line width=2.4pt] (6.3,-0.9) -- (6.9,-0.9) node[right, black] {Naive: quick road, $614$ m, $T_{\text{plan}}=141.3$ s, $R=416.0$};
+    \draw[blue!75!black, line width=0.9pt] (6.3,-1.4) -- (6.9,-1.4) node[right, black] {Risk-aware: detour, $745$ m, $T_{\text{plan}}=167.7$ s, $R=12.3$};
+    \draw[red!70!black, dashed, thick] (6.6,-1.9) circle (0.15);
+    \node[right] at (6.9,-1.9) {Junction with the runner hotspot};
+    \draw (6.3,-2.5) -- (7.73,-2.5) node[right] {$100$ m};
+  \end{tikzpicture}
+  \caption{Planned routes of \texttt{town01-night-runners} from origin A to destination B, drawn from the stored road graph and the two stored routes, with streets as center lines. The quick road of the naive driver passes the junction that carries the runner hotspot, and the detour of the risk-aware driver does not.}
+  \label{fig:route-map}
+\end{figure}
+
 \subsection{Analysis and Discussion}
 % \guide{The most heavily weighted part of the report. Answer the research question with the evidence above. For each claim, say whether it rests on a formal guarantee (the search minimizes the predicted cost) or on empirical evidence (measured drives: how many trips, seeds and forecasts). Explain unexpected findings and failure cases; candidates to check against the run notes: pedestrians walking into a stopped car and being counted as collisions; the braking limit broken in some drives; the risk-aware plan equal to the naive plan in several forecasts at a low risk weight. Compare the predicted risk with the measured outcome to judge the hazard model. State the limitations: one map, few trips, few seeds. Negative or inconclusive results are acceptable when the analysis is rigorous.}
 
-\paragraph{Formal guarantees versus empirical findings.}
-Only one property of OTTER rests on a formal guarantee: because every segment cost $c_e(\lambda)$ in~\eqref{eq:edge-cost} is non-negative and additive across edges, Algorithm~\ref{alg:planner} returns the exact global minimum of $J_\lambda(\pi) = T(\pi) + \lambda R(\pi)$ under the planner's model. Everything concerning closed-loop safety, STL satisfaction, and actual travel time rests strictly on empirical simulation evidence ($312$ CARLA runs across $13$ scenarios and $12$ seeds).
-
-\paragraph{Basis of each planner claim.}\label{sec:planner-limits}
-Table~\ref{tab:basis} separates the planner claims that the search guaranties from those that the drives measured.
+\paragraph{Formal guarantees versus empirical findings.}\label{sec:planner-limits}
+Only the planner's predicted cost rests on formal guarantees (Table~\ref{tab:basis}). Because every segment cost $c_e(\lambda)$ in~\eqref{eq:edge-cost} is non-negative and additive across edges, Algorithm~\ref{alg:planner} returns the exact global minimum of $J_\lambda(\pi) = T(\pi) + \lambda R(\pi)$ under the planner's model before the launch and stop times are added; with them, the returned plan is $0$ to $4.8$ seconds slower than the optimal plan (Section~\ref{sec:assumptions}). A larger $\lambda$ also never raises the predicted risk (Section~\ref{sec:search}). Everything concerning closed-loop safety, STL satisfaction, and actual travel time rests strictly on empirical simulation evidence ($312$ CARLA runs across $13$ scenarios and $12$ seeds).
 
 \begin{table}[H]
   \centering
@@ -708,7 +865,7 @@ Table~\ref{tab:basis} separates the planner claims that the search guaranties fr
     \toprule
     Claim & Basis & Evidence \\
     \midrule
-    The plan minimizes $J_\lambda$ over routes and speeds & Formal & Proposition~1; Bellman--Ford agrees on $1{,}200$ queries \\
+    The plan minimizes $J_\lambda$ over routes and speeds, before the launch and stop times & Formal & Proposition~1; Bellman--Ford agrees on $1{,}200$ queries \\
     A larger $\lambda$ never raises predicted risk & Formal & Section~\ref{sec:search}; Figure~\ref{fig:tradeoff}(a) \\
     Each scenario produces its intended outcome & Design & Only for $\kappa_{\mathrm{ped}}\in[95.5,108]$ \\
     The chosen road has fewer close calls & Measured & $132$ pairs, $11$ scenarios, one platform (Table~\ref{tab:results}) \\
@@ -716,38 +873,31 @@ Table~\ref{tab:basis} separates the planner claims that the search guaranties fr
     The penalty predicts the size of the difference & Not supported & Rank correlation $0.00$ over $12$ scenarios \\
     Planned time ranks the roads & Measured, fails & $1$ of $5$ on Town10 \\
     Slowing on the same road reduces close calls & Not shown & $12$ pairs, one scenario \\
-    A larger $\lambda$ reduces contacts at a time cost & Measured, supporting & Mac comparison (Table~\ref{tab:mac}) \\
+    A larger $\lambda$ reduces contacts at a time cost & Measured, supporting & Supporting study (Table~\ref{tab:mac}) \\
     \bottomrule
   \end{tabular}
 \end{table}
 
 \paragraph{Does $\lambda > 0$ reduce measured risk, and at what time cost?}
-Yes, when the planner uses the forecast to change corridors. Across the $11$ scenarios where routes differed ($132$ pairs), risk-aware planning reduced close calls per run by nearly two-thirds ($1.47 \to 0.51$), doubled full STL compliance ($34.1\% \to 66.7\%$), improved \texttt{braking\_comfort} margin in $98/132$ pairs, and eliminated all crossing-vehicle close calls in the three runner scenarios ($8 \to 0$). Crucially, the measured travel-time penalty was small ($+8.36\,\mathrm{s}$) and statistically indistinguishable from zero ($95\%$ CI $[-0.24, +17.03]\,\mathrm{s}$). In contrast, the two-driver design leaves open how close risk-aware comes to an \emph{always-cautious} CARLA baseline; offline, however, \texttt{always-cautious} carries $8.2\times$ higher predicted penalty ($161.5$ vs.\ $19.8$) at longer planned time ($183.7\,\mathrm{s}$ vs.\ $169.1\,\mathrm{s}$), showing why spatial avoidance matters more than blanket slow driving. Closed-loop evidence on the cautious driver comes only from the Mac comparison (Table~\ref{tab:mac}), where slowing on the naive route reduced contacts at a large cost in time.
+Yes, when the planner uses the forecast to change corridors. Across the $11$ scenarios where routes differed ($132$ pairs), risk-aware planning reduced close calls per run by nearly two-thirds ($1.47 \to 0.51$), doubled full STL compliance ($34.1\% \to 66.7\%$, a rate that follows \texttt{braking\_comfort} and so repeats much of the close-call signal), improved \texttt{braking\_comfort} margin in $98/132$ pairs, and eliminated all crossing-vehicle close calls in the three runner scenarios ($8 \to 0$). The measured travel-time cost averaged $+8.36\,\mathrm{s}$ ($95\%$ CI $[-0.24, +17.03]\,\mathrm{s}$), an interval that includes zero and also a cost of $17\,\mathrm{s}$. The two-driver design leaves open how close risk-aware comes to an \emph{always-cautious} CARLA baseline. Offline, \texttt{always-cautious} carries $8.2\times$ the mean predicted penalty ($161.5$ vs.\ $19.8$) at longer planned time ($183.7\,\mathrm{s}$ vs.\ $169.1\,\mathrm{s}$), but this comparison cannot judge the drivers, because it uses the planner's own penalty, which the risk-aware plan minimizes (Section~\ref{sec:stl}). The mean also rests on three runner scenarios, which carry about $80\%$ of the always-cautious total through the runner weight of $1000$: the median ratio over the $13$ scenarios is $2.3\times$, and in \texttt{market-crowd} and \texttt{quiet-noon} the always-cautious plan has the lower predicted penalty ($47.0$ vs.\ $52.7$, and $2.4$ vs.\ $3.8$). Closed-loop evidence on the always-cautious driver comes only from the supporting study (Table~\ref{tab:mac}; an earlier planner, a $30$ km/h limit, and no traffic), where slowing on the naive route reduced contacts at a large cost in time: the always-cautious driver had $8.3$ contacts per $100$ drives against $13.0$ for the risk-aware driver at the Round~1 product, for $43.6\%$ more time against $2.6\%$.
 
 \paragraph{Why slowing down on the same road did not help.}
-On \texttt{town03-market-crowd}, reducing target speed on $7$ lanes failed to improve safety ($27$ vs.\ $23$ close calls; $1/12$ vs.\ $2/12$ STL compliance). Three factors explain this negative result: (i) waiting pedestrians trigger their crossing using a time window (`world.pedestrians.ahead\_s', $1$--$3\,\mathrm{s}$) scaled by the segment's \emph{speed limit} ($50\,\mathrm{km/h}$), not the vehicle's current speed, so slowing down neither prevents curb step-outs nor removes exposure; (ii) changing speed shifts arrival phases at downstream traffic lights, altering which pedestrians and traffic cars interact with the ego vehicle; and (iii) $12$ seeds provide limited statistical power to detect small per-lane speed effects amid high seed-to-seed variance.
-
-\paragraph{Statistical weight of the same-road result.}
+On \texttt{town03-market-crowd}, reducing target speed on $7$ lanes failed to improve safety ($27$ vs.\ $23$ close calls; $1/12$ vs.\ $2/12$ STL compliance). Two conjectures, neither of them tested, could account for this negative result: (i) waiting pedestrians step out at a distance given by a time window ($1$--$3\,\mathrm{s}$) and the segment's \emph{speed limit} ($50\,\mathrm{km/h}$), not the vehicle's current speed, so slowing down does not prevent curb step-outs, although it leaves the car more time to stop and so cannot by itself explain a rise; and (ii) changing speed shifts arrival phases at downstream traffic lights, altering which pedestrians and traffic cars interact with the ego vehicle.
 The rise in severe close calls in \texttt{market-crowd} (Wilcoxon $p=0.039$) is one of $14$ tests, and the slowed lanes alone show no difference ($p=0.69$).
 Detecting a $16\%$ reduction with $80\%$ power would require $51$ to $286$ pairs, against the $12$ available.
-In \texttt{quiet-noon}, where the plans are identical, one seed's trip times differ by $51.7$ seconds between drivers, so variation of this size occurs without any change in speed.
 We therefore make no claim about the effect of the speed choice alone.
 
-\paragraph{Validation and calibration of the hazard model.}
-Comparing $R(\pi)$ against closed-loop outcomes (Figure~\ref{fig:tradeoff}(b)) shows that the penalty model ranks risk reliably in \emph{order} but is uncalibrated in \emph{scale}. Across the $12$ scenarios with distinct penalties, the higher-penalty route produced strictly more mean close calls in $10/12$ scenarios (the exceptions being \texttt{town03-market-crowd} and \texttt{town01-night-runners-low-vis}, where all $9$ risk-aware close calls were low-severity \emph{yields} and severe close calls were $0$ vs.\ $2$), and Spearman rank correlation across all $26$ routes is $\rho = 0.527$. However, a log--log regression over the $25$ routes with non-zero close calls yields slope $0.250$ ($r = 0.378$): a $10\times$ increase in predicted penalty corresponds to only $1.78\times$ more close calls. In particular, the hand-selected weight $w_{\text{red\_light\_runner}} = 1000.0$ inflates penalties to $416$--$985$ on runner routes that averaged only $0.50$--$1.33$ close calls per run, because CARLA runners yield to vehicles already inside the junction and the ego controller brakes early for crossing vehicles.
-
-\paragraph{What the penalty comparison tests.}\label{sec:planner-predicted}
+\paragraph{Calibration of the hazard model.}\label{sec:planner-predicted}
+Comparing $R(\pi)$ against closed-loop outcomes (Figure~\ref{fig:tradeoff}(b)) shows that the penalty model ranks risk only weakly in \emph{order} and is uncalibrated in \emph{scale}. Across the $12$ scenarios with distinct penalties, the higher-penalty route produced strictly more mean close calls in $10/12$ scenarios (the exceptions being \texttt{town03-market-crowd} and \texttt{town01-night-runners-low-vis}, where all $9$ risk-aware close calls were low-severity \emph{yields} and severe close calls were $0$ vs.\ $2$), and Spearman rank correlation across all $26$ routes is $0.527$. However, a log--log regression over the $25$ routes with non-zero close calls yields slope $0.250$ ($r = 0.378$): a $10\times$ increase in predicted penalty corresponds to only $1.78\times$ more close calls. In particular, the hand-selected weight $w_{\mathrm{rlr}} = 1000$ inflates penalties to $416$--$985$ on runner routes that averaged only $0.50$--$1.33$ close calls per run, because CARLA runners yield to vehicles already inside the junction and the ego controller brakes early for crossing vehicles.
 In all $12$ scenarios whose routes differ in penalty, the higher-penalty route is the naive one.
 The $10$-of-$12$ count therefore tests the planner's choice of route, not the penalty's ranking of routes.
 Across these scenarios, the rank correlation between the penalty difference and the close-call difference is $0.00$, so the penalty does not predict the size of the difference.
+The penalty also fails to rank routes across scenarios: the control \texttt{quiet-noon} has $1.0$ close calls per run at a penalty of $3.8$, twice the $0.5$ per run of the naive route in \texttt{night-runners} at a penalty of $416$.
 The $8$ runner close calls are less often severe than pedestrian close calls ($50\%$ against $67\%$), and none became a collision.
-They do not support $w_{\mathrm{rlr}}=1000$ as a measured severity.
-We therefore present it as a design choice, based on the judgment that a vehicle-to-vehicle collision at junction speed is more severe than a pedestrian contact.
+We therefore present $w_{\mathrm{rlr}}=1000$ as a design choice, based on the judgment that a vehicle-to-vehicle collision at junction speed is more severe than a pedestrian contact.
 
 \paragraph{Gaps in the travel-time model.}
-The planner's travel-time estimator accounts for traffic density, signal cycles, queues, and bends, but omits time lost yielding to pedestrians and cruising at visibility-limited speeds (\texttt{drive\_within\_sight}). Consequently, on \texttt{Town10}, naive routes planned at $108.4$--$111.8\,\mathrm{s}$ ($159.6\,\mathrm{s}$ in \texttt{jam-or-crowd}) actually took $165.8$--$239.6\,\mathrm{s}$, running $54$--$98\,\mathrm{s}$ slower than planned. Although the planner predicted risk-aware to be $4.2$--$40.4\,\mathrm{s}$ slower across all five \texttt{Town10} scenarios, risk-aware was actually \emph{faster} in four of them ($6.7$--$47.4\,\mathrm{s}$ faster). If pedestrian and visibility delays were included in $T(\pi)$, the naive planner itself would have selected the detour in several \texttt{Town10} scenarios, meaning part of the observed \texttt{Town10} time advantage stems from this modeling omission. In addition, three traffic constants (\texttt{k\_ref}, \texttt{signal\_delay\_s}, \texttt{queue\_delay\_s}) were calibrated at a $30\,\mathrm{km/h}$ limit before the map limit rose to $50\,\mathrm{km/h}$.
-
-\paragraph{Size of the travel-time omission.}
+The planner's travel-time estimator accounts for traffic density, signal cycles, queues, and bends, but omits time lost yielding to pedestrians and cruising at visibility-limited speeds (\texttt{drive\_within\_sight}). Consequently, on \texttt{Town10}, naive routes planned at $108.4$--$111.8\,\mathrm{s}$ ($159.6\,\mathrm{s}$ in \texttt{jam-or-crowd}) actually took $165.8$--$239.6\,\mathrm{s}$, running $54$--$98\,\mathrm{s}$ slower than planned. Although the planner predicted risk-aware to be $4.2$--$40.4\,\mathrm{s}$ slower across all five \texttt{Town10} scenarios, risk-aware was actually \emph{faster} in four of them ($6.7$--$47.4\,\mathrm{s}$ faster). In addition, three traffic constants (\texttt{k\_ref}, \texttt{signal\_delay\_s}, \texttt{queue\_delay\_s}) were calibrated at a $30\,\mathrm{km/h}$ limit before the map limit rose to $50\,\mathrm{km/h}$.
 Because the planner omits pedestrian and visibility delays, it overstates the time cost of the risk-aware road.
 The mean planned difference is $+43.6$ seconds, against a driven difference of $+8.4$ seconds.
 In $3$ of the $5$ Town10 scenarios, these delays account for more than the whole difference between the two roads' planning errors.
@@ -755,28 +905,29 @@ A trial time model with a pedestrian term and the driver's visibility-based spee
 This model was fitted to the same $120$ runs it is evaluated on and was not driven.
 
 \paragraph{Collisions and failure cases.}
-Six moving collisions occurred across the $312$ runs ($4$ naive, $2$ risk-aware; Table~\ref{tab:results}), all involving pedestrians that triggered \emph{beyond braking} close calls. Three of the six occurred on the shared seed-$9$ pedestrian roll of \texttt{market-crowd} (`evening-sun`, `market-crowd`, and `rain-tips`), illustrating how a single extreme curb-step-out event can exceed the $7.0\,\mathrm{m/s^2}$ physical braking limit when sight is limited or reaction room is short. The remaining breaches were dominated by \texttt{braking\_comfort} ($36.4\%$ naive vs.\ $67.4\%$ risk-aware satisfied on different-road pairs), including occasional mild comfort breaches even without a close call (e.g., \texttt{town10-morning-sun} seed~10 risk-aware: $0$ close calls, $-0.27\,\mathrm{m/s^2}$ margin from braking for signals or traffic).
+Six collisions occurred across the $312$ runs ($4$ naive, $2$ risk-aware; Table~\ref{tab:results}), all involving pedestrians that triggered \emph{beyond braking} close calls. Four of the six are one incident on the seed-$9$ pedestrian roll that \texttt{evening-sun}, \texttt{market-crowd}, and \texttt{rain-tips} share: four runs, among them both drivers in \texttt{market-crowd}, hit the same pedestrian at $64.4\,\mathrm{s}$. The six collisions are therefore three distinct incidents, too few to compare the drivers. The shared incident illustrates how a single extreme curb-step-out event can exceed the $7.0\,\mathrm{m/s^2}$ physical braking limit when sight is limited or reaction room is short. The remaining breaches were dominated by \texttt{braking\_comfort} ($36.4\%$ naive vs.\ $67.4\%$ risk-aware satisfied on different-road pairs), including occasional mild comfort breaches even without a close call (e.g., \texttt{town10-morning-sun} seed~10 risk-aware: $0$ close calls, $-0.27\,\mathrm{m/s^2}$ margin from braking for signals or traffic).
 \paragraph{Limitations and threats to validity.}
 Several constraints bound these conclusions: 
 \begin{itemize}
     \item[(i)] \emph{Sample scope}: one trip per town across four synthetic CARLA maps and $12$ seeds per scenario
-    \item[(ii)] \emph{Limited closed-loop baselines}: Round~1 did not run \texttt{always-cautious} or multiple $\lambda$ values in CARLA, and the Mac comparison covers them only under older code, a $30$ km/h limit, and no traffic
-    \item[(iii)] \emph{Hand-tuned weights}: $w_k$ and $\lambda=2.0$ were chosen so each scenario exhibits its intended story (`admission.py`) rather than fit to historical crash or close-call data
+    \item[(ii)] \emph{Limited closed-loop baselines}: Round~1 drove one value of $\lambda$ in CARLA, and the supporting study covers other values and the always-cautious driver only under older code, a $30$ km/h limit, and no traffic
+    \item[(iii)] \emph{Hand-tuned weights}: $w_k$ and $\lambda=2$ were chosen so each scenario exhibits its intended outcome (the admission check) rather than fit to historical crash or close-call data, and $\eta$, $b$, the $1$ km/h speed step, and the $20$ km/h cautious cap are defaults that no drive varied (Table~\ref{tab:parameters})
     \item[(iv)] \emph{Static planning}: plans are computed once before departure with no online re-planning when realized crowds deviate from the forecast
-    \item[(v)] \emph{Simulator fidelity}: CARLA physics is slightly non-deterministic under combined traffic and pedestrians, and map exports omit stop signs and per-road speed-sign transitions
+    \item[(v)] \emph{Simulator fidelity}: paired runs do not repeat exactly under combined traffic and pedestrians. In \texttt{quiet-noon}, where both drivers have the same plan and the same spawns, one seed's trip times differ by $51.7\,\mathrm{s}$ and the severe close calls differ ($9$ against $10$). Differences of this size are the noise floor of every paired comparison, and Round~1 has no repeat-run estimate of it. Map exports also omit stop signs and per-road speed-sign transitions
     \item[(vi)] \emph{Speed dependence of the metric}: the braking demand that defines a close call grows with speed, so Round~1 does not separate the effect of the road from the effect of the speed.
+    \item[(vii)] \emph{Extreme forecasts}: the hotspot factors that decide the outcomes reach $100$ for pedestrians and $200$ to $300$ for red-light runners on the quick road (Table~\ref{tab:scenarios}), about one runner every $3\,\mathrm{s}$ at the hotspot junction of \texttt{night-runners}, so the scenarios are stress cases and their rates are not estimates of real traffic.
 \end{itemize}
 % -----------------------------------------------------------------------------
 \section{Conclusion}
 
-OTTER combines risk-aware route planning with adaptive speed selection to balance travel time and predicted driving risk. The planner uses forecasts of pedestrian activity and environmental conditions to select a route and target speed for each road segment. By optimizing segment speed and applying Dijkstra's algorithm, the planner finds the lowest-cost plan under its assumptions. Then, the plan gets tested through simulation against naive and always-cautious drivers to measure its effect on safety and travel time..
+OTTER combines risk-aware route planning with adaptive speed selection to balance travel time and predicted driving risk. The planner uses forecasts of pedestrian activity and environmental conditions to select a route and target speed for each road segment. By optimizing segment speed and applying Dijkstra's algorithm, the planner finds the lowest-cost plan under its assumptions. Then, the plan gets tested through simulation against a naive driver to measure its effect on safety and travel time. In the $11$ designed scenarios where the two planned routes differed, the risk-aware driver had $65.5\%$ fewer close calls than the naive driver ($0.51$ against $1.47$ per run) for $8.36$ seconds more travel time on average, with a $95\%$ interval from $-0.24$ to $+17.03$ seconds. The gain came with the change of route: slowing on the same road did not reduce close calls, and the predicted penalty ranked routes only weakly.
 
 A major challenge was creating realistic pedestrian behavior that produced meaningful hazards while allowing repeatable comparisons. We addressed this by modeling pedestrian appearance separately from the decision to cross near an approaching vehicle and using seeded scenarios to determine pedestrian spawns. The planner receives the hazard probabilities without knowing when pedestrians will exactly appear where. This allows it to plan around uncertainty while the driver responds to events as they occur.
 
-The approach still depends on the accuracy of the hazards forecasts and uses simplifying assumptions, including discrete target speeds and no acceleration costs between segments. Further testing is needed to determine whether lower predicted risk leads to fewer close calls and whether any safety gains justify added travel time. Future work should refine the hazard weights and traffic estimates, test more maps and seeds, and allow the planner to update its route and speeds during a drive. These improvements would help identify when OTTER offers and advantage over taking the fastest route or driving slowly for the entire trip.
+The approach still depends on the accuracy of the hazard forecasts and uses simplifying assumptions, including discrete target speeds and no acceleration costs between segments. Further testing is needed to determine whether these gains hold outside the designed scenarios, where the planner's weights were set so that every scenario showed its intended outcome and the hazards were drawn from the forecast that the planner reads, and whether the choice of speed adds to the choice of route. Future work should refine the hazard weights and traffic estimates, test more maps and seeds, and allow the planner to update its route and speeds during a drive. These improvements would help identify when OTTER offers an advantage over taking the fastest route or driving slowly for the entire trip.
 
 \section*{Use of AI Tools}
-We used Anthropic's Claude models (Claude Opus 5.5, Claude Sonnet 5.5, and Claude Haiku 5.5), through the Claude Code tool, to help prepare material for this report \cite{anthropic2026claude}. The models were used to draft and revise text, to search for and check references, and to extract parameter values and code behavior from the project repository. They also wrote the scripts that computed several of the reported verification checks and statistics, and they typeset equations, tables, and Figure~\ref{fig:architecture}. The authors reviewed and edited all AI-assisted content and remain responsible for the accuracy of the report.
+We used Anthropic's Claude models (Claude Opus 5.5, Claude Sonnet 5.5, and Claude Haiku 5.5), through the Claude Code tool, to help prepare material for this report \cite{anthropic2026claude}. The models were used to draft and revise text, to search for and check references, and to extract parameter values and code behavior from the project repository. They also wrote the scripts that computed several of the reported verification checks and statistics, and they typeset equations, tables, and Figures~\ref{fig:architecture}, \ref{fig:per-scenario}, and~\ref{fig:route-map}. The authors reviewed and edited all AI-assisted content and remain responsible for the accuracy of the report.
 
 
 % -----------------------------------------------------------------------------
